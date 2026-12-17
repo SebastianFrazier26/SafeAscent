@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Runbook Stage C3: run sheet and round-2 corrections; D3 preview - 2026-12-17
+
+- Readiness pass for Stage C3 (no paid call, no prod access). The rollout runbook gains corrections C3-8 to C3-14 and a C3 run sheet: Task 14's blocks with every correction applied (key from Railway into the block's shell, the `0010` revision gate, the D2 gate that now exists, a verify scoped to the stages on prod). `tests/test_runbook_c3_sheet.py` checks the paid blocks' guards and caps from the text and runs the 4a gate against stubbed helpers.
+- Budget re-read 2026-12-17 on the rehearsal branches: 1,725,600 units. Open for the owner: start the window now, or on or after 2027-01-10. A December window is followed by the January 2027 window (the normals period moves to 2017–2026 on 6 January and the 1 January prune drops 2023), about 2.83M units over two months against about 1.63M in one.
+- Found: Task 14's 4g runs every acceptance cell, so it fails on the cells of stages that have not run. The sheet proposes the scoped file list for owner review.
+- D3 preview (`r10` dry run on `mpc-2-rehearsal`): no links and no residue to list, 463 rows held by R3 with no review path in the plan, and `legacy_conflict` 509. Recorded under Stage D3 for owner review.
+
 ### Railway: Config as Code to Infrastructure as Code (`.railway/railway.ts`) - 2026-11-25
 
 - Railway stops reading `railway*.toml` on 2026-12-01. `.railway/railway.ts` declares the whole production project (backend, celery-worker, frontend, catalog-cycle, both Redis services and their volumes), with the toml values that override the dashboard today. The owner applies it; runbook `docs/runbooks/2026-11-25-railway-iac-migration.md`, saved plan `…-iac-plan.txt`.

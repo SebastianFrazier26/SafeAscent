@@ -543,6 +543,167 @@ Add `[ -f ../data/review/gates_mpc2_prod/<D2's last gate>.ok ] || { echo "D2 is 
 
 **C3-7. Step 6 (end of window) no longer applies as written.** The owner already holds an ongoing subscription. Whether to keep Professional, downgrade or cancel is the owner's SPEND call (Stage C3 step 6 above).
 
+#### C3 corrections, round 2 (readiness pass 2026-12-17; no paid call, no prod access)
+
+Prod was not read in this pass. The numbers come from the rehearsal branches `mpc-2-rehearsal` (0010, D2 applied, the same data as prod after D2) and `p2a-4-rehearsal` (0007), both read-only.
+
+**C3-8. D2's gate now exists (closes C3-4's open line).** D2's last prod gate is `gates_mpc2_prod/c2_epqs.ok`. The routes rebuild after it leaves no marker, only `logs/mpc2_routes_prod.log` ending `RUNBOOK_EXIT=0`. The run sheet's 4a checks both.
+
+**C3-9. Budget re-read, 2026-12-17.** `plan --window-start 2026-12-17 --initial-window` gives `total_units` 1,725,600 on both branches (fill 655,500, normals 1,070,100 on 4,100 buckets, 0 unregistered, 170 chunks). It is 4,105 above C3-6 because 23 more days have passed. D2 added nothing to buy (D-4 confirmed). Expected account total: about 1.75M with the 20,000 branch slice. No series holds any ERA5 row yet and all 4,107 normals buckets are `pending`.
+
+**C3-10. OWNER-REVIEW: when the window starts (K17 now applies).** Computed from the code with the branch's series (`plan_fill`, `normals.window`), no API call:
+
+| Option | Units | What follows |
+|---|---|---|
+| (a) Initial window now (December) | 1,725,600 | The normals it buys are the 2016–2025 period. From 2027-01-06 the period is 2017–2026, so every bucket is due again. On 1 January the prune deletes the 2023 rows of the 3,836 non-incident series. The January 2027 window is then needed as well: fill and refresh 36,945 units plus normals up to 1,070,100 (an upper bound; stored complete years are reused). Exposure builds after 1 January wait for that window either way (K17). |
+| (b) One initial window started on or after 2027-01-10 | 1,634,074 | It covers all of 2026 and the 2017–2026 normals in one pass. The next window is January 2028. E2, F and G wait until then; D3 and E1 do not depend on C3. |
+
+Option (a) buys about 2.83M units across two billing months, option (b) about 1.63M in one. Both fit a 5M month. The price is flat per month, so the difference in dollars is only whether Professional must stay active in both December and January. Option (a) pays off only if E2 and F both finish before 1 January. The owner picks the date; nothing below depends on which.
+
+**C3-11. OWNER-REVIEW: 4g's verify cannot pass as written.** `VERIFY tests/verify -q -s` runs every cell, including Stage D3, E and F cells (`test_exposure`, `test_model_scores`, `test_tick_seam`, the identity-links cell). Those fail until their stages run, so `bg_wait` reports `FAILED`. The proposed default, used in the run sheet: run the files for the stages on prod (`test_phase2a_foundation`, `test_phase2a_repair`, `test_phase2a_conditions`, `test_mp_catalog`, `test_mp_features`) and require them all to pass except cells that name a later stage in their own failure. The owner confirms the scope before 4g counts as passed.
+
+**C3-12. The key line still works after the IaC apply.** `.railway/railway.ts` preserves `OPEN_METEO_API_KEY` on `backend` and `celery-worker`. Checked 2026-12-17 from `backend/`: the C3-1 line yields a non-empty value (presence only; never printed). Not checked: that the key is on the Professional plan. Only the owner's portal, or the first paid call, shows that.
+
+**C3-13. The pricing page, read 2026-12-17.** Unchanged since C3-3: Professional is 5M calls a month and includes the archive, Standard (1M) does not, prices are not listed, there is no usage dashboard and no hard cutoff, and alert emails go out at 80%, 90% and 100%.
+
+**C3-14. Open before a border-cell timezone rule (see the decision log).** If the owner wants a rule for the 12 points with no US timezone (83 scorable routes), it should land before the window: their buckets are then bought in the same window (about 3,700 units). After the window they wait a year.
+
+#### C3 run sheet (2026-12-17): Task 14's blocks with C3-1 to C3-14 applied
+
+Where plan 2a-3 Task 14 and this sheet differ, this sheet wins. Paid and prod blocks run only in the session the owner talks to, after the owner's written go-ahead in that session. `<repo-root>` is the main checkout on `main`.
+
+**S1 (owner).** Confirm Professional in the Open-Meteo portal and pick the window start (C3-2, C3-10), then:
+
+<!-- c3-sheet:s1 -->
+```bash
+( cd <repo-root>/backend && . scripts/runbook_helpers.sh || exit 1
+  printf '%s\n' YYYY-MM-DD > ../data/review/era5w1_window_start.txt
+  GATE_DIR=../data/review/gates_era5w1_prod gate_pass owner_purchase_confirmed )
+```
+
+**S2 (agent). Checks.** No Open-Meteo call. Expected: all five lines.
+
+<!-- c3-sheet:s2 -->
+```bash
+( cd <repo-root>/backend || exit 1
+  OPEN_METEO_API_KEY="$(railway variable list --service backend --json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("OPEN_METEO_API_KEY", ""))')" || exit 1
+  [ -n "${OPEN_METEO_API_KEY:-}" ] && echo "key present"
+  W="$(cat ../data/review/era5w1_window_start.txt)"; case "$W" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) echo "window start $W" ;; *) echo "bad window start: STOP" ;; esac
+  [ -f ../data/review/gates_era5w1_prod/owner_purchase_confirmed.ok ] && echo "owner confirmed"
+  [ -f ../data/review/gates_2a4_prod/verified_2a4.ok ] && echo "2a-4 is on prod"
+  [ -f ../data/review/gates_mpc2_prod/c2_epqs.ok ] && grep -qx 'RUNBOOK_EXIT=0' ../data/review/logs/mpc2_routes_prod.log && echo "D2 is on prod" )
+```
+
+**S3 (agent, then owner). The branch plan and the 20,000-unit slice.** Run plan 2a-4's re-entry block with `B=p2a-4-rehearsal` first, then in that shell:
+
+<!-- c3-sheet:s3-plan -->
+```bash
+W="$(cat ../data/review/era5w1_window_start.txt)"
+save_once ../data/review/era5w1_plan_branch.json INGMOD app.pipelines.era5_window plan --window-start "$W" --initial-window
+```
+
+Expected: `over_plan_stop: false`, about 1.73M `total_units` for a December start (C3-9), no unregistered buckets.
+
+<!-- c3-sheet:s3-slice -->
+```bash
+( [ -n "${TARGET_HOST-}" ] && [ "$TARGET_HOST" != production ] || { echo "not on the rehearsal branch: run the re-entry block" >&2; exit 1; }
+  # REHEARSAL BRANCH (paid)
+  W="$(cat ../data/review/era5w1_window_start.txt)" || exit 1
+  OPEN_METEO_API_KEY="$(railway variable list --service backend --json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("OPEN_METEO_API_KEY", ""))')" || exit 1
+  [ -n "${OPEN_METEO_API_KEY:-}" ] || { echo "refusing: OPEN_METEO_API_KEY missing" >&2; exit 1; }
+  export OPEN_METEO_API_KEY
+  bg_start ../data/review/logs/era5w1_branch_s1.log INGMOD app.pipelines.era5_window run --window-start "$W" --initial-window --max-units 20000 )
+```
+
+<!-- c3-sheet:s3-after -->
+```bash
+bg_wait ../data/review/logs/era5w1_branch_s1.log
+save_once ../data/review/era5w1_branch_spent.txt printf '%s\n' 20000
+VERIFY tests/verify/test_phase2a_conditions.py -q -s -k "test_no_visibility_"
+save_once ../data/review/era5w1_explain_branch.txt ANALYST_PSQL -v ON_ERROR_STOP=1 -At -c "EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM accident_conditions"
+```
+
+Expected: `finished ok`, `fill.done` > 0, `fill.failed: 0`, `fill.stopped_for_budget: true`; an index scan on the conditions primary key. **STOP, owner (C3-3):** no Open-Meteo usage-alert email has arrived; then the owner runs `gate_pass owner_units_confirmed_branch` as in S1's block.
+
+**S4 (owner go, then agent). Prod.**
+
+<!-- c3-sheet:4a -->
+```bash
+( cd <repo-root>/backend && . scripts/runbook_helpers.sh && export TARGET_HOST=production GATE_DIR=../data/review/gates_era5w1_prod || exit 1
+  # PRODUCTION
+  for f in gate_pass gate_require bg_start bg_wait save_once; do type "$f" >/dev/null 2>&1 || { echo "runbook helpers are stale: STOP" >&2; exit 1; }; done
+  gate_require owner_purchase_confirmed || exit 1
+  gate_require owner_units_confirmed_branch || exit 1
+  [ -f ../data/review/gates_2a4_prod/verified_2a4.ok ] || { echo "Task 13 has not finished on prod: STOP" >&2; exit 1; }
+  [ -f ../data/review/gates_mpc2_prod/c2_epqs.ok ] && grep -qx 'RUNBOOK_EXIT=0' ../data/review/logs/mpc2_routes_prod.log || { echo "D2 is not on prod: STOP" >&2; exit 1; }
+  [ -s ../data/review/era5w1_branch_spent.txt ] || { echo "branch spend not recorded: STOP" >&2; exit 1; }
+  ( set -a; . ./.env.ingest; set +a; case "${INGEST_DATABASE_URL:-}" in ""|*-pooler*) exit 1 ;; esac ) || { echo "ingest URL is missing or a -pooler host: STOP" >&2; exit 1; }
+  cur="$(MIG current)" || exit 1; printf '%s\n' "$cur"
+  case "$cur" in 0010_accident_route_links | "0010_accident_route_links (head)") ;; *) echo "prod is not at 0010_accident_route_links: STOP" >&2; exit 1 ;; esac
+  gate_pass prod_ready )
+```
+
+4b (snapshot `pre-era5-w1`) and 4c (the plan gate, then the owner's "plan ok" and `gate_pass owner_prod_plan_ack`) are plan 2a-3 Task 14's blocks unchanged.
+
+<!-- c3-sheet:4d -->
+```bash
+( cd <repo-root>/backend && . scripts/runbook_helpers.sh && export TARGET_HOST=production GATE_DIR=../data/review/gates_era5w1_prod || exit 1
+  # PRODUCTION (paid)
+  gate_require plan_ok || exit 1
+  gate_require owner_prod_plan_ack || exit 1
+  W="$(cat ../data/review/era5w1_window_start.txt)" || exit 1
+  OPEN_METEO_API_KEY="$(railway variable list --service backend --json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("OPEN_METEO_API_KEY", ""))')" || exit 1
+  [ -n "${OPEN_METEO_API_KEY:-}" ] || { echo "refusing: OPEN_METEO_API_KEY missing" >&2; exit 1; }
+  export OPEN_METEO_API_KEY
+  bg_start ../data/review/logs/era5w1_prod_s1.log INGMOD app.pipelines.era5_window run --window-start "$W" --initial-window --max-units 1000000 )
+```
+
+Each slice is followed by Task 14's `bg_wait` block for its log. After slice 1: `units_spent_window` at most 1,000,000, then **STOP, owner (C3-3)**, then `gate_pass owner_units_confirmed_prod`.
+
+<!-- c3-sheet:4e -->
+```bash
+( cd <repo-root>/backend && . scripts/runbook_helpers.sh && export TARGET_HOST=production GATE_DIR=../data/review/gates_era5w1_prod || exit 1
+  # PRODUCTION (paid)
+  gate_require owner_units_confirmed_prod || exit 1
+  S1_LOG=../data/review/logs/era5w1_prod_s1.log  # edit to the _r2/_r3 name if slice 1 needed a rerun
+  bg_wait "$S1_LOG" 0 >/dev/null || { echo "$S1_LOG has not finished ok: STOP" >&2; exit 1; }
+  W="$(cat ../data/review/era5w1_window_start.txt)" || exit 1
+  OPEN_METEO_API_KEY="$(railway variable list --service backend --json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("OPEN_METEO_API_KEY", ""))')" || exit 1
+  [ -n "${OPEN_METEO_API_KEY:-}" ] || { echo "refusing: OPEN_METEO_API_KEY missing" >&2; exit 1; }
+  export OPEN_METEO_API_KEY
+  bg_start ../data/review/logs/era5w1_prod_s2.log INGMOD app.pipelines.era5_window run --window-start "$W" --initial-window --max-units 2500000 )
+```
+
+At about 1.73M planned, slice 2 should finish the window (`fill.chunks == fill.pending_lag_edge + fill.edge_trimmed`, `normals.due: 0`); 4f is then skipped.
+
+<!-- c3-sheet:4f -->
+```bash
+( cd <repo-root>/backend && . scripts/runbook_helpers.sh && export TARGET_HOST=production GATE_DIR=../data/review/gates_era5w1_prod || exit 1
+  # PRODUCTION (paid)
+  gate_require owner_units_confirmed_prod || exit 1
+  S2_LOG=../data/review/logs/era5w1_prod_s2.log  # edit to the _r2/_r3 name if slice 2 needed a rerun
+  bg_wait "$S2_LOG" 0 >/dev/null || { echo "$S2_LOG has not finished ok: STOP" >&2; exit 1; }
+  W="$(cat ../data/review/era5w1_window_start.txt)" || exit 1
+  CAP=$((4500000 - $(cat ../data/review/era5w1_branch_spent.txt)))
+  echo "final cap $CAP"
+  OPEN_METEO_API_KEY="$(railway variable list --service backend --json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("OPEN_METEO_API_KEY", ""))')" || exit 1
+  [ -n "${OPEN_METEO_API_KEY:-}" ] || { echo "refusing: OPEN_METEO_API_KEY missing" >&2; exit 1; }
+  export OPEN_METEO_API_KEY
+  bg_start ../data/review/logs/era5w1_prod_s3.log INGMOD app.pipelines.era5_window run --window-start "$W" --initial-window --max-units "$CAP" )
+```
+
+<!-- c3-sheet:4g -->
+```bash
+( cd <repo-root>/backend && . scripts/runbook_helpers.sh && export TARGET_HOST=production GATE_DIR=../data/review/gates_era5w1_prod || exit 1
+  # PRODUCTION (read-only)
+  gate_require owner_units_confirmed_prod || exit 1
+  LAST_SLICE_LOG=../data/review/logs/era5w1_prod_s2.log  # edit to s3's log if 4f ran, or the _r2/_r3 name if the last slice needed a rerun
+  bg_wait "$LAST_SLICE_LOG" 0 >/dev/null || { echo "$LAST_SLICE_LOG has not finished ok: STOP" >&2; exit 1; }
+  bg_start ../data/review/logs/verify_era5w1_prod.log VERIFY tests/verify/test_phase2a_foundation.py tests/verify/test_phase2a_repair.py tests/verify/test_phase2a_conditions.py tests/verify/test_mp_catalog.py tests/verify/test_mp_features.py -q -s )
+```
+
+Then `bg_wait ../data/review/logs/verify_era5w1_prod.log` (C3-11 for what must pass). R6 follows once, by the K6 path (Stage C3 step 5). `p2a-4-rehearsal` is deleted only with the owner's consent; `pre-era5-w1` stays.
+
 ### Stage D3: R10 accident route links (rule pass, optional review, LLM pass)
 
 Prerequisites: B and D1 on prod. Run it after C3, or between D2 and C3, but never during a window run. The LLM pass runs on prod only (plan ruling 2026-10-15).
@@ -568,6 +729,11 @@ Gates: `c3_ready`, `snapshot`, `c3_apply`, `llm_verify`, and the r10_llm gate ro
 Runtime: the rule pass takes minutes. The LLM run is unmeasured; it is bounded by the cap and by 2 attempts per accident.
 
 Rollback: `pre-mpc-3`. Owner decisions are protected by the `r10_unresolved_keep_decisions` trigger.
+
+D3 preview (2026-12-17; `ING r10` dry run on `mpc-2-rehearsal`, read-only, evidence `mpc3pre_r10_dry_mpc2branch.json`; **OWNER-REVIEW before the D3 rehearsal**):
+- **D3-1. The rule pass has nothing to do.** 1,183 legacy accidents, `links: {}`, `unresolved: {}`. Every legacy row has a legacy route (none is mountain-only). 720 already carry an `mp_route_id` the catalog holds (the view's identity row), and R3 holds the other 463 (`r3_unlinked` 210, `r3_unlinked_mismatch` 253). The plan expected `links: {legacy_mp_id: N}` and a residue of about 762.
+- **D3-2. The LLM pass has no cases.** It reads `internal.r10_unresolved`, and held rows are never listed there. The rulings that sent work "to D3" (the mismatched cleared links, 145 then and 253 now, and the roughly 135 wrong links on stated rows) have no step in Task 16 and no code path. How those rows get reviewed is a design call for the owner.
+- **D3-3. `legacy_conflict` is 509** (the plan: report any non-zero count). Of the 720 rows that keep an `mp_route_id`, the legacy route's own MP id agrees for 211 and differs for 509. Which side is right is not known; training reads the `mp_route_id` side through the view.
 
 ### Stage E1: rock tick loads
 
