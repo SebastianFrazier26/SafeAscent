@@ -141,6 +141,12 @@ ANALYST_PSQL() { ( _need_target && _load ./.env.analyst || exit 1
   _split_verified "$url" && _need_psql || exit 1
   psql "$PG_URL_NOPASS" -X "$@" ); }
 
+# Read-only review tools as `analyst` (D3 held links, state backfill). TARGET_HOST reaches the module,
+# which refuses unless its URL's host is that target; DATABASE_URL only satisfies Settings.
+ANALYSTMOD() { ( _need_target && _load ./.env.analyst || exit 1
+  url="$(_retarget "${ANALYST_DATABASE_URL:-}")" || exit 1
+  TARGET_HOST="$TARGET_HOST" ANALYST_DATABASE_URL="$url" DATABASE_URL="$url" uv run python -m "$@" ); }
+
 VERIFY() { ( _need_target && _load ./.env.analyst || exit 1
   url="$(_retarget "${ANALYST_DATABASE_URL:-}")" || exit 1
   VERIFY_DATABASE_URL="$url" uv run pytest -m db "$@" ); }

@@ -7,10 +7,10 @@ with a confidence and a one-line reason, into a gitignored review CSV. It never 
 database: the CLI runs as the read-only `analyst` role inside a READ ONLY transaction that is
 rolled back. Applying any proposal is a later, owner-present step.
 
-Run from backend/ with the runbook helpers sourced and TARGET_HOST set to a Neon branch host:
-    ( _need_target && _load ./.env.analyst && \
-      ANALYST_DATABASE_URL="$(_retarget "$ANALYST_DATABASE_URL")" \
-      uv run python -m app.data.repair.held_links --out ../data/review/<name>.csv )
+Run from backend/ with the runbook helpers sourced (ANALYSTMOD refuses unless TARGET_HOST is a
+Neon branch host or `production`, retargets the analyst URL, and sets DATABASE_URL, which Settings
+requires):
+    TARGET_HOST=<branch host> ANALYSTMOD app.data.repair.held_links --out ../data/review/<name>.csv
 """
 
 from __future__ import annotations
@@ -20,18 +20,21 @@ import asyncio
 import json
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TypeVar
 
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 from sqlalchemy.pool import NullPool
 
 from app.data.repair import review
 from app.data.repair.geocode import STATE_CONTRADICTION, _state_level_routes, foreign_state
-from app.data.repair.legacy_links import R3_LINK_SQL, R3_CONTRADICTED_SQL, _legacy_id, _legacy_rows, r3_hold
+from app.data.repair.legacy_links import _legacy_id, _legacy_rows, load_holds
 from app.pipelines.gnis import state_code
 from app.pipelines.textsim import jaro_winkler, normalize_text, place_key
 
@@ -48,7 +51,7 @@ _GENERIC_NAME_WORDS = frozenset({
 })
 # Words that say "this is a route" rather than which one ("West Buttress route").
 _ROUTE_FILLER = frozenset({"route", "the", "via"})
-# MP area names sometimes carry scraped page counters ("Yosemite National Park1,824/408/...").
+# MP area names sometimes carry trailing page counters ("Fixture Park12/34/5,678").
 _AREA_JUNK = re.compile(r"[\d][\d,/]*$")
 _APOSTROPHE = re.compile(r"[’']")
 # geocode.GNIS_ALIASES' Denali entry, as a place key: records say "Mount McKinley", MP says "Denali".
@@ -314,24 +317,17 @@ AREA_NAMES_SQL = text("SELECT mp_id, name FROM mp_locations")
 
 
 async def load_held(conn: AsyncConnection) -> list[HeldRow]:
-    """Exactly the rows R10 holds (legacy_links.r3_hold), minus any owner- or LLM-decided accident."""
-    rows = await _legacy_rows(conn)
-    cleared = {int(a): old for a, old, new in (await conn.execute(R3_LINK_SQL)).all() if new is None}
-    contradicted = frozenset(int(a) for (a,) in (await conn.execute(R3_CONTRADICTED_SQL)).all())
-    decided = {int(a) for (a,) in (await conn.execute(text(
-        "SELECT accident_id FROM internal.r10_unresolved WHERE owner_decision IS NOT NULL "
-        "UNION SELECT accident_id FROM accident_legacy_links WHERE method = 'llm'"))).all()}
-    holds = {r.accident_id: (r, h) for r in rows if r.accident_id not in decided
-             for h in [r3_hold(r, cleared, contradicted)] if h is not None}
+    """Exactly the rows R10 holds (legacy_links.load_holds, the object run_r10 reads)."""
+    rows = {r.accident_id: r for r in await _legacy_rows(conn)}
+    holds = await load_holds(conn, list(rows.values()))
     methods = {int(a): m for a, m in (await conn.execute(R3_METHOD_SQL)).all()}
     texts = {int(a): (s, m, loc, rt, ln) for a, s, m, loc, rt, ln in
-             (await conn.execute(HELD_TEXT_SQL, {"ids": sorted(holds)})).all()}
+             (await conn.execute(HELD_TEXT_SQL, {"ids": sorted(holds.held)})).all()}
     out = []
-    for aid in sorted(holds):
-        legacy, hold = holds[aid]
+    for aid in sorted(holds.held):
         s, m, loc, rt, ln = texts[aid]
-        out.append(HeldRow(aid, hold, methods.get(aid), s, place_text(m, loc), rt, ln,
-                           _legacy_id(cleared.get(aid)), _legacy_id(legacy.legacy_mp_id)))
+        out.append(HeldRow(aid, holds.held[aid], methods.get(aid), s, place_text(m, loc), rt, ln,
+                           _legacy_id(holds.cleared.get(aid)), _legacy_id(rows[aid].legacy_mp_id)))
     return out
 
 
@@ -387,30 +383,65 @@ async def run(conn: AsyncConnection, out: Path, overwrite: bool) -> dict[str, ob
     return summary(proposals, by_id) | {"out": str(out)}
 
 
+T = TypeVar("T")
+
+
+def analyst_url(url: str | None, target_host: str | None) -> str:
+    """The asyncpg URL for the analyst role, refused unless TARGET_HOST is stated (a Neon branch host,
+    or `production` for the env file's own host, as runbook_helpers' _need_target) and the URL points
+    at it, so a shell that forgot to retarget never reads prod by default."""
+    target = (target_host or "").strip()
+    if not target:
+        raise SystemExit("TARGET_HOST is unset: export a Neon branch host, or TARGET_HOST=production for prod")
+    if not url:
+        raise SystemExit("ANALYST_DATABASE_URL is not set (the read-only analyst role's URL)")
+    try:
+        parsed = make_url(url)
+    except ArgumentError:
+        # SQLAlchemy's message quotes the whole URL, password included; never echo it.
+        raise SystemExit("ANALYST_DATABASE_URL is not a valid URL") from None
+    if target != "production" and (parsed.host or "").lower() != target.lower():
+        raise SystemExit("ANALYST_DATABASE_URL does not point at TARGET_HOST; run through ANALYSTMOD, which retargets it")
+    return parsed.set(drivername="postgresql+asyncpg", query={}).render_as_string(hide_password=False)
+
+
+class _Target(BaseSettings):
+    # The shell's TARGET_HOST only, never a .env file: the target is stated per run (as era5_window's
+    # _ExportedKey reads the paid key).
+    model_config = SettingsConfigDict(env_file=None, extra="ignore")
+    TARGET_HOST: str = ""
+
+
 def _engine_url() -> str:
     from app.config import settings
 
-    url = settings.ANALYST_DATABASE_URL
-    if not url:
-        raise SystemExit("ANALYST_DATABASE_URL is not set (the read-only analyst role's URL)")
-    return make_url(url).set(drivername="postgresql+asyncpg", query={}).render_as_string(hide_password=False)
+    return analyst_url(settings.ANALYST_DATABASE_URL, _Target().TARGET_HOST)
 
 
-async def _main(args: argparse.Namespace) -> None:
+def analyst_engine() -> AsyncEngine:
     from app.pipelines.db import verified_connect_args
 
     url = _engine_url()
-    engine = create_async_engine(url, poolclass=NullPool,
-                                 connect_args=verified_connect_args(url, var="ANALYST_DATABASE_URL"))
+    return create_async_engine(url, poolclass=NullPool,
+                               connect_args=verified_connect_args(url, var="ANALYST_DATABASE_URL"))
+
+
+async def read_only(engine: AsyncEngine, fn: Callable[[AsyncConnection], Awaitable[T]]) -> T:
+    """fn on one connection whose transaction is READ ONLY from its first statement and always rolled
+    back: the analyst role is read-only too, but the tool must not depend on which role it was given."""
     try:
         async with engine.connect() as conn:
             await conn.execute(text("SET TRANSACTION READ ONLY"))
             try:
-                result = await run(conn, Path(args.out), bool(args.overwrite))
+                return await fn(conn)
             finally:
                 await conn.rollback()
     finally:
         await engine.dispose()
+
+
+async def _main(args: argparse.Namespace) -> None:
+    result = await read_only(analyst_engine(), lambda conn: run(conn, Path(args.out), bool(args.overwrite)))
     print(json.dumps(result, sort_keys=True))
 
 
