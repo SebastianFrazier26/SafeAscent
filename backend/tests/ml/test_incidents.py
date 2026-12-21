@@ -182,18 +182,19 @@ def test_flags_carry_ski_approach_and_llm_link():
     assert p.flags == frozenset({"ski_approach", "llm_link"})
 
 
-def test_only_a_multi_fatal_accident_leaves_weight_one(monkeypatch):
+def test_a_multi_fatal_accident_counts_the_owners_one_and_a_half():
     from app.ml import incidents
 
+    # Owner ruling 2026-12-21: fixed, whatever the number of deaths.
+    assert incidents.MULTI_FATAL_WEIGHT == 1.5
     for level in (None, "fatal", "serious", "minor", "near_miss"):
         assert incidents.severity_weight(level) == 1.0
-    monkeypatch.setattr(incidents, "MULTI_FATAL_WEIGHT", 2.5)
-    assert incidents.severity_weight("multi_fatal") == 2.5
+    assert incidents.severity_weight("multi_fatal") == 1.5
     p = place(row(weight=incidents.severity_weight("multi_fatal")), AREAS)
-    assert p.weight == 2.5 and window_fraction(p, date(2010, 1, 1), date(2011, 1, 1)) * p.weight == 2.5
+    assert p.weight == 1.5 and window_fraction(p, date(2010, 1, 1), date(2011, 1, 1)) * p.weight == 1.5
 
 
-def test_multi_fatal_refuses_until_the_owner_sets_a_weight_above_one(monkeypatch):
+def test_multi_fatal_weight_must_be_set_and_above_one(monkeypatch):
     from app.ml import incidents
 
     monkeypatch.setattr(incidents, "MULTI_FATAL_WEIGHT", None)

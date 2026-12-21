@@ -21,11 +21,10 @@ from app.pipelines.gnis import state_code
 
 MULTI_FATAL_LEVEL = "multi_fatal"
 MULTI_FATAL_MIN_DEATHS = 2
-# Owner ruling 2026-12-21: an accident with several deaths is one accident with a top severity,
-# "higher severity score than 1 death". Every other accident counts 1 (spec M7). The owner has not
-# set how much higher: until then a multi-fatal accident refuses training (severity_weight) rather
-# than count as 1 or as a guessed number.
-MULTI_FATAL_WEIGHT: float | None = None
+# Owner rulings 2026-12-21: an accident with several deaths is one accident with a top severity,
+# "higher severity score than 1 death", and it counts 1.5, fixed, however many died. Every other
+# accident counts 1 (spec M7). None would make severity_weight refuse a multi-fatal accident.
+MULTI_FATAL_WEIGHT: float | None = 1.5
 
 
 class SeverityWeightUnset(RuntimeError):
