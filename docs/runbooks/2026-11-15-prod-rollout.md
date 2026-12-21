@@ -249,6 +249,8 @@ Re-run it after any PR this runbook needs (K1, K18) has merged, and record the c
 
 **K20. Stale note in plan 2a-3 Task 12.** Step 1 says `grants_phase2.sql` grants SELECT on `weather` (Task 8). On `main` it revokes it. This matters only for K6.
 
+**K21. Review imports read the `-CONSENSUS.csv` file (owner ruling 2026-12-20, confirming the 2026-11-22 Step 12f default).** Where a review set was answered by the three-model protocol (`data/review/labels/PROTOCOL.md`), every `*-import --review-file` on a branch or prod reads `<name>-CONSENSUS.csv`, never the plain `<name>.csv` export, whose answer column is blank (the importer refuses it). Gates are unchanged: `same_ids` still compares the plain branch export with the `_prod` export. Before the import, in the same block, `consensus_matches <name>.csv <name>-CONSENSUS.csv <answer column>` must pass: same header, same rows in the same order, and only the answer column differs. Answer columns: `duplicates` `decision`, `r3a_moves` `correct`, `r3_ambiguous` `gnis_id`, `r3_spot_check` `plausible`, `r4_activity_review` `activity_class`. Checked 2026-12-21 on the five Stage B sets that Step 12f imported: all five pass (1,694 / 3 / 4 / 50 / 51 rows). A set the owner fills by hand (for example `r10_unresolved.csv`) has no CONSENSUS file and is imported as filled.
+
 ## 3. Stages in dependency order
 
 | Stage | What | Migration | Snapshot | Who |
