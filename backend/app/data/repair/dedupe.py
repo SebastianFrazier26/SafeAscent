@@ -857,6 +857,21 @@ async def run_r5_import(conn: AsyncConnection, args: argparse.Namespace) -> dict
             "pass --overwrite to replace those decisions"
         )
     new = {p: v for p, v in incoming.items() if plan.owner.get(p) != v[0]}
+    # A same-day 'distinct' the owner keeps under r5-v4 is the same answer as the r5-v3 default
+    # it replaces, so it would count as unchanged; it is re-recorded under r5-v4 (2026-12-21),
+    # or the acceptance cell and r5-same-day-export would still treat it as the stale default.
+    versions = {
+        (int(a), int(b)): str(v)
+        for a, b, v in (await conn.execute(text(
+            "SELECT low_id, high_id, rule_version FROM internal.duplicate_decisions WHERE decided_by = 'owner'"))).all()
+    }
+    same_day = {m: n for n, group in enumerate(nps_same_day_groups(list(plan.rows.values()))) for m in group}
+    reconfirmed = sorted(
+        p for p in incoming
+        if p not in new and versions.get(p) in PRE_SAME_DAY_VERSIONS
+        and p[0] in same_day and same_day[p[0]] == same_day.get(p[1])
+    )
+    new |= {p: incoming[p] for p in reconfirmed}
     owner_after = {p: (d, "owner") for p, d in plan.owner.items()} | {p: (d, "owner") for p, (d, _) in new.items()}
     resolve_merges(plan.rows, owner_after)
     if args.apply:
@@ -867,8 +882,9 @@ async def run_r5_import(conn: AsyncConnection, args: argparse.Namespace) -> dict
                 "decision = EXCLUDED.decision, decided_by = 'owner', rule_version = EXCLUDED.rule_version, "
                 "run_id = NULL, decided_at = now()"),
                 {"lo": lo, "hi": hi, "s": score, "d": d, "v": R5_BASE})
-    overwritten = [f"{lo}-{hi}: {plan.owner[(lo, hi)]}->{d}" for (lo, hi), (d, _) in sorted(new.items()) if (lo, hi) in plan.owner]
+    overwritten = [f"{lo}-{hi}: {plan.owner[(lo, hi)]}->{d}" for (lo, hi), (d, _) in sorted(new.items())
+                   if (lo, hi) in plan.owner and plan.owner[(lo, hi)] != d]
     return {
         "mode": "apply" if args.apply else "dry_run", "imported": len(new), "unchanged": len(incoming) - len(new),
-        "overwritten": overwritten,
+        "overwritten": overwritten, "reconfirmed": [f"{lo}-{hi}: {incoming[(lo, hi)][0]}" for lo, hi in reconfirmed],
     }

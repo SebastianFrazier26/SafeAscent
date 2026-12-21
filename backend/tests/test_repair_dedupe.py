@@ -879,3 +879,32 @@ def test_r5_same_day_export_lists_r5_v3_owner_distincts_and_their_flip_merges_th
 
     with migrated_db(seed_sql=SAME_DAY_SEED) as name:
         asyncio.run(scenario(sa_url(name)))
+
+
+@requires_pg
+def test_r5_import_rerecords_a_kept_same_day_distinct_under_r5_v4(tmp_path, monkeypatch):
+    monkeypatch.setattr(review, "REVIEW_DIR", tmp_path)
+    out = tmp_path / "same_day.csv"
+    ids = (900000001, 900000002, 900000003)
+
+    async def scenario(url: str) -> None:
+        engine = create_async_engine(url)
+        try:
+            async with engine.begin() as conn:
+                await dedupe.run_r5_same_day_export(conn, _args(out=str(out)))
+            _fill(out, {(str(ids[0]), str(ids[1])): "merge", (str(ids[0]), str(ids[2])): "distinct"})
+            async with engine.begin() as conn:
+                summary = await dedupe.run_r5_import(conn, _args(review_file=str(out), overwrite=True, apply=True))
+                assert summary["overwritten"] == [f"{ids[0]}-{ids[1]}: distinct->merge"]
+                assert summary["reconfirmed"] == [f"{ids[0]}-{ids[2]}: distinct"]
+                versions = await _all(conn, "SELECT low_id, high_id, decision, rule_version FROM "
+                                            "internal.duplicate_decisions ORDER BY low_id, high_id")
+                assert versions == [(ids[0], ids[1], "merge", "r5-v4"), (ids[0], ids[2], "distinct", "r5-v4")]
+                again = await dedupe.run_r5_import(conn, _args(review_file=str(out), overwrite=True, apply=True))
+                assert again["imported"] == 0 and again["reconfirmed"] == []
+                assert (await dedupe.run_r5_same_day_export(conn, _args(out=str(out), overwrite=True)))["pairs"] == 0
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=SAME_DAY_SEED) as name:
+        asyncio.run(scenario(sa_url(name)))
