@@ -1,4 +1,5 @@
 import asyncio
+import json
 import importlib.util
 import math
 from pathlib import Path
@@ -22,7 +23,7 @@ from app.pipelines.localday import (
     tz_for_point,
 )
 from app.pipelines.validate import ValidationReport, in_us
-from tests.pgtest import migrated_db, requires_pg, sa_url
+from tests.pgtest import fetch, migrated_db, requires_pg, sa_url
 
 
 @pytest.mark.parametrize(
@@ -49,18 +50,46 @@ def test_open_ocean_has_no_civil_zone():
     [
         (48.38, -92.41, "America/Chicago"),  # Minnesota border; the finder says America/Winnipeg
         (59.63, -135.16, "America/Juneau"),  # Skagway; the finder says America/Vancouver
+        (29.2, -102.89, "America/Chicago"),  # Big Bend, Texas; the finder says America/Matamoros
         (32.43, -118.62, "America/Los_Angeles"),  # offshore California, no land zone
         (43.11, -69.91, "America/New_York"),  # coastal Maine, no land zone
-        (49.25, -123.1, "America/Los_Angeles"),  # Vancouver: inside the US boxes, same offset
     ],
 )
-def test_a_point_in_the_us_boxes_with_no_us_zone_takes_the_nearest_us_zone(lat, lon, zone):
+def test_a_us_record_in_the_us_boxes_with_no_us_zone_takes_the_nearest_us_zone(lat, lon, zone):
     # Owner ruling 2026-12-20 (s-border): up to an hour off is accepted over no weather at all.
     assert in_us(lat, lon)
     assert localday._finder().timezone_at_land(lng=lon, lat=lat) not in US_ZONES
-    assert tz_for_point(lat, lon) == zone
-    assert localday._zone(lat, lon) == (zone, None)
-    assert registrable(lat, lon)
+    assert tz_for_point(lat, lon, us_record=True) == zone
+    assert localday._zone(lat, lon, us_record=True) == (zone, None)
+    assert registrable(lat, lon, us_record=True)
+
+
+@pytest.mark.parametrize(
+    "lat,lon,reason",
+    [
+        (49.25, -123.1, "non_us_timezone"),  # Vancouver
+        (48.43, -123.37, "non_us_timezone"),  # Victoria
+        (43.65, -79.38, "non_us_timezone"),  # Toronto
+        (45.5, -73.57, "non_us_timezone"),  # Montreal
+        (49.3, -105.25, "non_us_timezone"),  # the Saskatchewan strip (Regina's zone, no summer time)
+        (32.53, -117.04, "non_us_timezone"),  # Tijuana, on the line
+        (28.64, -106.09, "non_us_timezone"),  # Chihuahua, interior northern Mexico
+        (32.43, -118.62, "no_timezone"),  # offshore California, but not a US record
+    ],
+)
+def test_a_point_that_is_not_a_us_record_never_takes_a_us_zone(lat, lon, reason):
+    # Review of PR #49: v1 gave every point in the boxes a US zone. Canadian accidents are recorded
+    # but left out for now (owner, 2026-12-21), so no foreign or unknown record gets a US day.
+    assert in_us(lat, lon)
+    assert tz_for_point(lat, lon) is None
+    assert localday._zone(lat, lon) == (None, reason)
+    assert not registrable(lat, lon)
+
+
+@pytest.mark.parametrize("state,us", [("Minnesota", True), ("MN", True), ("British Columbia", False),
+                                      ("Canada", False), ("", False), (None, False)])
+def test_an_accident_is_a_us_record_only_when_its_state_is_a_us_state(state, us):
+    assert localday.us_state_record(state) is us
 
 
 def test_a_point_outside_the_us_boxes_never_takes_a_us_zone():
@@ -93,14 +122,14 @@ def test_a_ring_that_crosses_the_antimeridian_wraps_its_longitude(lat, lon):
     # Aleutian sea points inside the US boxes: an unwrapped ring probe reached |lon| > 180, which
     # timezonefinder rejects with ValueError, aborting register mid-run.
     assert in_us(lat, lon)
-    zone, problem = localday._zone(lat, lon)
+    zone, problem = localday._zone(lat, lon, us_record=True)
     assert zone in US_ZONES and problem is None
 
 
 def test_nearest_rule_gives_up_beyond_the_radius(monkeypatch):
     monkeypatch.setattr(localday, "_finder", lambda: _RingFinder(localday.BORDER_MAX_KM + 5, ("America/Denver",) * 2))
     assert localday.nearest_us_zone(40.0, -100.0) is None
-    assert localday._zone(40.0, -100.0) == (None, "non_us_timezone")
+    assert localday._zone(40.0, -100.0, us_record=True) == (None, "non_us_timezone")
 
 
 def test_registrable_is_registers_own_rule():
@@ -151,13 +180,13 @@ def test_unusable_zone_names_are_quarantined_before_any_write(monkeypatch, name,
     # The DB only checks tz <> '': a zone the tz database cannot resolve must never reach a row.
     monkeypatch.setattr(localday, "_finder", lambda: _FakeFinder(name))
     report = ValidationReport("t")
-    assert asyncio.run(register_series(_NoConn(), [(40.0, -105.3)], report=report)) == set()
+    assert asyncio.run(register_series(_NoConn(), [(40.0, -105.3, True)], report=report)) == set()
     assert dict(report.quarantined) == {reason: 1}
 
 
 @requires_pg
 def test_register_series_is_idempotent_and_marks_normals_pending():
-    points = [(40.01, -105.27), (40.02, -105.28), (50.0, -115.5)]
+    points = [(40.01, -105.27, True), (40.02, -105.28, True), (50.0, -115.5, True)]
 
     async def scenario(url: str):
         engine = create_async_engine(url)
@@ -233,7 +262,7 @@ def test_register_all_assigns_clears_and_registers_incident_and_route_series():
     with migrated_db(seed_sql=SEED) as name:
         first, quarantined, tz_first, second, tz_second, series = asyncio.run(_register_twice(sa_url(name)))
     assert first == {"accident_tz_changed": 5, "accident_tz_assigned": 3, "incident_series": 1,
-                     "route_series": 2, "series_total": 2}
+                     "route_series": 2, "series_total": 2, "border_rule_accidents": 0, "border_rule_series": 0}
     assert quarantined == {"outside_us": 1}
     assert tz_first == [(1, "America/Denver"), (2, "America/Los_Angeles"), (3, "America/New_York"),
                         (4, None), (5, None), (6, None)]
@@ -257,7 +286,7 @@ def test_a_half_null_route_point_takes_its_area_pair_never_a_mix():
         engine = create_async_engine(url)
         try:
             async with engine.connect() as conn:
-                return sorted(tuple(map(float, r)) for r in (await conn.execute(text(localday.ROUTE_POINTS_SQL))).all())
+                return sorted((float(a), float(b)) for a, b, _ in (await conn.execute(text(localday.ROUTE_POINTS_SQL))).all())
         finally:
             await engine.dispose()
 
@@ -307,10 +336,56 @@ def test_register_logged_writes_one_ok_run_with_its_quarantine():
 
     with migrated_db(seed_sql=SEED) as name:
         result, log, quarantine = asyncio.run(scenario(sa_url(name)))
+        report = fetch(name, "SELECT validation_report FROM source_ingest_log")
+    logged = json.loads(report[0][0]) if isinstance(report[0][0], str) else report[0][0]
+    assert logged["rule_version"] == localday.BORDER_RULE
+    assert (logged["border_rule_accidents"], logged["border_rule_series"]) == (0, 0)
     assert result["series_total"] == 2
     assert result["report"]["quarantined"] == {"outside_us": 1}
     assert log == [("series_register", "ok", 2, 1)]
     assert quarantine == [("series_register", "outside_us")]
+
+
+# Review of PR #49: a US-state route or accident across the line takes the nearest US zone; a
+# Canadian one at Vancouver, inside the boxes, gets none and registers no series.
+BORDER_SEED = (
+    "INSERT INTO accidents (accident_id, source, date, latitude, longitude, is_canonical, activity_class, country, "
+    "date_precision, geocode_precision, tz, year_source, year_lo, year_hi, state) VALUES "
+    f"(11, 'AAC', '2010-07-10', 48.38, -92.41, {_CLEAN}, NULL, NULL, NULL, NULL, 'Minnesota'), "
+    # NULL country keeps a row in accidents_clean (O3): only its state says it is Canadian.
+    "(12, 'AAC', '2010-07-10', 49.25, -123.1, true, 'climbing', NULL, 'day', 'crag', NULL, NULL, NULL, NULL, "
+    "'British Columbia');"
+    "INSERT INTO mp_locations (mp_id, name, latitude, longitude) VALUES "
+    "(900000910, 'Border', 48.38, -92.41), (900000911, 'Abroad', 49.25, -123.1);"
+    "INSERT INTO canonical_areas (area_id, parent_id, path, depth, tree_status, state_code, coord_precision, "
+    "catalog_version) VALUES (900000910, NULL, '900000910', 0, 'us', 'MN', 'none', 't'), "
+    "(900000911, NULL, '900000911', 0, 'foreign_root', NULL, 'none', 't');"
+    "INSERT INTO mp_routes (mp_route_id, name, location_id, latitude, longitude) VALUES "
+    "(900000001, 'R1', 900000910, NULL, NULL), (900000002, 'R2', 900000911, NULL, NULL);"
+)
+
+
+@requires_pg
+def test_the_border_rule_zones_us_records_only_and_counts_them():
+    async def scenario(url: str):
+        engine = create_async_engine(url)
+        try:
+            report = ValidationReport("t")
+            async with engine.begin() as conn:
+                counts = await register_all(conn, report=report)
+                tz = [tuple(r) for r in (await conn.execute(text(TZ_SQL))).all()]
+                series = [tuple(r) for r in (await conn.execute(
+                    text("SELECT grid_bucket, tz FROM grid_bucket_series ORDER BY grid_bucket, tz"))).all()]
+            return counts, dict(report.quarantined), tz, series
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=BORDER_SEED) as name:
+        counts, quarantined, tz, series = asyncio.run(scenario(sa_url(name)))
+    assert tz == [(11, "America/Chicago"), (12, None)]
+    assert series == [(grid_bucket(48.38, -92.41), "America/Chicago")]
+    assert (counts["border_rule_accidents"], counts["border_rule_series"]) == (1, 1)
+    assert quarantined == {"non_us_timezone": 2}
 
 
 def test_the_view_floor_in_migration_0007_matches_incident_start():
