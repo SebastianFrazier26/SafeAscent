@@ -102,9 +102,12 @@ def test_spend_recorded_at_start_counts_even_if_the_run_never_finishes():
 @requires_pg
 def test_a_frozen_clock_places_spend_in_its_january_window_not_the_db_clock():
     # D1: tests (and a replay) run under an injected "now"; the DB's real clock is months away.
-    frozen = datetime(2027, 1, 15, 12, tzinfo=timezone.utc)
-    january = ProWindow(date(2027, 1, 10))
+    # The frozen year follows the real clock (2026-12-21): a fixed 2027 date fell inside the
+    # window around now once the calendar reached it.
     real_today = datetime.now(timezone.utc).date()
+    year = real_today.year + 2
+    frozen = datetime(year, 1, 15, 12, tzinfo=timezone.utc)
+    january = ProWindow(date(year, 1, 10))
     around_now = ProWindow(real_today - timedelta(days=1), initial=True)
 
     async def scenario(url: str) -> tuple[float, float, float]:
@@ -118,7 +121,7 @@ def test_a_frozen_clock_places_spend_in_its_january_window_not_the_db_clock():
                     await record_spend(conn, run_id, 5, at=at)
             async with engine.connect() as conn:
                 return (await units_spent(conn, january), await units_spent(conn, around_now),
-                        await units_spent(conn, ProWindow(date(2028, 1, 10))))
+                        await units_spent(conn, ProWindow(date(year + 1, 1, 10))))
         finally:
             await engine.dispose()
 
