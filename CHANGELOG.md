@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Severity: one accident with several deaths is `multi_fatal` (needs the owner's number before merge) - 2026-12-21
+
+- Owner ruling 2026-12-21 (same-day pairs page): "One accident with multiple deaths should be 1 accident with a MAX severity tag (higher severity score than 1 death)". Migration `0014_multi_fatal_severity` appends `death_count` and `severity_level` to `accidents_clean` (and `accidents_clean_daily`). `death_count` is derived in the view: the park-service records (one per decedent, distinct source ids) in the accident's r5 group; NULL when no park-service record is in it (AAC and avalanche counts live only in narrative text). `severity_level` is `multi_fatal` from 2 deaths, `fatal` for 1, else `injury_severity` normalized. No new stored column, no apply step, no grant change.
+- The model reads `severity_level`: `app.ml.incidents.severity_weight` gives every accident weight 1 (spec M7 unchanged) except `multi_fatal`, which gets `MULTI_FATAL_WEIGHT`. That constant is `None` until the owner sets it; while it is `None`, training refuses a multi-fatal accident (`SeverityWeightUnset`) rather than count it as 1 or guess. Values must be finite and above 1.
+- Practice-copy dry run (`mpc-2-rehearsal`, analyst, read-only, 2026-12-21): today 132 accidents carry a count of 1 and none carries 2 or more; after the r5-v4 merges and Teewinot, 7 accidents in `accidents_clean` become `multi_fatal` (deaths 2, 2, 6, 2, 2, 2, 2). Their heads are park-service rows with no state and a park-centroid point, which the model drops at placement, so no cell count moves on the practice copy today.
+
 ### R5 rule r5-v4: same-day park-service records with no story merge automatically - 2026-12-21
 
 - Owner ruling 2026-12-21, reversing ruling (a) (r5-v3) for this case: "2 stortyless records on the same day in the same place with the same general tag merge automatically." `dedupe.nps_same_day_key`: both rows label-only NPS (`nps_label_only`), the same day-precision date, the same park (`normalize_text` of the mountain field, else location) and the same whole label (activity and cause, e.g. "Climbing - Fall"). Groups of any size merge into one (the 2014-05-28 Rainier six become one accident). A row with a blank park or label, or a date coarser than a day, never matches. Rows need not be exact duplicates. Label-only NPS pairs outside the rule keep r5-v3 (review, conservative default distinct).

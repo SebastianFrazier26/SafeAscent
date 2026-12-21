@@ -19,6 +19,31 @@ from app.ml.cells import NEAREST_AREA_KM, TRUSTED_FOR_CELLS, TYPE_GROUPS
 from app.pipelines.geo import haversine_km
 from app.pipelines.gnis import state_code
 
+MULTI_FATAL_LEVEL = "multi_fatal"
+MULTI_FATAL_MIN_DEATHS = 2
+# Owner ruling 2026-12-21: an accident with several deaths is one accident with a top severity,
+# "higher severity score than 1 death". Every other accident counts 1 (spec M7). The owner has not
+# set how much higher: until then a multi-fatal accident refuses training (severity_weight) rather
+# than count as 1 or as a guessed number.
+MULTI_FATAL_WEIGHT: float | None = None
+
+
+class SeverityWeightUnset(RuntimeError):
+    pass
+
+
+def severity_weight(level: str | None) -> float:
+    """An accident's count in the model: 1, or MULTI_FATAL_WEIGHT for a multi-fatal accident."""
+    if level != MULTI_FATAL_LEVEL:
+        return 1.0
+    w = MULTI_FATAL_WEIGHT
+    if w is None:
+        raise SeverityWeightUnset("a multi_fatal accident needs the owner's MULTI_FATAL_WEIGHT (app.ml.incidents)")
+    if not (math.isfinite(w) and w > 1.0):
+        raise ValueError("MULTI_FATAL_WEIGHT must be finite and above 1 (it must outrank a single death)")
+    return w
+
+
 Level = Literal["cell", "state", "dropped"]
 Reason = Literal[
     # cell
