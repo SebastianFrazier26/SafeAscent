@@ -358,8 +358,8 @@ BORDER_SEED = (
     "INSERT INTO mp_locations (mp_id, name, latitude, longitude) VALUES "
     "(900000910, 'Border', 48.38, -92.41), (900000911, 'Abroad', 49.25, -123.1);"
     "INSERT INTO canonical_areas (area_id, parent_id, path, depth, tree_status, state_code, coord_precision, "
-    "catalog_version) VALUES (900000910, NULL, '900000910', 0, 'us', 'MN', 'none', 't'), "
-    "(900000911, NULL, '900000911', 0, 'foreign_root', NULL, 'none', 't');"
+    "catalog_version) VALUES (900000910, NULL, '900000910', 1, 'us', 'MN', 'none', 't'), "
+    "(900000911, NULL, '900000911', 1, 'foreign_root', NULL, 'none', 't');"
     "INSERT INTO mp_routes (mp_route_id, name, location_id, latitude, longitude) VALUES "
     "(900000001, 'R1', 900000910, NULL, NULL), (900000002, 'R2', 900000911, NULL, NULL);"
 )
