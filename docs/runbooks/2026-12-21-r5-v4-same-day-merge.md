@@ -1,6 +1,6 @@
 # R5 r5-v4: same-day park-service records merge (2026-12-21)
 
-Owner ruling 2026-12-21, reversing ruling (a) of 2026-11-18 for this case: "2 stortyless records on the same day in the same place with the same general tag merge automatically." Code: `dedupe.nps_same_day_key` (rule `r5-v4`). This runbook applies it to production, with the owner present. Nothing here has run yet.
+Owner ruling 2026-12-21, reversing ruling (a) of 2026-11-18 for this case: "2 stortyless records on the same day in the same place with the same general tag merge automatically." Code: `dedupe.nps_same_day_key` (rule `r5-v4`). This runbook applies it to production, with the owner present. The rehearsal ran on 2026-12-21 (results below); production has not.
 
 Same conventions as `2026-11-15-prod-rollout.md` ("How to use this runbook"): main checkout, from `backend/`, helpers only from `scripts/runbook_helpers.sh`, `TARGET_HOST` always explicit, STOP means STOP.
 
@@ -10,6 +10,8 @@ The rule never overrides an owner decision. Every one of the 35 same-day pairs a
 
 The Teewinot file (`data/review/teton_merge_2026-12-21.csv`, owner ruling 2026-12-21) is still needed. Its 1707–1708 row is also in the same-day export, with the same answer, so that row is redundant. Its two rows that join the AAC record 4495 are not covered by the rule (4495 has a story, and only month precision). Importing both files is safe: the second import of an identical answer is a no-op.
 
+The story file (`data/review/story_merge_2026-12-21.csv`, gitignored; owner ruling 2026-12-21, "Have an agent review and merge them if they line up") joins three climbing-club / avalanche-centre records that tell the story of a same-day NPS group, reviewed by an agent from the records' own fields and text (date, park, peak, deaths, cause): 3763 to 1378/1379 (Grand Teton NP, April 2007, two deaths), 961 to 1601–1606 (Liberty Ridge, Mount Rainier, 2014-05-28, six deaths), 4486 to 1676/1677 (Mt. Moran, Grand Teton NP, May 2015, two deaths). Each row carries a one-line `reason`, which `r5-import` ignores. It must be imported after the same-day file: until the NPS pairs are `merge`, its merges contradict their old `distinct` and the import refuses. Left separate: 3972 and 1218 (Rainier, 2010-06-05: the club record counts one death, the NPS group three); 4009, 1102, 4358 and 4679 line up with an NPS group by the records but R5 never scores those pairs, and `r5-import` refuses a pair R5 does not score (an owner question).
+
 Practice-copy dry run (2026-12-21, `mpc-2-rehearsal`, read-only as `analyst`): 29 same-day groups (26 pairs, two threes, one six), 64 rows, exactly the 35 pairs of the pairs page and nothing else. With the 35 answers all `merge` and the Teewinot file: 46 groups (17 today), 0 review pairs, and 12 more rows leave `accidents_clean` (11 from the rule, 1 from Teewinot).
 
 Run this before Stage C3's register/plan: `localday register` reads `accidents_clean`, so a merge after the window was bought leaves series for rows that are no longer canonical.
@@ -17,8 +19,9 @@ Run this before Stage C3's register/plan: `localday register` reads `accidents_c
 ## Prerequisites
 
 - The r5-v4 PR is merged and the main checkout is on `main` at that merge.
-- **OWNER-REVIEW:** the owner's answers to the open questions of the r5-v4 PR (activity-and-cause tag; the two medical pairs 2068/2069 and 2089/2090; storied records on the same day). The fill block below takes the pairs the owner keeps separate as `KEEP_SEPARATE`.
-- `mpc-2-rehearsal` is due for deletion (owner ruling 2026-12-21), so the rehearsal uses a fresh branch.
+- Owner answers (2026-12-21): the tag is activity and cause, as built; all 35 pairs merge, the medical pairs 2068-2069 and 2089-2090 included (pairs page, replacing the sheet's "keep separate"); story records merge where they line up (the story file). So `KEEP_SEPARATE` is empty.
+- Answer files in the main checkout's `data/review/` (gitignored), all written by the rehearsal: `r5v4_same_day.csv`, `r5v4_same_day-FILLED.csv`, `teton_merge_2026-12-21.csv`, `story_merge_2026-12-21.csv`, and the branch evidence `r5v4_r5_dry_branch.json`.
+- `mpc-2-rehearsal` is kept until the link and state work is settled (owner, 2026-12-21); the rehearsal used its own branch.
 
 ## Rehearsal (AGENT, branch `r5v4-rehearsal`)
 
@@ -42,7 +45,7 @@ Run this before Stage C3's register/plan: `localday register` reads `accidents_c
 
 ```bash
 ( cd <repo-root>/backend || exit 1
-  KEEP_SEPARATE=""  # e.g. "2068-2069 2089-2090" if the owner keeps the medical pairs separate
+  KEEP_SEPARATE=""  # owner, pairs page 2026-12-21 (replaces sheet round two): all 35 merge, the medical pairs 2068-2069 and 2089-2090 included
   KEEP_SEPARATE="$KEEP_SEPARATE" python3 -c '
 import csv, os
 keep = set(os.environ["KEEP_SEPARATE"].split())
@@ -62,19 +65,20 @@ with open(dst, "w", newline="", encoding="utf-8") as fh:
 print(len(rows), "rows,", sum(r["decision"] == "merge" for r in rows), "merge")' )
 ```
 
-**R4. Import both files, then R5.** The import dry runs print the overwritten pairs (35, and 3 for Teewinot); the applies write owner decisions under `r5-v4`.
+**R4. Import the three files in order, then R5.** Each file is dry-run, then applied, before the next: the story file's dry run refuses until the same-day merges are in. Overwritten pairs: 35 (same-day), 2 (Teewinot; 1707-1708 is unchanged by then), 10 (story).
 
 ```bash
 ( cd <repo-root>/backend && . scripts/runbook_helpers.sh && export TARGET_HOST="$(branch_host r5v4-rehearsal)" || exit 1
+  [ "$TARGET_HOST" != "$(branch_host production)" ] && echo "TARGET is practice branch: $TARGET_HOST" || exit 1
   R=../data/review
-  ING r5-import --review-file $R/r5v4_same_day-FILLED.csv --overwrite || exit 1
-  ING r5-import --review-file $R/teton_merge_2026-12-21.csv --overwrite || exit 1
-  ING r5-import --review-file $R/r5v4_same_day-FILLED.csv --overwrite --apply || exit 1
-  ING r5-import --review-file $R/teton_merge_2026-12-21.csv --overwrite --apply || exit 1
+  for f in r5v4_same_day-FILLED.csv teton_merge_2026-12-21.csv story_merge_2026-12-21.csv; do
+    ING r5-import --review-file $R/$f --overwrite || exit 1
+    ING r5-import --review-file $R/$f --overwrite --apply || exit 1
+  done
   save_once $R/r5v4_r5_dry_branch.json ING r5 )
 ```
 
-Expected with every pair `merge`: `"groups": 46`, `"review_pairs": 0`. Then apply (longer than 10 minutes on Neon before; use `bg_start`):
+Expected: `"groups": 46`, `"review_pairs": 0`, `"review_pending": 0`, `"is_canonical=false": 56` (53 without the story file). Then apply (about 15 minutes on Neon; use `bg_start`):
 
 ```bash
 ( cd <repo-root>/backend && . scripts/runbook_helpers.sh && export TARGET_HOST="$(branch_host r5v4-rehearsal)" || exit 1
@@ -94,11 +98,15 @@ Expected with every pair `merge`: `"groups": 46`, `"review_pairs": 0`. Then appl
   ING r5-same-day-export --out ../data/review/r5v4_same_day_after_branch.csv )
 ```
 
+**Rehearsal result (2026-12-21, agent, branch `r5v4-rehearsal` `br-patient-base-aje9da1a`, created from production at 17:52 UTC).** Every write was checked against the branch's own host first. Before: R5 dry run 17 groups, 35 pairs exported (26/2/1 group sizes, 11 model reads). After: 46 groups, 0 review pairs, 0 pending; canonical rows 4,893 -> 4,854 (39 more rows marked non-canonical, 17 -> 56); `accidents_clean` 3,021 -> 3,007 (14 rows leave: 11 from the rule, 1 Teewinot, 2 story); owner decisions 1,706 (replaced, not added). Apply 883 s. `test_r5_` cells 3 passed; `r5-same-day-export` 0 pairs. Group rows are kept (only `incident_group_id`/`is_canonical` change), so deaths per accident stay countable as the group size: one group of 7 (Liberty Ridge 2014), five of 3, forty of 2. R12 needs no re-apply: its dry run after the merges proposes 0 changes (R12 reads every row, not only canonical ones). The full `tests/verify/test_phase2a_repair.py` has 2 failures (`test_r3_no_trusted_rows_at_raw_fallback_points…`, `test_cm_training_set_has_no_aac_placeholder_dates`) that fail the same way on the untouched `mpc-2-rehearsal`: older than r5-v4, outside this runbook's `-k test_r5_`.
+
 **OWNER-REVIEW:** sign off the branch numbers (groups, rows leaving `accidents_clean`, the acceptance log).
 
 ## Production (OWNER-GO, owner present)
 
 **STOP: wait for the owner's written go-ahead for prod in this session.** The sign-off is not that go-ahead.
+
+Time with the owner: about 30 minutes (P1–P3 a few minutes, the P4 apply about 15, P5 under a minute). R12 is not re-run: the rehearsal showed the merges change nothing it decides.
 
 **P1. Gate.**
 
@@ -109,7 +117,9 @@ Expected with every pair `merge`: `"groups": 46`, `"review_pairs": 0`. Then appl
   [ ! -e "$GATE_DIR" ] || { echo "$GATE_DIR exists: an earlier prod attempt; STOP, ask the owner" >&2; exit 1; }
   grep -q 'R5_BASE = "r5-v4"' app/data/repair/dedupe.py || { echo "checkout is not on r5-v4 code: STOP" >&2; exit 1; }
   R=../data/review
-  [ -f $R/r5v4_same_day-FILLED.csv ] && [ -f $R/teton_merge_2026-12-21.csv ] || { echo "answer files missing: STOP" >&2; exit 1; }
+  for f in r5v4_same_day.csv r5v4_same_day-FILLED.csv teton_merge_2026-12-21.csv story_merge_2026-12-21.csv r5v4_r5_dry_branch.json; do
+    [ -f $R/$f ] || { echo "$R/$f missing: STOP" >&2; exit 1; }; done
+  [ "$(grep -c ',merge$' $R/r5v4_same_day-FILLED.csv)" = 35 ] || { echo "FILLED file does not hold 35 merges: STOP" >&2; exit 1; }
   save_once $R/r5v4_same_day_prod.json ING r5-same-day-export --out $R/r5v4_same_day_prod.csv >/dev/null || exit 1
   same_ids $R/r5v4_same_day.csv $R/r5v4_same_day_prod.csv low_id high_id || exit 1
   gate_pass prod_ready )
@@ -127,21 +137,24 @@ Expected with every pair `merge`: `"groups": 46`, `"review_pairs": 0`. Then appl
   case "$snap" in *" pre-r5v4 br-restless-bar-ajw5zy4b "*) gate_pass snapshot ;; *) echo "snapshot parent is not production: STOP" >&2; exit 1 ;; esac )
 ```
 
-**P3. Import the owner's answers, then gate: the R5 dry run equals the branch's.**
+**P3. Import the owner's answers (same order as the branch), then gate: the R5 dry run equals the branch's.** Imports take seconds each; on the branch they overwrote 35, 2 and 10 pairs.
 
 ```bash
 ( cd <repo-root>/backend && . scripts/runbook_helpers.sh && export TARGET_HOST=production GATE_DIR=../data/review/gates_r5v4_prod || exit 1
   # PRODUCTION
   gate_require snapshot || exit 1
   R=../data/review
-  ING r5-import --review-file $R/r5v4_same_day-FILLED.csv --overwrite --apply || exit 1
-  ING r5-import --review-file $R/teton_merge_2026-12-21.csv --overwrite --apply || exit 1
+  for f in r5v4_same_day-FILLED.csv teton_merge_2026-12-21.csv story_merge_2026-12-21.csv; do
+    ING r5-import --review-file $R/$f --overwrite --apply || exit 1
+  done
   save_once $R/r5v4_r5_dry_prod.json ING r5 >/dev/null || exit 1
   cmp $R/r5v4_r5_dry_branch.json $R/r5v4_r5_dry_prod.json || { echo "r5 dry run differs from the branch: STOP" >&2; exit 1; }
   gate_pass r5_dry )
 ```
 
-**P4. Apply.**
+If `cmp` fails, prod changed since the branch was cut (2026-12-21 17:52 UTC): STOP. The imports are owner decisions only and nothing is merged yet; diff the two JSON files with the owner before anything else.
+
+**P4. Apply.** About 15 minutes (883 s on the branch); `bg_wait` returns 2 while it runs, so call it again until it returns 0.
 
 ```bash
 ( cd <repo-root>/backend && . scripts/runbook_helpers.sh && export TARGET_HOST=production GATE_DIR=../data/review/gates_r5v4_prod || exit 1
@@ -163,9 +176,13 @@ Expected with every pair `merge`: `"groups": 46`, `"review_pairs": 0`. Then appl
   bg_wait ../data/review/logs/r5v4_apply_prod.log 0 >/dev/null || { echo "R5 apply has not finished ok: STOP" >&2; exit 1; }
   grep -Eq '"review_pending": 0[,}]' ../data/review/logs/r5v4_apply_prod.log || { echo "review_pending is not 0: STOP" >&2; exit 1; }
   VERIFY tests/verify/test_phase2a_repair.py -q -s -k test_r5_ || exit 1
+  ING r5-same-day-export --out ../data/review/r5v4_same_day_after_prod.csv | grep -q '"pairs": 0,' || { echo "same-day pairs remain: STOP" >&2; exit 1; }
+  ANALYST_PSQL -At -c "select count(*) filter (where is_canonical), count(distinct incident_group_id) from accidents" -c "select count(*) from accidents_clean"
   gate_pass verified_r5v4 )
 ```
 
-**P6. Clean up.** Delete `r5v4-rehearsal` with the owner's OK. Keep `pre-r5v4` until the owner says otherwise. Keep the gates, logs and answer files.
+Expected (the branch's numbers): `4854|46` and `3007`. Different numbers: STOP and compare with the branch before going on.
+
+**P6. Clean up.** Delete `r5v4-rehearsal` (`br-patient-base-aje9da1a`) with the owner's OK. Keep `pre-r5v4` until the owner says otherwise. Keep the gates, logs and answer files.
 
 **Rollback.** Each import and the R5 apply is one transaction. Wrong groups after P4: STOP. A merge is reversible without a restore: re-import the pairs as `distinct` (`r5-import --overwrite --apply`) and re-run `r5 --apply`, which restores the rows that leave a group. Otherwise the owner decides on restoring `production` from `pre-r5v4`.
