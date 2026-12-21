@@ -7,10 +7,10 @@ as a DRY RUN, how the D3 held-link proposals change once those states are filled
 writes the database: the CLI runs as the read-only `analyst` role in a READ ONLY transaction that
 is rolled back. Writing `accidents.state` is a later, owner-present step (not built).
 
-Run from backend/ with the runbook helpers sourced and TARGET_HOST set to a Neon branch host:
-    ( _need_target && _load ./.env.analyst && \
-      ANALYST_DATABASE_URL="$(_retarget "$ANALYST_DATABASE_URL")" \
-      uv run python -m app.data.repair.state_backfill --review-file ../data/review/<file>.csv )
+Run from backend/ with the runbook helpers sourced (ANALYSTMOD refuses unless TARGET_HOST is a
+Neon branch host or `production`, retargets the analyst URL, and sets DATABASE_URL, which Settings
+requires; the module refuses a URL that does not point at TARGET_HOST, as held_links does):
+    TARGET_HOST=<branch host> ANALYSTMOD app.data.repair.state_backfill --review-file ../data/review/<file>.csv
 """
 
 from __future__ import annotations
@@ -24,9 +24,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
-from sqlalchemy.pool import NullPool
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.data.repair import held_links, review
 from app.data.repair.geocode import classify_state
@@ -196,21 +194,9 @@ async def run(conn: AsyncConnection, review_file: Path, accept_unreviewed_sure: 
 
 
 async def _main(args: argparse.Namespace) -> None:
-    from app.pipelines.db import verified_connect_args
-
-    url = held_links._engine_url()
-    engine = create_async_engine(url, poolclass=NullPool,
-                                 connect_args=verified_connect_args(url, var="ANALYST_DATABASE_URL"))
-    try:
-        async with engine.connect() as conn:
-            await conn.execute(text("SET TRANSACTION READ ONLY"))
-            try:
-                result = await run(conn, Path(args.review_file), bool(args.accept_unreviewed_sure),
-                                   Path(args.out) if args.out else None, bool(args.overwrite))
-            finally:
-                await conn.rollback()
-    finally:
-        await engine.dispose()
+    result = await held_links.read_only(held_links.analyst_engine(), lambda conn: run(
+        conn, Path(args.review_file), bool(args.accept_unreviewed_sure), Path(args.out) if args.out else None,
+        bool(args.overwrite)))
     print(json.dumps(result, sort_keys=True))
 
 
