@@ -39,7 +39,9 @@ UnscorableReason = Literal["boulder", "no_area", "not_us", "unknown_type", "no_c
 LOCATIONS_SQL = text("SELECT mp_id, parent_id, latitude, longitude FROM mp_locations")
 ROOTS_SQL = text("SELECT mp_id, name FROM mp_locations WHERE parent_id IS NULL")
 ROUTES_SQL = text("SELECT mp_route_id, location_id, type, grade FROM mp_routes")
-STORED_SCORABLE_SQL = text("SELECT count(*) FROM canonical_routes WHERE scorable")
+# Supplemental routes (ids >= 8e9, migration 0014) are not this refresh's to judge: counting them would
+# hide an MP-side drop of the same size.
+STORED_SCORABLE_SQL = text("SELECT count(*) FROM canonical_routes WHERE scorable AND route_id < 8000000000")
 
 AREA_UPSERT = text("""
 INSERT INTO canonical_areas AS c (area_id, parent_id, path, depth, tree_status, state_code, lat, lon, coord_precision,

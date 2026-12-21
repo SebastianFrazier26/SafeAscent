@@ -29,7 +29,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from sqlalchemy import text
@@ -42,12 +42,15 @@ from app.data.repair.held_links import (
     HIGH, LEAVE, LINK, LOW, HeldRow, _engine_url, clean_area_name, generic_name, load_held, place_text,
 )
 from app.data.repair.legacy_links import _legacy_id, _legacy_rows
+from app.catalog_ids import SUPPLEMENTAL_ID_FLOOR
 from app.pipelines.geo import haversine_km
 from app.pipelines.gnis import state_code
+from app.pipelines.supplemental_catalog import SuppRoute
 from app.pipelines.textsim import normalize_text, place_key
 
 HELD_VERSION = "d3-held-v2"
 ADD = "add_route"
+DEFERRED = "deferred_foreign"
 # A place that holds more routes than this (Yosemite Valley, a national park) narrows a name too
 # little: a route under it but under no smaller named place is only a low-confidence link.
 BROAD_AREA_ROUTES = 500
@@ -86,6 +89,11 @@ _AREA_SUFFIX = frozenset({"area", "region", "proper", "crag", "cliff", "climbing
 # Applied to that record only; the mismatch is reported, never generalised.
 OWNER_ROUTE_HINTS: dict[int, tuple[str, str]] = {
     2376: ("Keyhole Route", "owner 2026-12-21 (card c2376): 'Keyhole on longs'; the record's route text says Diamond"),
+}
+# Low-confidence links the owner accepted as proposed on the second links page (2026-12-21).
+OWNER_ACCEPTED_LINKS: dict[int, str] = {
+    3082: "owner 2026-12-21 (card u3082): 'link the first one'",
+    3888: "owner 2026-12-21 (card u3888): the Original Route of the Rainbow Wall is in Juniper Canyon",
 }
 
 
@@ -138,6 +146,10 @@ def name_relation(record: Sequence[str], route: Sequence[str]) -> str | None:
                 if len(extra) <= 2 and not any(t in _VARIANT_WORDS for t in extra):
                     return "loose"
     return None
+
+
+def _sq(key: str) -> str:
+    return key.replace(" ", "")
 
 
 def _clean_place(name: str) -> str:
@@ -211,6 +223,10 @@ class Route:
     state_code: str | None
     chain: tuple[int, ...]
     state_level: bool
+    aliases: tuple[str, ...] = ()
+
+    def names(self) -> tuple[str, ...]:
+        return (self.name, *self.aliases)
 
 
 @dataclass
@@ -220,6 +236,8 @@ class Catalog:
     by_key: dict[str, list[int]] = field(default_factory=dict)
     by_state: dict[str, list[int]] = field(default_factory=dict)
     places: dict[str, list[int]] = field(default_factory=dict)
+    # Supplemental routes whose researched facts still carry a 'check' flag: never a confident link.
+    checked: frozenset[int] = frozenset()
 
     @classmethod
     def build(cls, routes: Iterable[Route], areas: Iterable[Area]) -> Catalog:
@@ -227,14 +245,16 @@ class Catalog:
         by_key: dict[str, list[int]] = defaultdict(list)
         by_state: dict[str, list[int]] = defaultdict(list)
         for r in cat.routes.values():
-            by_key[_squash(route_tokens(r.name))].append(r.route_id)
+            for key in {_squash(route_tokens(n)) for n in r.names()}:
+                by_key[key].append(r.route_id)
             if r.state_code:
                 by_state[r.state_code].append(r.route_id)
         places: dict[str, list[int]] = defaultdict(list)
         for a in cat.areas.values():
             # The state root is compared as a state, not as a place name.
             if len(a.chain) > 1:
-                for key in place_keys(a.name):
+                # Spacing-blind: records write "Red Garden Wall" for MP's "Redgarden Wall".
+                for key in {_sq(k) for k in place_keys(a.name)}:
                     places[key].append(a.area_id)
         cat.by_key, cat.by_state, cat.places = dict(by_key), dict(by_state), dict(places)
         return cat
@@ -286,14 +306,14 @@ def resolve_place(row: HeldRow, route: Sequence[str], catalog: Catalog,
     keys = tuple(record_place_keys(row.place_text, route))
     if foreign is not None:
         return Place(None, foreign, (), keys, source)
-    hits = {aid for k in keys for aid in catalog.places.get(k, ())
+    hits = {aid for k in keys for aid in catalog.places.get(_sq(k), ())
             if code is None or catalog.areas[aid].state_code == code}
     if not hits:
         return Place(code, None, (), keys, source if raw else "none")
 
     def support(aid: int) -> int:
-        names = {k for a in catalog.areas[aid].chain if a in catalog.areas for k in place_keys(catalog.areas[a].name)}
-        return sum(1 for k in keys if k in names)
+        names = {_sq(k) for a in catalog.areas[aid].chain if a in catalog.areas for k in place_keys(catalog.areas[a].name)}
+        return sum(1 for k in keys if _sq(k) in names)
 
     best = max(support(a) for a in hits)
     anchors = tuple(sorted(a for a in hits if support(a) == best))
@@ -301,14 +321,14 @@ def resolve_place(row: HeldRow, route: Sequence[str], catalog: Catalog,
         states = {catalog.areas[a].state_code for a in anchors}
         # "Glacier National Park, Mt. Tupper" is Canada, not Montana: with no state, the record's most
         # specific place must itself be one of the areas found.
-        last = set(record_place_keys(row.place_text.split(",")[-1], route))
-        named_last = any(last & set(place_keys(catalog.areas[a].name)) for a in anchors)
+        last = {_sq(k) for k in record_place_keys(row.place_text.split(",")[-1], route)}
+        named_last = any(last & {_sq(k) for k in place_keys(catalog.areas[a].name)} for a in anchors)
         if len(states) != 1 or not named_last:
             return Place(None, None, (), keys, "none")
         code, source = next(iter(states)), "place"
-    named = set(keys)
+    named = {_sq(k) for k in keys}
     matched = {a for anc in anchors for a in catalog.areas[anc].chain
-               if a in catalog.areas and named & set(place_keys(catalog.areas[a].name))} | set(anchors)
+               if a in catalog.areas and named & {_sq(k) for k in place_keys(catalog.areas[a].name)}} | set(anchors)
     return Place(code, None, anchors, keys, source, tuple(sorted(matched)))
 
 
@@ -344,6 +364,11 @@ def _score(route: Route, relation: str, place: Place, catalog: Catalog) -> Score
     return Scored(route, relation, under, min(kms) if kms else None)
 
 
+def _best_relation(route: Sequence[str], r: Route) -> str | None:
+    rels = {name_relation(route, route_tokens(n)) for n in r.names()}
+    return "exact" if "exact" in rels else ("loose" if "loose" in rels else None)
+
+
 def candidates(row: HeldRow, route: Sequence[str], place: Place, catalog: Catalog) -> list[tuple[Route, str]]:
     """Same-name routes in the record's state (exact keys anywhere in it, loose matches by scan),
     plus the old link and the legacy route when their names match."""
@@ -355,12 +380,12 @@ def candidates(row: HeldRow, route: Sequence[str], place: Place, catalog: Catalo
         if place.state is None or r.state_code == place.state:
             out[rid] = "exact"
     for rid in pool:
-        if rid not in out and (rel := name_relation(route, route_tokens(catalog.routes[rid].name))):
+        if rid not in out and (rel := _best_relation(route, catalog.routes[rid])):
             out[rid] = rel
     for old in (row.cleared_id, row.legacy_mp_id):
         if old is not None and old in catalog.routes and old not in out:
             r = catalog.routes[old]
-            if (rel := name_relation(route, route_tokens(r.name))) and (place.state is None or r.state_code == place.state):
+            if (rel := _best_relation(route, r)) and (place.state is None or r.state_code == place.state):
                 out[old] = rel
     return [(catalog.routes[rid], rel) for rid, rel in out.items()]
 
@@ -372,7 +397,26 @@ def _add_key(route: Sequence[str], place: Place, catalog: Catalog) -> str:
     return f"{' '.join(route)}@{where}|{region}"
 
 
-def propose(row: HeldRow, catalog: Catalog, backfill: Mapping[int, str] | None = None) -> Proposal:
+def propose(row: HeldRow, catalog: Catalog, backfill: Mapping[int, str] | None = None,
+            researched: Mapping[int, int] | None = None) -> Proposal:
+    """researched: accident -> the supplemental route researched for that record (owner 2026-12-21:
+    "research and add them"); it stands in for the name-and-place match the record's wording defeats
+    ("Mount McKinley" for the added Denali area, "Hogsback" for the South Side)."""
+    p = _propose(row, catalog, backfill)
+    target = (researched or {}).get(row.accident_id)
+    if target is not None and target in catalog.routes and p.action != DEFERRED and p.route_id != target:
+        r = catalog.routes[target]
+        conf = LOW if target in catalog.checked else HIGH
+        tail = " Its researched facts are still marked check." if conf == LOW else ""
+        return replace(p, action=LINK, route_id=target, confidence=conf, add_key=None,
+                       reason=f"Linked to the added route {catalog.where(r)}, researched for this record.{tail}")
+    accepted = OWNER_ACCEPTED_LINKS.get(row.accident_id)
+    if accepted and p.action == LINK and p.confidence == LOW:
+        return replace(p, confidence=HIGH, reason=f"{p.reason} Accepted by the {accepted}.")
+    return p
+
+
+def _propose(row: HeldRow, catalog: Catalog, backfill: Mapping[int, str] | None = None) -> Proposal:
     hint = OWNER_ROUTE_HINTS.get(row.accident_id)
     raw_route = hint[0] if hint else (row.route_text or "")
     route = route_tokens(raw_route)
@@ -387,13 +431,14 @@ def propose(row: HeldRow, catalog: Catalog, backfill: Mapping[int, str] | None =
         return Proposal(row.accident_id, action, route_id, conf, reason + tail + note, tuple(cands), area_id, add_key,
                         level, hint[0] if hint else None)
 
+    if place.foreign is not None:
+        # Owner 2026-12-21 (card canada): "record canadian accidents but leave out for now".
+        country = _COUNTRIES.get(place.foreign, place.foreign)
+        return mk(DEFERRED, HIGH, f"The place is outside the US ({country}); recorded with its province and left out "
+                                  "of linking for now (owner, 2026-12-21).")
     if " ".join(route) in _UNNAMED:
         where = f"'{_clean_place(area.name)}'" if area else "its place text"
         return mk(LEAVE, HIGH, f"The record names no route; keep the accident on {where}.")
-    if place.foreign is not None:
-        country = _COUNTRIES.get(place.foreign, place.foreign)
-        return mk(ADD, HIGH, f"The place is outside the US ({country}) and our route list holds US routes "
-                             "only; add the named route from the supplemental list.", add_key=_add_key(route, place, catalog))
     found = candidates(row, route, place, catalog)
     ids = [r.route_id for r, _ in found]
     if place.state is None:
@@ -422,6 +467,9 @@ def propose(row: HeldRow, catalog: Catalog, backfill: Mapping[int, str] | None =
         if rivals:
             return mk(LINK, LOW, f"{len(rivals) + 1} same-name routes sit at the named place; first is {where}{spelled}.",
                       top.route.route_id, ids)
+        if top.route.route_id in catalog.checked:
+            return mk(LINK, LOW, f"Route name matches the added route {where}, which {how}; its researched facts are "
+                                 "still marked check.", top.route.route_id, ids)
         return mk(LINK, HIGH, f"Route name matches {where}{spelled}, which {how}, a place the record names.",
                   top.route.route_id, ids)
     level = [r for r, _ in found if r.state_level]
@@ -460,14 +508,15 @@ def _state_note(place: Place) -> str:
     return ""
 
 
-def propose_all(rows: Sequence[HeldRow], catalog: Catalog, backfill: Mapping[int, str] | None = None) -> list[Proposal]:
-    return [propose(r, catalog, backfill) for r in rows]
+def propose_all(rows: Sequence[HeldRow], catalog: Catalog, backfill: Mapping[int, str] | None = None,
+                researched: Mapping[int, int] | None = None) -> list[Proposal]:
+    return [propose(r, catalog, backfill, researched) for r in rows]
 
 
 def outcome(p: Proposal) -> str:
     if p.confidence != HIGH:
         return "unsure"
-    return {LINK: "link", ADD: "add_route", LEAVE: "leave_unlinked"}[p.action]
+    return {LINK: "link", ADD: "add_route", LEAVE: "leave_unlinked", DEFERRED: "deferred_foreign"}[p.action]
 
 
 CATALOG_ROUTES_SQL = text(
@@ -501,6 +550,35 @@ async def load_catalog(conn: AsyncConnection) -> Catalog:
                          level)
 
 
+def read_researched(path: Path) -> dict[int, int]:
+    import csv
+
+    with path.open(newline="", encoding="utf-8") as fh:
+        out = {int(r["accident_id"]): int(r["route_id"]) for r in csv.DictReader(fh)}
+    if any(v < SUPPLEMENTAL_ID_FLOOR for v in out.values()):
+        raise ValueError(f"{path.name}: a researched route id below {SUPPLEMENTAL_ID_FLOOR} is not a supplemental route")
+    return out
+
+
+def with_supplemental(catalog: Catalog, routes: Sequence[SuppRoute]) -> Catalog:
+    """The catalog plus the reviewed supplemental routes, placed as the loader would place them
+    (app.pipelines.supplemental_catalog: own area under the state root), so a proposal can link to a
+    route before it is applied. Withdrawn rows are left out."""
+    roots = {a.state_code: a for a in catalog.areas.values() if len(a.chain) == 1 and a.state_code}
+    active = [r for r in routes if r.status == "active"]
+    sizes = Counter(r.area_id for r in active)
+    areas = dict(catalog.areas)
+    extra: list[Route] = []
+    for r in active:
+        root = roots[r.state_code]
+        areas.setdefault(r.area_id, Area(r.area_id, r.area_name, r.state_code, r.lat, r.lon, (root.area_id, r.area_id),
+                                         sizes[r.area_id]))
+        extra.append(Route(r.route_id, r.name, r.area_id, r.state_code, (root.area_id, r.area_id), False, r.aliases))
+    merged = Catalog.build([*catalog.routes.values(), *extra], areas.values())
+    merged.checked = frozenset(r.route_id for r in active if r.check)
+    return merged
+
+
 KEPT_SQL = text(
     "SELECT a.accident_id, a.state, a.mountain, a.location, a.route, a.mp_route_id FROM accidents a "
     "WHERE a.mp_route_id IS NOT NULL"
@@ -521,7 +599,7 @@ async def load_kept_conflicts(conn: AsyncConnection) -> list[HeldRow]:
 
 EXPORT_COLUMNS = ["accident_id", "hold", "r3_method", "proposal", "route_id", "route_name", "route_state",
                   "route_area", "area_id", "area_name", "add_key", "level_route_id", "confidence", "reason",
-                  "candidate_ids", "owner_hint", "held_version"]
+                  "candidate_ids", "old_link_id", "legacy_mp_id", "owner_hint", "held_version"]
 
 
 def export_rows(proposals: Sequence[Proposal], catalog: Catalog, held: Mapping[int, HeldRow]) -> list[dict[str, object]]:
@@ -537,7 +615,8 @@ def export_rows(proposals: Sequence[Proposal], catalog: Catalog, held: Mapping[i
             if r else None,
             "area_id": p.area_id, "area_name": _clean_place(a.name) if a else None, "add_key": p.add_key,
             "level_route_id": p.level_route_id, "confidence": p.confidence, "reason": p.reason,
-            "candidate_ids": " ".join(str(i) for i in p.candidates), "owner_hint": p.hint, "held_version": HELD_VERSION,
+            "candidate_ids": " ".join(str(i) for i in p.candidates), "old_link_id": held[p.accident_id].cleared_id,
+            "legacy_mp_id": held[p.accident_id].legacy_mp_id, "owner_hint": p.hint, "held_version": HELD_VERSION,
         })
     return rows
 
@@ -550,6 +629,7 @@ def summary(proposals: Sequence[Proposal], held: Mapping[int, HeldRow]) -> dict[
         "state_level_rows": dict(sorted(Counter(outcome(p) for p in proposals
                                                 if held[p.accident_id].r3_method == "state_level_route").items())),
         "routes_to_add": len({p.add_key for p in proposals if p.action == ADD}),
+        "links_to_added_routes": sum(1 for p in proposals if p.action == LINK and (p.route_id or 0) >= SUPPLEMENTAL_ID_FLOOR),
         "held_version": HELD_VERSION,
     }
 
@@ -571,14 +651,19 @@ def kept_summary(proposals: Sequence[Proposal], rows: Mapping[int, HeldRow]) -> 
 
 
 async def run(conn: AsyncConnection, out: Path, overwrite: bool, state_file: Path | None,
-              kept_out: Path | None) -> dict[str, object]:
+              kept_out: Path | None, supplemental_file: Path | None = None,
+              supplemental_links: Path | None = None) -> dict[str, object]:
     from app.data.repair import state_backfill
+    from app.pipelines import supplemental_catalog
 
     backfill = state_backfill.resolve(state_backfill.read_backfill(state_file), accept_unreviewed_sure=True) \
         if state_file else {}
     held = await load_held(conn)
     catalog = await load_catalog(conn)
-    proposals = propose_all(held, catalog, backfill)
+    if supplemental_file is not None:
+        catalog = with_supplemental(catalog, supplemental_catalog.read_file(supplemental_file))
+    researched = read_researched(supplemental_links) if supplemental_links else {}
+    proposals = propose_all(held, catalog, backfill, researched)
     by_id = {h.accident_id: h for h in held}
     review._write(out, export_rows(proposals, catalog, by_id), EXPORT_COLUMNS, "owner_decision", overwrite=overwrite)
     result = summary(proposals, by_id) | {"out": str(out), "backfill_states_used": len(backfill)}
@@ -604,7 +689,9 @@ async def _main(args: argparse.Namespace) -> None:
             try:
                 result = await run(conn, Path(args.out), bool(args.overwrite),
                                    Path(args.state_file) if args.state_file else None,
-                                   Path(args.kept_out) if args.kept_out else None)
+                                   Path(args.kept_out) if args.kept_out else None,
+                                   Path(args.supplemental_file) if args.supplemental_file else None,
+                                   Path(args.supplemental_links) if args.supplemental_links else None)
             finally:
                 await conn.rollback()
     finally:
@@ -617,6 +704,9 @@ def build_parser() -> argparse.ArgumentParser:
                                      description="Proposals only: nothing is written to the database.")
     parser.add_argument("--out", required=True, help="proposal CSV under data/review/ (gitignored)")
     parser.add_argument("--state-file", help="state-backfill proposal CSV; its 'sure' rows fill blank states")
+    parser.add_argument("--supplemental-file", help="the reviewed data/manual/supplemental_routes.csv, merged in memory")
+    parser.add_argument("--supplemental-links",
+                        help="review CSV accident_id -> route_id of the supplemental route researched for that record")
     parser.add_argument("--kept-out", help="also propose for the kept links that disagree with the older record")
     parser.add_argument("--overwrite", action="store_true", help="replace existing output files")
     return parser

@@ -147,16 +147,25 @@ def test_blank_state_never_jumps_to_a_same_named_park_in_another_country():
     assert (p.action, p.confidence) == (ADD, LOW)
 
 
-def test_backfilled_foreign_state_proposes_a_supplemental_route():
+def test_backfilled_foreign_state_is_recorded_and_deferred():
     p = propose(_row(aid=7, state=None, place="Rocky Mountains, Tunnel Mountain", route="Gooseberry",
                      cleared=900000015), CAT, {7: "Alberta"})
-    assert (p.action, p.confidence, p.route_id) == (ADD, HIGH, None)
-    assert p.add_key == "gooseberry@place:tunnel|foreign:CA" and "state-backfill" in p.reason
+    assert (p.action, p.confidence, p.route_id, p.add_key) == (v2.DEFERRED, HIGH, None, None)
+    assert "Canada" in p.reason and "state-backfill" in p.reason
 
 
-def test_record_foreign_state_is_added_never_linked():
-    p = propose(_row(state="British Columbia", place="Bugaboos, Bugaboo Spire", route="Kain Route", cleared=None), CAT)
-    assert p.action == ADD and p.route_id is None
+def test_record_foreign_state_is_deferred_even_without_a_route_name():
+    for route in ("Kain Route", "unnamed route"):
+        p = propose(_row(state="British Columbia", place="Bugaboos, Bugaboo Spire", route=route, cleared=None), CAT)
+        assert p.action == v2.DEFERRED and p.route_id is None
+
+
+def test_owner_accepted_low_link_becomes_confident(monkeypatch):
+    row = _row(aid=55, state="Colorado", place="Lumpy Ridge, The Book", route="East Face route", cleared=None)
+    assert propose(row, CAT).confidence == LOW
+    monkeypatch.setitem(v2.OWNER_ACCEPTED_LINKS, 55, "owner test")
+    p = propose(row, CAT)
+    assert (p.action, p.confidence) == (LINK, HIGH) and "owner test" in p.reason
 
 
 def test_unnamed_route_keeps_only_the_area():
@@ -232,3 +241,52 @@ def test_common_name_under_a_whole_park_is_not_a_link():
 def test_a_national_park_is_not_its_namesake_peak():
     assert "grand teton" not in v2.place_keys("Grand Teton National Park")
     assert "smith rock" in v2.place_keys("Smith Rock State Park")
+
+
+def _supp(route_id=8000000001, name="Fixture Couloir", aliases=(), area_id=8100000001, area="Fixture Dome",
+          state="AK", lat=63.0, lon=-151.0, check=False, status="active"):
+    from datetime import date
+
+    from app.pipelines.supplemental_catalog import SuppRoute
+    return SuppRoute(route_id, f"sr{route_id % 1000:03d}", name, tuple(aliases), area_id, area, state, lat, lon, "summit",
+                     "alpine", None, "https://example.org", date(2026, 12, 21), status, check, "r1")
+
+
+def test_supplemental_routes_join_the_catalog_under_their_state_root():
+    cat = v2.with_supplemental(CAT, [_supp(aliases=("Fixture Gully",)), _supp(route_id=8000000002, status="withdrawn")])
+    r = cat.routes[8000000001]
+    assert r.chain == (900000100, 8100000001) and 8000000002 not in cat.routes
+    p = propose(_row(place="Alaska Range, Fixture Dome", route="Fixture Gully route", cleared=None), cat)
+    assert (p.action, p.route_id, p.confidence) == (LINK, 8000000001, HIGH)
+
+
+def test_supplemental_route_marked_check_is_only_a_low_link():
+    cat = v2.with_supplemental(CAT, [_supp(check=True)])
+    p = propose(_row(place="Fixture Dome", route="Fixture Couloir", cleared=None), cat)
+    assert (p.action, p.confidence) == (LINK, LOW) and "check" in p.reason
+
+
+def test_researched_route_stands_in_for_a_name_the_record_words_differently():
+    cat = v2.with_supplemental(CAT, [_supp()])
+    row = _row(aid=9, place="Mount McKinley", route="Hogsback", cleared=None)
+    assert propose(row, cat).action == ADD
+    p = propose(row, cat, researched={9: 8000000001})
+    assert (p.action, p.route_id, p.confidence) == (LINK, 8000000001, HIGH) and "researched for this record" in p.reason
+    foreign = propose(_row(aid=9, state="Alberta", route="Hogsback", cleared=None), cat, researched={9: 8000000001})
+    assert foreign.action == v2.DEFERRED
+
+
+def test_read_researched_refuses_mp_range_ids(tmp_path):
+    f = tmp_path / "links.csv"
+    f.write_text("accident_id,route_id\n1,8000000001\n")
+    assert v2.read_researched(f) == {1: 8000000001}
+    f.write_text("accident_id,route_id\n1,900000001\n")
+    with pytest.raises(ValueError):
+        v2.read_researched(f)
+
+
+def test_place_names_match_regardless_of_spacing():
+    cat = v2.with_supplemental(CAT, [_supp(area="Redgarden Wall", state="CO", lat=39.93, lon=-105.28, name="Rewritten")])
+    p = propose(_row(state="Colorado", place="Eldorado Canyon State Park, Red Garden Wall", route="Rewritten",
+                     cleared=None), cat)
+    assert (p.action, p.route_id) == (LINK, 8000000001)
