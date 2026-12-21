@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Border points take the nearest US time zone - 2026-12-21
+
+- Owner ruling 2026-12-20 (s-border), replacing the quarantine of PR #38: a point inside the US boxes whose finder zone is missing (sea) or not a US zone now takes the nearest US zone (`localday.BORDER_RULE`, `nearest-us-zone-v1`): the first ring, in 1 km steps out to 100 km, on which any of 72 bearings lands in a US zone; several zones on that ring give the alphabetically first. A zone at a border can be an hour off; the owner accepted that over no weather. Points outside the US boxes are unchanged.
+- On the D2 rehearsal branch's 12 such points (83 of 163,364 scorable routes): the Minnesota-border points (finder: America/Winnipeg) get America/Chicago, Skagway (America/Vancouver) America/Juneau, offshore California America/Los_Angeles, coastal Maine America/New_York; 1 to 62 km away. They fall in 7 grid buckets with no series yet: about 2,555 more units in a December window (fill 728, normals 1,827), 2,380 from 10 January.
+- Takes effect on prod only when this is merged and the jobs run: `era5_window run` registers the series itself (its first step), and `static_features points` (or the yearly `catalog-cycle`) fills `feature_points.tz`, which stored NULL for them.
+
 ### Railway: Config as Code to Infrastructure as Code (`.railway/railway.ts`) - 2026-11-25
 
 - Railway stops reading `railway*.toml` on 2026-12-01. `.railway/railway.ts` declares the whole production project (backend, celery-worker, frontend, catalog-cycle, both Redis services and their volumes), with the toml values that override the dashboard today. The owner applies it; runbook `docs/runbooks/2026-11-25-railway-iac-migration.md`, saved plan `…-iac-plan.txt`.

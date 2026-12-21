@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 from collections.abc import Iterable
 from datetime import date, datetime
 from functools import lru_cache
@@ -33,10 +34,9 @@ SOURCE = "series_register"
 # era5_fill's incident keys must use the same date.
 INCIDENT_START = date(1990, 1, 1)
 # validate.US_BOXES take in strips of Canada and Mexico, and the finder puts some border points
-# across the line (2026-11-23 rehearsal: 4 route cells in America/Matamoros, Vancouver, Winnipeg).
-# Such a zone keeps another country's civil day, which can differ from the US side's (Vancouver
-# vs Juneau), so the point is quarantined, never mapped to a guessed US zone. These are the tz
-# database's US rows (zone.tab); test_localday pins the set to tzdata.
+# across the line (America/Winnipeg on the Minnesota border, Vancouver at Skagway) or in the sea
+# (offshore California, coastal Maine). Such a point takes the nearest US zone (BORDER_RULE).
+# These are the tz database's US rows (zone.tab); test_localday pins the set to tzdata.
 US_ZONES = frozenset({
     "America/Adak", "America/Anchorage", "America/Boise", "America/Chicago", "America/Denver",
     "America/Detroit", "America/Indiana/Indianapolis", "America/Indiana/Knox",
@@ -48,6 +48,17 @@ US_ZONES = frozenset({
     "America/North_Dakota/New_Salem", "America/Phoenix", "America/Sitka", "America/Yakutat",
     "Pacific/Honolulu",
 })
+
+# Owner ruling 2026-12-20 (s-border), replacing the 2026-11-23 quarantine (PR #38): a point inside
+# the US boxes with no US zone takes the nearest one, accepting that a border zone can be an hour
+# off. Nearest = the first ring, 1 km apart out to 100 km, on which any of 72 evenly spaced
+# bearings lands in a US zone; several zones on that ring -> alphabetically first, as normals pick
+# min(tz). On the 2026-12 catalog the 12 such points sit 1-62 km from a US zone.
+BORDER_RULE = "nearest-us-zone-v1"
+BORDER_STEP_KM = 1.0
+BORDER_MAX_KM = 100.0
+BORDER_BEARINGS = 72
+_KM_PER_DEG_LAT = 111.32
 
 # accidents.tz is the zone the incident series was registered under (the view joins on it), so
 # only incidents that got a zone register one. A year range (R1) is not a known day: no window.
@@ -91,20 +102,43 @@ def _known_zones() -> frozenset[str]:
     return frozenset(available_timezones())
 
 
+def nearest_us_zone(lat: float, lon: float) -> str | None:
+    """BORDER_RULE's zone for a point, or None when no US zone lies within BORDER_MAX_KM."""
+    finder = _finder()
+    km_per_deg_lon = _KM_PER_DEG_LAT * math.cos(math.radians(lat))
+    for ring in range(1, int(BORDER_MAX_KM / BORDER_STEP_KM) + 1):
+        d = ring * BORDER_STEP_KM
+        found: set[str] = set()
+        for k in range(BORDER_BEARINGS):
+            b = 2 * math.pi * k / BORDER_BEARINGS
+            name = finder.timezone_at_land(lng=lon + d * math.sin(b) / km_per_deg_lon,
+                                           lat=lat + d * math.cos(b) / _KM_PER_DEG_LAT)
+            if name in US_ZONES:
+                found.add(str(name))
+        if found:
+            return min(found)
+    return None
+
+
 def _zone(lat: float, lon: float) -> tuple[str | None, str | None]:
     """(zone, None) or (None, quarantine reason)."""
     name = _finder().timezone_at_land(lng=lon, lat=lat)
     # timezone_at_land already drops the Etc/GMT±N ocean zones; any other Etc/* zone has no
     # civil calendar day either.
     if name is None or name.startswith("Etc/"):
-        return None, "no_timezone"
+        problem = "no_timezone"
     # The DB only checks tz <> '': a name the tz database cannot resolve (finder data newer than
     # tzdata, say) would make Open-Meteo requests and local_date fail later, so it stops here.
-    if name not in _known_zones():
+    elif name not in _known_zones():
         return None, "unknown_timezone"
-    if name not in US_ZONES:
-        return None, "non_us_timezone"
-    return str(name), None
+    elif name not in US_ZONES:
+        problem = "non_us_timezone"
+    else:
+        return str(name), None
+    # Outside the US boxes a point is never given a US day; callers quarantine it as outside_us.
+    if in_us(lat, lon) and (zone := nearest_us_zone(lat, lon)) is not None:
+        return zone, None
+    return None, problem
 
 
 def tz_for_point(lat: float, lon: float) -> str | None:

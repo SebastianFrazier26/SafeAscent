@@ -1,5 +1,6 @@
 import asyncio
 import importlib.util
+import math
 from pathlib import Path
 from datetime import date, datetime, timezone
 
@@ -43,14 +44,54 @@ def test_open_ocean_has_no_civil_zone():
     assert tz_for_point(35.0, -140.0) is None
 
 
-@pytest.mark.parametrize("lat,lon", [(49.25, -123.1), (43.65, -79.38), (49.3, -105.25)])
-def test_a_point_in_the_us_boxes_whose_zone_is_not_a_us_zone_gets_none(lat, lon):
-    # The US boxes take in strips of Canada and Mexico; a zone across the border keeps another
-    # country's civil day, so it is never stored or requested.
+@pytest.mark.parametrize(
+    "lat,lon,zone",
+    [
+        (48.38, -92.41, "America/Chicago"),  # Minnesota border; the finder says America/Winnipeg
+        (59.63, -135.16, "America/Juneau"),  # Skagway; the finder says America/Vancouver
+        (32.43, -118.62, "America/Los_Angeles"),  # offshore California, no land zone
+        (43.11, -69.91, "America/New_York"),  # coastal Maine, no land zone
+        (49.25, -123.1, "America/Los_Angeles"),  # Vancouver: inside the US boxes, same offset
+    ],
+)
+def test_a_point_in_the_us_boxes_with_no_us_zone_takes_the_nearest_us_zone(lat, lon, zone):
+    # Owner ruling 2026-12-20 (s-border): up to an hour off is accepted over no weather at all.
     assert in_us(lat, lon)
-    assert tz_for_point(lat, lon) is None
-    assert localday._zone(lat, lon) == (None, "non_us_timezone")
-    assert not registrable(lat, lon)
+    assert localday._finder().timezone_at_land(lng=lon, lat=lat) not in US_ZONES
+    assert tz_for_point(lat, lon) == zone
+    assert localday._zone(lat, lon) == (zone, None)
+    assert registrable(lat, lon)
+
+
+def test_a_point_outside_the_us_boxes_never_takes_a_us_zone():
+    assert not in_us(50.0, -115.5)
+    assert localday._zone(50.0, -115.5) == (None, "non_us_timezone")
+
+
+class _RingFinder:
+    """Non-US inside `near_km` of the origin, then `zones` by bearing sector beyond it."""
+
+    def __init__(self, near_km, zones):
+        self.near_km, self.zones = near_km, zones
+
+    def timezone_at_land(self, *, lng, lat):
+        dy, dx = (lat - 40.0) * 111.32, (lng + 100.0) * 111.32 * math.cos(math.radians(40.0))
+        if math.hypot(dx, dy) < self.near_km - 1e-6:
+            return "America/Winnipeg"
+        return self.zones[0 if dx >= 0 else 1]
+
+
+def test_nearest_rule_takes_the_first_ring_and_breaks_ties_alphabetically(monkeypatch):
+    monkeypatch.setattr(localday, "_finder", lambda: _RingFinder(7.0, ("America/New_York", "America/Chicago")))
+    assert localday.nearest_us_zone(40.0, -100.0) == "America/Chicago"
+    monkeypatch.setattr(localday, "_finder", lambda: _RingFinder(7.0, ("America/Denver", "America/Regina")))
+    assert localday.nearest_us_zone(40.0, -100.0) == "America/Denver"
+
+
+def test_nearest_rule_gives_up_beyond_the_radius(monkeypatch):
+    monkeypatch.setattr(localday, "_finder", lambda: _RingFinder(localday.BORDER_MAX_KM + 5, ("America/Denver",) * 2))
+    assert localday.nearest_us_zone(40.0, -100.0) is None
+    assert localday._zone(40.0, -100.0) == (None, "non_us_timezone")
 
 
 def test_registrable_is_registers_own_rule():
