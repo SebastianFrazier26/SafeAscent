@@ -566,7 +566,11 @@ Option (a) buys about 2.83M units across two billing months, option (b) about 1.
 
 **C3-13. The pricing page, read 2026-12-17.** Unchanged since C3-3: Professional is 5M calls a month and includes the archive, Standard (1M) does not, prices are not listed, there is no usage dashboard and no hard cutoff, and alert emails go out at 80%, 90% and 100%.
 
-**C3-14. Border-cell time zones: rule written (owner ruling 2026-12-20, s-border).** Branch `fix/border-nearest-us-zone` (local, not yet a PR): a point inside the US boxes with no US zone takes the nearest US zone (1 km rings out to 100 km, 72 bearings, ties alphabetical). The 12 points (83 scorable routes) fall in 7 buckets with no series, which the plan already leaves out (4,107 pending normals buckets, 4,100 due). Once that branch is merged before the window, the window's own register step adds them: about 2,555 units for a December start (fill 728, normals 1,827) or 2,380 from 10 January, replacing the earlier "about 3,700". The 4c plan shows them as `unregistered_route_buckets: 7` until `register` runs. If the branch is not merged first, they wait for the next window.
+**C3-14. Border-cell time zones: rule written (owner ruling 2026-12-20, s-border).** PR #49 (`fix/border-nearest-us-zone`): a point inside the US boxes whose finder zone is missing or not a US zone takes the nearest US zone (1 km rings out to 100 km, 72 bearings, ties alphabetical) when its record is American: a route under a US state root in the catalog, an accident whose state is a US state (`nearest-us-zone-v2`, narrowed 2026-12-21 after review so Canadian and Mexican records keep no zone). Read-only on `mpc-2-rehearsal`, 2026-12-21: 15 route points (12 with 83 scorable routes, 3 with only unscorable ones) and 1 trusted accident change; the route points fall in 9 buckets with no series. About 3,285 more units for a December start (fill 936, normals 2,349) or 3,060 from 10 January, replacing the earlier "2,555" (that count took only scorable routes, but register covers every MP route point). With #49 merged, the plan shows `unregistered_route_buckets: 9` until `register` runs, and Task 14's 4c stops on any unregistered bucket, so the sheet registers first (C3-15). If #49 is not merged first, they wait for the next window and C3-15 registers nothing new.
+
+**C3-15. Register on prod before the 4c plan gate (review of PR #47, 2026-12-21).** 4c exits on any non-zero `unregistered_incident_buckets` or `unregistered_route_buckets`, and no earlier block writes series on prod; `era5_window run` registers only after 4c. `era5_window register` (same as `localday register`) is a free production write: `accidents.tz`, `grid_bucket_series`, `cell_normals_status`; no Open-Meteo call, one transaction, idempotent. It has no dry run, so the read-only `plan` stands in: 4c-preview prints the target host and saves the plan with the buckets register will add; the owner checks both and passes `owner_register_go`; 4c-register re-checks the host and runs register; 4c-registered waits and checks its log. `pre-era5-w1` (4b) is the restore point.
+
+**C3-16. The branch slice runs on `mpc-2-rehearsal`, not `p2a-4-rehearsal` (agent default 2026-12-21, owner to confirm).** With #49 merged, `register`, `plan` and `run` read `canonical_areas` (0008) for the border rule's route test; `p2a-4-rehearsal` is at 0007 and has no such table, so S3 would fail there. `mpc-2-rehearsal` is at 0010 with D2 applied, the same data as prod after D2, and is already held until the link and state work is settled. The alternative is to migrate `p2a-4-rehearsal` to 0010 and rerun D1/D2 there first.
 
 #### C3 run sheet (2026-12-17): Task 14's blocks with C3-1 to C3-14 applied
 
@@ -594,7 +598,7 @@ Where plan 2a-3 Task 14 and this sheet differ, this sheet wins. Paid and prod bl
   [ -f ../data/review/gates_mpc2_prod/c2_epqs.ok ] && grep -qx 'RUNBOOK_EXIT=0' ../data/review/logs/mpc2_routes_prod.log && echo "D2 is on prod" )
 ```
 
-**S3 (agent, then owner). The branch plan and the 20,000-unit slice.** Run plan 2a-4's re-entry block with `B=p2a-4-rehearsal` first, then in that shell:
+**S3 (agent, then owner). The branch plan and the 20,000-unit slice.** Run plan 2a-4's re-entry block with `B=mpc-2-rehearsal` first (C3-16), then in that shell:
 
 <!-- c3-sheet:s3-plan -->
 ```bash
@@ -602,7 +606,7 @@ W="$(cat ../data/review/era5w1_window_start.txt)"
 save_once ../data/review/era5w1_plan_branch.json INGMOD app.pipelines.era5_window plan --window-start "$W" --initial-window
 ```
 
-Expected: `over_plan_stop: false`, about 1.73M `total_units` for a December start (C3-9), no unregistered buckets.
+Expected: `over_plan_stop: false`, about 1.73M `total_units` for a December start (C3-9), and, with #49 merged, `unregistered_route_buckets: 9` and `unregistered_incident_buckets: 0` (C3-14; the slice's own register adds them).
 
 <!-- c3-sheet:s3-slice -->
 ```bash
@@ -643,7 +647,57 @@ Expected: `finished ok`, `fill.done` > 0, `fill.failed: 0`, `fill.stopped_for_bu
   gate_pass prod_ready )
 ```
 
-4b (snapshot `pre-era5-w1`) and 4c (the plan gate, then the owner's "plan ok" and `gate_pass owner_prod_plan_ack`) are plan 2a-3 Task 14's blocks unchanged.
+4b (snapshot `pre-era5-w1`) is plan 2a-3 Task 14's block unchanged. Then register (C3-15), before 4c:
+
+<!-- c3-sheet:4c-preview -->
+```bash
+( cd <repo-root>/backend && . scripts/runbook_helpers.sh && export TARGET_HOST=production GATE_DIR=../data/review/gates_era5w1_prod || exit 1
+  # PRODUCTION (read-only)
+  gate_require snapshot || exit 1
+  ( set -a; . ./.env.ingest; set +a
+    python3 -c 'import os, sys, urllib.parse as u
+h = (u.urlsplit(os.environ.get("INGEST_DATABASE_URL", "")).hostname or "").lower()
+print("target host:", h)
+sys.exit(0 if h.startswith("ep-") and "-pooler." not in h else 1)' ) > ../data/review/era5w1_register_host.txt \
+    || { echo "ingest URL is not the direct Neon host: STOP" >&2; exit 1; }
+  cat ../data/review/era5w1_register_host.txt
+  W="$(cat ../data/review/era5w1_window_start.txt)" || exit 1
+  save_once ../data/review/era5w1_preregister_plan_prod.json INGMOD app.pipelines.era5_window plan --window-start "$W" --initial-window )
+```
+
+Expected: `target host:` the production direct host (`ep-…`, no `-pooler`), then the plan JSON with `unregistered_incident_buckets: 0` and `unregistered_route_buckets` about 9 (C3-14). **STOP, owner:** confirm the host is production and the bucket counts, then:
+
+<!-- c3-sheet:4c-go -->
+```bash
+( cd <repo-root>/backend && . scripts/runbook_helpers.sh && GATE_DIR=../data/review/gates_era5w1_prod gate_pass owner_register_go )
+```
+
+<!-- c3-sheet:4c-register -->
+```bash
+( cd <repo-root>/backend && . scripts/runbook_helpers.sh && export TARGET_HOST=production GATE_DIR=../data/review/gates_era5w1_prod || exit 1
+  # PRODUCTION (write, free: accidents.tz, grid_bucket_series, cell_normals_status; no Open-Meteo call)
+  gate_require snapshot || exit 1
+  gate_require owner_register_go || exit 1
+  [ -s ../data/review/era5w1_preregister_plan_prod.json ] || { echo "no pre-register plan saved: STOP" >&2; exit 1; }
+  now="$( set -a; . ./.env.ingest; set +a
+    python3 -c 'import os, urllib.parse as u; print("target host:", (u.urlsplit(os.environ.get("INGEST_DATABASE_URL", "")).hostname or "").lower())' )" || exit 1
+  printf '%s\n' "$now"
+  [ "$now" = "$(cat ../data/review/era5w1_register_host.txt)" ] || { echo "target host differs from the one the owner confirmed: STOP" >&2; exit 1; }
+  bg_start ../data/review/logs/era5w1_register_prod.log INGMOD app.pipelines.era5_window register )
+```
+
+<!-- c3-sheet:4c-registered -->
+```bash
+( cd <repo-root>/backend && . scripts/runbook_helpers.sh && export TARGET_HOST=production GATE_DIR=../data/review/gates_era5w1_prod || exit 1
+  # PRODUCTION (read-only)
+  bg_wait ../data/review/logs/era5w1_register_prod.log 0 >/dev/null || { echo "register has not finished ok: STOP" >&2; exit 1; }
+  save_once ../data/review/era5w1_register_prod.json grep '^{' ../data/review/logs/era5w1_register_prod.log || exit 1
+  gate_pass registered )
+```
+
+Expected: one JSON line with `border_rule_series` about 10 (the 9 new buckets plus a Big Bend point whose bucket already has a series under another zone) and `border_rule_accidents` about 1 (C3-14), then `GATE OK: registered`. A count far from these is a STOP for the owner.
+
+4c (the plan gate, then the owner's "plan ok" and `gate_pass owner_prod_plan_ack`) is plan 2a-3 Task 14's block unchanged; after C3-15 it sees no unregistered bucket.
 
 <!-- c3-sheet:4d -->
 ```bash

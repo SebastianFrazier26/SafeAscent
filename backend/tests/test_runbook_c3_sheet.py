@@ -18,7 +18,8 @@ PROD_CAPS = {"4d": "--max-units 1000000", "4e": "--max-units 2500000", "4f": '--
 
 def _blocks() -> dict[str, str]:
     blocks = dict(BLOCK.findall(RUNBOOK.read_text()))
-    assert set(blocks) == {"s1", "s2", "s3-plan", "s3-slice", "s3-after", "4a", "4d", "4e", "4f", "4g"}
+    assert set(blocks) == {"s1", "s2", "s3-plan", "s3-slice", "s3-after", "4a", "4c-preview", "4c-go", "4c-register",
+                           "4c-registered", "4d", "4e", "4f", "4g"}
     return blocks
 
 
@@ -125,3 +126,67 @@ def test_4a_refuses_and_leaves_no_marker(tmp_path, kwargs, message):
     out, ready = _run_4a(tmp_path, **kwargs)
     assert out.returncode != 0 and not ready
     assert message in out.stderr
+
+
+def test_register_runs_on_prod_before_the_4c_plan_gate():
+    # Review of PR #47: Task 14's 4c stops on any unregistered bucket, and with the border rule
+    # (PR #49) merged prod has some until register runs, so the sheet registers first.
+    text = RUNBOOK.read_text()
+    order = [text.index(f"<!-- c3-sheet:{n} -->") for n in ("4a", "4c-preview", "4c-go", "4c-register", "4c-registered", "4d")]
+    assert order == sorted(order)
+    assert text.index("<!-- c3-sheet:4c-registered -->") < text.index("4c (the plan gate") < text.index("<!-- c3-sheet:4d -->")
+    blocks = _blocks()
+    writes = [n for n, b in blocks.items() if "era5_window register" in b]
+    assert writes == ["4c-register"]
+    body = blocks["4c-register"]
+    assert "export TARGET_HOST=production GATE_DIR=../data/review/gates_era5w1_prod" in body
+    assert body.index("gate_require owner_register_go") < body.index("target host:") < body.index("bg_start")
+    assert "differs from the one the owner confirmed: STOP" in body
+    assert "OPEN_METEO_API_KEY" not in body and "era5_window run" not in body
+    preview = blocks["4c-preview"]
+    assert "# PRODUCTION (read-only)" in preview and "era5_window plan" in preview and "register" not in preview.replace(
+        "era5w1_register_host", "").replace("era5w1_preregister_plan", "")
+    assert "gate_pass owner_register_go" in blocks["4c-go"]
+    assert "gate_pass registered" in blocks["4c-registered"]
+
+
+def _run_register(tmp_path, *, confirmed="target host: ep-prod.example", url_host="ep-prod.example", go=True):
+    backend, review = tmp_path / "backend", tmp_path / "data/review"
+    (backend / "scripts").mkdir(parents=True)
+    (review / "gates_era5w1_prod").mkdir(parents=True)
+    (backend / "scripts/runbook_helpers.sh").write_text(
+        HELPERS.read_text() + "\nbg_start() { printf '%s\\n' \"$*\" > \"$STUB_OUT\"; }\n")
+    (backend / ".env.ingest").write_text(f"INGEST_DATABASE_URL=postgresql+asyncpg://u:p@{url_host}/db\n")
+    for gate in ("snapshot", *(("owner_register_go",) if go else ())):
+        (review / f"gates_era5w1_prod/{gate}.ok").write_text("")
+    (review / "era5w1_preregister_plan_prod.json").write_text("{}\n")
+    (review / "era5w1_register_host.txt").write_text(confirmed + "\n")
+    out_file = tmp_path / "bg_start.txt"
+    script = _blocks()["4c-register"].replace("<repo-root>", str(tmp_path))
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                         env={"PATH": "/usr/bin:/bin", "STUB_OUT": str(out_file)})
+    return out, out_file.read_text() if out_file.exists() else None
+
+
+def test_register_block_runs_only_on_the_confirmed_host_after_the_owner_go(tmp_path):
+    out, started = _run_register(tmp_path)
+    assert out.returncode == 0, out.stderr
+    assert "target host: ep-prod.example" in out.stdout
+    assert started is not None and "INGMOD app.pipelines.era5_window register" in started
+
+
+@pytest.mark.parametrize("kwargs, message", [
+    ({"go": False}, "gate owner_register_go has not passed"),
+    ({"url_host": "ep-other.example"}, "differs from the one the owner confirmed"),
+])
+def test_register_block_refuses_and_starts_nothing(tmp_path, kwargs, message):
+    out, started = _run_register(tmp_path, **kwargs)
+    assert out.returncode != 0 and started is None
+    assert message in out.stderr
+
+
+def test_sheet_quotes_the_narrowed_border_rule_counts():
+    text = RUNBOOK.read_text()
+    assert "local, not yet a PR" not in text
+    assert "PR #49 (`fix/border-nearest-us-zone`)" in text
+    assert "`unregistered_route_buckets: 9`" in text and "`unregistered_route_buckets: 7`" not in text
