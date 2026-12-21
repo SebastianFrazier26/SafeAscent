@@ -134,6 +134,7 @@ module = [
     "app.data.repair.experience",
     "app.data.repair.area_weekly",
     "app.data.repair.legacy_links",
+    "app.data.repair.held_links",
     "app.data.repair.r10_llm",
     "app.pipelines.textsim",
     "app.pipelines.geo",

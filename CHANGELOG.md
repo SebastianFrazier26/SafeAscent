@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Stage D3: proposals for the 463 legacy links R3 holds - 2026-12-21
+
+- Owner ruling 2026-12-21: build a review step for the accidents R10 holds (`r3_unlinked`, `r3_unlinked_mismatch`), which no step saw. `python -m app.data.repair.held_links --out ../data/review/<file>.csv` proposes, per held accident, a catalog route or "leave unlinked", with a confidence and a one-line reason (rule `d3-held-v1`). It only proposes: it runs as the read-only `analyst` role inside a READ ONLY transaction that is rolled back, and writes nothing but the gitignored review CSV. Applying any proposal is a later, owner-present step.
+- Rules: exact route-name keys only (Jaro-Winkler's prefix bonus scores "West Buttress" against "West Face" above 0.9); the record's own route text, the legacy route's name only when the record has none; same state; a record place segment naming one of the route's MP areas. A confident link needs one such route, a non-generic name and a place match below 500 routes. Blank-state rows (r3-v7 d1) and state-level routes (r3-v7 d2) are never confident links.
+- Rehearsal run (`mpc-2-rehearsal`, read-only): 463 held; 393 leave unlinked and 13 links with high confidence, 57 low-confidence proposals for the owner.
+
 ### Railway: Config as Code to Infrastructure as Code (`.railway/railway.ts`) - 2026-11-25
 
 - Railway stops reading `railway*.toml` on 2026-12-01. `.railway/railway.ts` declares the whole production project (backend, celery-worker, frontend, catalog-cycle, both Redis services and their volumes), with the toml values that override the dashboard today. The owner applies it; runbook `docs/runbooks/2026-11-25-railway-iac-migration.md`, saved plan `…-iac-plan.txt`.
