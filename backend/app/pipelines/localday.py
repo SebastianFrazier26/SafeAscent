@@ -111,8 +111,12 @@ def nearest_us_zone(lat: float, lon: float) -> str | None:
         found: set[str] = set()
         for k in range(BORDER_BEARINGS):
             b = 2 * math.pi * k / BORDER_BEARINGS
-            name = finder.timezone_at_land(lng=lon + d * math.sin(b) / km_per_deg_lon,
-                                           lat=lat + d * math.cos(b) / _KM_PER_DEG_LAT)
+            probe_lat = lat + d * math.cos(b) / _KM_PER_DEG_LAT
+            if abs(probe_lat) > 90.0:
+                continue
+            # The Aleutian box touches the antimeridian; timezonefinder raises outside [-180, 180].
+            probe_lon = (lon + d * math.sin(b) / km_per_deg_lon + 180.0) % 360.0 - 180.0
+            name = finder.timezone_at_land(lng=probe_lon, lat=probe_lat)
             if name in US_ZONES:
                 found.add(str(name))
         if found:

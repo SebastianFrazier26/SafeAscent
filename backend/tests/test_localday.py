@@ -88,6 +88,15 @@ def test_nearest_rule_takes_the_first_ring_and_breaks_ties_alphabetically(monkey
     assert localday.nearest_us_zone(40.0, -100.0) == "America/Denver"
 
 
+@pytest.mark.parametrize("lat,lon", [(51.5, 179.95), (51.2, -179.95)])
+def test_a_ring_that_crosses_the_antimeridian_wraps_its_longitude(lat, lon):
+    # Aleutian sea points inside the US boxes: an unwrapped ring probe reached |lon| > 180, which
+    # timezonefinder rejects with ValueError, aborting register mid-run.
+    assert in_us(lat, lon)
+    zone, problem = localday._zone(lat, lon)
+    assert zone in US_ZONES and problem is None
+
+
 def test_nearest_rule_gives_up_beyond_the_radius(monkeypatch):
     monkeypatch.setattr(localday, "_finder", lambda: _RingFinder(localday.BORDER_MAX_KM + 5, ("America/Denver",) * 2))
     assert localday.nearest_us_zone(40.0, -100.0) is None
