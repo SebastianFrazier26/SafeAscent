@@ -10,7 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Readiness pass for Stage C3 (no paid call, no prod access). The rollout runbook gains corrections C3-8 to C3-14 and a C3 run sheet: Task 14's blocks with every correction applied (key from Railway into the block's shell, the `0010` revision gate, the D2 gate that now exists, a verify scoped to the stages on prod). `tests/test_runbook_c3_sheet.py` checks the paid blocks' guards and caps from the text and runs the 4a gate against stubbed helpers.
 - Budget re-read 2026-12-17 on the rehearsal branches: 1,725,600 units. Open for the owner: start the window now, or on or after 2027-01-10. A December window is followed by the January 2027 window (the normals period moves to 2017–2026 on 6 January and the 1 January prune drops 2023), about 2.83M units over two months against about 1.63M in one.
-- Found: Task 14's 4g runs every acceptance cell, so it fails on the cells of stages that have not run. The sheet proposes the scoped file list for owner review.
+- Found: Task 14's 4g runs every acceptance cell, so it fails on the cells of stages that have not run. Owner ruling 2026-12-20: 4g runs only the five files of the stages on prod (47 cells) and passes only when all pass (one owner-ruled skip); no later-stage exception.
+- C3-14 updated 2026-12-21: the border-zone rule is written on its own branch; with it merged before the window, about 2,555 more units (December) or 2,380 (from 10 January).
 - D3 preview (`r10` dry run on `mpc-2-rehearsal`): no links and no residue to list, 463 rows held by R3 with no review path in the plan, and `legacy_conflict` 509. Recorded under Stage D3 for owner review.
 
 ### Railway: Config as Code to Infrastructure as Code (`.railway/railway.ts`) - 2026-11-25

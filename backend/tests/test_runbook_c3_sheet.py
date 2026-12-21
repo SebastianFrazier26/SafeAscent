@@ -69,6 +69,9 @@ def test_verify_block_runs_only_the_stages_on_prod():
                      "test_mp_features"]
     assert all((ROOT / "backend/tests/verify" / f"{f}.py").exists() for f in files)
     assert "era5_window" not in body
+    text = RUNBOOK.read_text()
+    assert "4g passes only on `finished ok` (46 passed, 1 skipped; C3-11)" in text
+    assert "except cells that name a later stage" not in text
 
 
 ALL_GATES = ("gates_era5w1_prod/owner_purchase_confirmed", "gates_era5w1_prod/owner_units_confirmed_branch",

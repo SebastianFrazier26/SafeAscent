@@ -560,13 +560,13 @@ Prod was not read in this pass. The numbers come from the rehearsal branches `mp
 
 Option (a) buys about 2.83M units across two billing months, option (b) about 1.63M in one. Both fit a 5M month. The price is flat per month, so the difference in dollars is only whether Professional must stay active in both December and January. Option (a) pays off only if E2 and F both finish before 1 January. The owner picks the date; nothing below depends on which.
 
-**C3-11. OWNER-REVIEW: 4g's verify cannot pass as written.** `VERIFY tests/verify -q -s` runs every cell, including Stage D3, E and F cells (`test_exposure`, `test_model_scores`, `test_tick_seam`, the identity-links cell). Those fail until their stages run, so `bg_wait` reports `FAILED`. The proposed default, used in the run sheet: run the files for the stages on prod (`test_phase2a_foundation`, `test_phase2a_repair`, `test_phase2a_conditions`, `test_mp_catalog`, `test_mp_features`) and require them all to pass except cells that name a later stage in their own failure. The owner confirms the scope before 4g counts as passed.
+**C3-11. 4g checks only the five stages on prod (owner ruling 2026-12-20, s-4g).** `VERIFY tests/verify -q -s` runs every cell, including the Stage E and F files (`test_exposure`, `test_model_scores`, `test_tick_seam`), which fail until their stages run, so `bg_wait` would always report `FAILED`. 4g runs only the files of the stages already live: `test_phase2a_foundation`, `test_phase2a_repair`, `test_phase2a_conditions`, `test_mp_catalog`, `test_mp_features` (47 cells). 4g passes only when `bg_wait` reports `finished ok`: every cell passes, and the one skip is `test_r11_backtest_inputs_exist` (owner ruling 2026-11-23). There is no exception for a "later-stage" cell. (Correction to the 2026-12-17 text: the identity-links cell in `test_mp_features` is not a D3 cell; it needs only `0010` and passed in the D2 rehearsal verify, 14 of 14, `logs/verify_mpc2_branch_pr45.log`.) Any failure is a STOP for the owner.
 
 **C3-12. The key line still works after the IaC apply.** `.railway/railway.ts` preserves `OPEN_METEO_API_KEY` on `backend` and `celery-worker`. Checked 2026-12-17 from `backend/`: the C3-1 line yields a non-empty value (presence only; never printed). Not checked: that the key is on the Professional plan. Only the owner's portal, or the first paid call, shows that.
 
 **C3-13. The pricing page, read 2026-12-17.** Unchanged since C3-3: Professional is 5M calls a month and includes the archive, Standard (1M) does not, prices are not listed, there is no usage dashboard and no hard cutoff, and alert emails go out at 80%, 90% and 100%.
 
-**C3-14. Open before a border-cell timezone rule (see the decision log).** If the owner wants a rule for the 12 points with no US timezone (83 scorable routes), it should land before the window: their buckets are then bought in the same window (about 3,700 units). After the window they wait a year.
+**C3-14. Border-cell time zones: rule written (owner ruling 2026-12-20, s-border).** Branch `fix/border-nearest-us-zone` (local, not yet a PR): a point inside the US boxes with no US zone takes the nearest US zone (1 km rings out to 100 km, 72 bearings, ties alphabetical). The 12 points (83 scorable routes) fall in 7 buckets with no series, which the plan already leaves out (4,107 pending normals buckets, 4,100 due). Once that branch is merged before the window, the window's own register step adds them: about 2,555 units for a December start (fill 728, normals 1,827) or 2,380 from 10 January, replacing the earlier "about 3,700". The 4c plan shows them as `unregistered_route_buckets: 7` until `register` runs. If the branch is not merged first, they wait for the next window.
 
 #### C3 run sheet (2026-12-17): Task 14's blocks with C3-1 to C3-14 applied
 
@@ -702,7 +702,7 @@ At about 1.73M planned, slice 2 should finish the window (`fill.chunks == fill.p
   bg_start ../data/review/logs/verify_era5w1_prod.log VERIFY tests/verify/test_phase2a_foundation.py tests/verify/test_phase2a_repair.py tests/verify/test_phase2a_conditions.py tests/verify/test_mp_catalog.py tests/verify/test_mp_features.py -q -s )
 ```
 
-Then `bg_wait ../data/review/logs/verify_era5w1_prod.log` (C3-11 for what must pass). R6 follows once, by the K6 path (Stage C3 step 5). `p2a-4-rehearsal` is deleted only with the owner's consent; `pre-era5-w1` stays.
+Then `bg_wait ../data/review/logs/verify_era5w1_prod.log`: 4g passes only on `finished ok` (46 passed, 1 skipped; C3-11). R6 follows once, by the K6 path (Stage C3 step 5). `p2a-4-rehearsal` is deleted only with the owner's consent; `pre-era5-w1` stays.
 
 ### Stage D3: R10 accident route links (rule pass, optional review, LLM pass)
 
