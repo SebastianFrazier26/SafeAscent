@@ -4,8 +4,9 @@ name different peaks) and ≤0.40 (distinct); only the band between goes to the 
 whose point is untrusted cannot use the distance rule, so it is compared on date, state and
 text evidence instead, and every such pair goes to the owner (owner decision O2: never
 auto-merged). A pair with an NPS row that carries no narrative never auto-merges either, exact
-duplicates included (r5-v3). Duplicates are only ever marked (incident_group_id, is_canonical), never
-deleted, and a row that leaves a group is restored.
+duplicates included (r5-v3), except that NPS rows with no narrative on the same day, in the same
+park, under the same label are one accident and merge (r5-v4). Duplicates are only ever marked
+(incident_group_id, is_canonical), never deleted, and a row that leaves a group is restored.
 
 The rule version carries a hash of the decision set and the group heads, so a changed
 outcome is re-applied instead of being skipped as already recorded."""
@@ -38,7 +39,12 @@ from app.pipelines.validate import ValidationReport
 
 # r5-v2 (owner, 2026-11-17): two rows naming different peaks never auto-merge (different_peaks).
 # r5-v3 (owner, 2026-11-18): a pair with an NPS row that has no narrative never auto-merges (nps_label_only).
-R5_BASE = "r5-v3"
+# r5-v4 (owner, 2026-12-21, reverses r5-v3's default for this case): label-only NPS rows with the
+# same day, park and label merge automatically (nps_same_day_key).
+R5_BASE = "r5-v4"
+# Owner decisions recorded under these versions predate r5-v4; the acceptance cell no longer lets
+# their r5-v3 'distinct' default excuse a same-day group (they are re-decided, not trusted).
+PRE_SAME_DAY_VERSIONS = ("r5-v1", "r5-v2", "r5-v3")
 MERGE_AT, DISTINCT_AT = 0.90, 0.40
 MAX_DAYS, MAX_KM = 2, 5.0
 # An interval overlap is weaker evidence than the same day; scaling the date component
@@ -122,6 +128,8 @@ class DupRow:
     peak_key: str = ""
     # Would accidents_clean keep this row (activity class, country, no exclusion)?
     clean: bool = True
+    # normalize_text of the mountain field, else location: the park, for an NPS row.
+    park: str = ""
 
 
 def _same(a: str | None, b: str | None) -> float:
@@ -251,6 +259,24 @@ def nps_label_only(r: DupRow) -> bool:
     return r.family == "nps" and len(r.narrative.split()) < NPS_NARRATIVE_MIN_WORDS
 
 
+def nps_same_day_key(r: DupRow) -> tuple[date, str, str] | None:
+    """r5-v4 (owner, 2026-12-21): "2 storyless records on the same day in the same place with the
+    same general tag merge automatically." Read literally: both label-only NPS rows, the same
+    day-precision date, the same park, and the same whole label ("Climbing - Fall": activity and
+    cause). A row missing any of the three never matches (fail closed: it stays in review)."""
+    if not nps_label_only(r) or r.date is None or r.date_precision != "day" or not r.park or not r.narrative:
+        return None
+    return (r.date, r.park, r.narrative)
+
+
+def nps_same_day_groups(rows: Sequence[DupRow]) -> list[list[int]]:
+    by_key: dict[tuple[date, str, str], list[int]] = defaultdict(list)
+    for row in rows:
+        if (key := nps_same_day_key(row)) is not None:
+            by_key[key].append(row.accident_id)
+    return sorted(sorted(ids) for ids in by_key.values() if len(ids) > 1)
+
+
 def nps_label_only_sql(source: str = "source", description: str = "description") -> str:
     """nps_label_only as a SQL boolean over two column expressions, for the acceptance cells.
     It follows source_family's order (aac and avalanche are matched before nps) and counts
@@ -271,7 +297,8 @@ def decide(a: DupRow, b: DupRow, score: float, basis: Basis) -> Literal["merge",
     needs the place names to agree (I2): same day and place-level point alone is not enough.
     A different-peak pair goes to review, never to distinct: victims of one slide can be
     reported under neighbouring peak names. A pair with a label-only NPS row goes to review too
-    (r5-v3), where the conservative default is distinct."""
+    (r5-v3), where the conservative default is distinct; decide_all merges the r5-v4 same-day
+    NPS groups before any pair reaches this."""
     if basis != "distance":
         return "review"
     verdict = band(score)
@@ -527,6 +554,7 @@ def _dup_row(r: Mapping[str, object]) -> DupRow:
         mountain_key=place_key(_str(r["mountain"])),
         route_key=place_key(_str(r["route"])),
         peak_key=peak_key(_str(r["mountain"])),
+        park=normalize_text(_str(r["mountain"])) or normalize_text(_str(r["location"])),
         clean=(
             _str(r["activity_class"]) in CLEAN_ACTIVITY
             and _str(r["country"]) in (None, "US")
@@ -609,11 +637,17 @@ async def _plan(conn: AsyncConnection) -> Plan:
 
 def decide_all(rows: dict[int, DupRow], owner: dict[Pair, str]) -> Plan:
     """Every pair R5 scores among rows it owns, decided: owner first, then the exact and
-    distance rules (label-only NPS exact pairs to review, r5-v3), O2 pairs to review, then the transitive-merge guard."""
+    distance rules (label-only NPS exact pairs to review, r5-v3, unless the r5-v4 same-day rule
+    joins them), O2 pairs to review, then the transitive-merge guard."""
     decided: dict[Pair, tuple[str, float, str]] = {p: (d, 1.0, "owner") for p, d in owner.items()}
     review: list[tuple[int, int, float, Basis]] = []
     scored: set[Pair] = set()
     row_list = list(rows.values())
+    same_day = {m: n for n, group in enumerate(nps_same_day_groups(row_list)) for m in group}
+
+    def joined(a: int, b: int) -> bool:
+        return a in same_day and same_day[a] == same_day.get(b)
+
     for group in exact_groups(row_list):
         for other in group[1:]:
             pair = (group[0], other)
@@ -623,12 +657,23 @@ def decide_all(rows: dict[int, DupRow], owner: dict[Pair, str]) -> Plan:
             # exact_key carries the family and the description's md5, so one exact group is
             # label-only throughout or not at all.
             assert nps_label_only(rows[group[0]]) == nps_label_only(rows[other])
-            if nps_label_only(rows[group[0]]):
+            if nps_label_only(rows[group[0]]) and not joined(*pair):
                 review.append((*pair, 1.0, "exact"))
             else:
                 decided[pair] = ("merge", 1.0, "auto")
+    for group in nps_same_day_groups(row_list):
+        for other in group[1:]:
+            pair = (group[0], other)
+            if pair in scored:
+                continue
+            scored.add(pair)
+            if pair not in owner:
+                decided[pair] = ("merge", pair_score(rows[pair[0]], rows[other]), "auto")
     for lo, hi, score in candidate_pairs(row_list):
         scored.add((lo, hi))
+        # Settled by the same-day group above; sending it to review would hold the group back.
+        if joined(lo, hi) and (lo, hi) not in owner:
+            continue
         if (lo, hi) in owner:
             decided[(lo, hi)] = (owner[(lo, hi)], score, "owner")
             continue
@@ -639,6 +684,8 @@ def decide_all(rows: dict[int, DupRow], owner: dict[Pair, str]) -> Plan:
             decided[(lo, hi)] = (verdict, score, "auto")
     for lo, hi, score, basis in untrusted_pairs(row_list):
         scored.add((lo, hi))
+        if joined(lo, hi) and (lo, hi) not in owner:
+            continue
         if (lo, hi) in owner:
             decided[(lo, hi)] = (owner[(lo, hi)], score, "owner")
         else:
@@ -723,6 +770,49 @@ async def run_r5(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, o
         "groups": len(groups(plan.rows, plan.merges)),
         "skipped": dict(sorted(plan.skipped.items())),
         "path": path,
+    }
+
+
+SAME_DAY_EXPORT_COLUMNS = ["low_id", "high_id", "score", "group_head", "group_size", "date", "mountain",
+                           "accident_type", "model_reads", "owner_decision", "owner_rule_version"]
+
+
+async def run_r5_same_day_export(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, object]:
+    """Read-only. r5-v4 joins same-day label-only NPS rows, but an owner decision outranks the
+    rule, and every such pair already holds the owner 'distinct' that r5-v3's review default
+    produced. This lists the pairs the rule would merge that a pre-r5-v4 owner decision keeps
+    apart, for the owner to answer and bring back through r5-import --overwrite; the rule
+    never overrides an owner decision by itself."""
+    if not args.out:
+        raise SystemExit("r5-same-day-export needs --out")
+    plan = await _plan(conn)
+    versions = {
+        (int(a), int(b)): str(v)
+        for a, b, v in (await conn.execute(text(
+            "SELECT low_id, high_id, rule_version FROM internal.duplicate_decisions WHERE decided_by = 'owner'"))).all()
+    }
+    out_rows: list[dict[str, object]] = []
+    sizes: Counter[int] = Counter()
+    for group in nps_same_day_groups(list(plan.rows.values())):
+        sizes[len(group)] += 1
+        members = set(group)
+        for pair in sorted(p for p in plan.owner if p[0] in members and p[1] in members):
+            if plan.owner[pair] != "distinct" or versions.get(pair) not in PRE_SAME_DAY_VERSIONS:
+                continue
+            loc = plan.locators[pair[0]]
+            out_rows.append({
+                "low_id": pair[0], "high_id": pair[1],
+                "score": pair_score(plan.rows[pair[0]], plan.rows[pair[1]]),
+                "group_head": group[0], "group_size": len(group), "date": loc["date"], "mountain": loc["mountain"],
+                "accident_type": loc["accident_type"],
+                "model_reads": "yes" if plan.rows[pair[0]].clean or plan.rows[pair[1]].clean else "no",
+                "owner_decision": plan.owner[pair], "owner_rule_version": versions[pair],
+            })
+    review._write(Path(args.out), out_rows, SAME_DAY_EXPORT_COLUMNS, "decision", overwrite=args.overwrite)
+    return {
+        "mode": "export", "path": str(args.out), "pairs": len(out_rows),
+        "same_day_groups": sum(sizes.values()), "group_sizes": dict(sorted(sizes.items())),
+        "model_reads": sum(1 for r in out_rows if r["model_reads"] == "yes"),
     }
 
 

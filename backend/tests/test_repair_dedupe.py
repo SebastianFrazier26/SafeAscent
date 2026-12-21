@@ -24,6 +24,9 @@ from app.data.repair.dedupe import (
     group_changes,
     nps_label_only,
     nps_label_only_sql,
+    nps_same_day_groups,
+    nps_same_day_key,
+    heads,
     groups,
     interval_gap_days,
     next_version,
@@ -266,14 +269,14 @@ def test_canonical_head_is_a_row_accidents_clean_keeps_when_any_member_is():
 def test_new_owner_decision_produces_a_new_rule_version():
     a = rule_version({(1, 2): "merge"})
     b = rule_version({(1, 2): "distinct"})
-    assert a != b and a.startswith("r5-v3+") and rule_version({(1, 2): "merge"}) == a
+    assert a != b and a.startswith("r5-v4+") and rule_version({(1, 2): "merge"}) == a
 
 
-def test_the_nps_guard_starts_a_fresh_r5_v3_version_after_earlier_runs():
+def test_the_same_day_rule_starts_a_fresh_r5_v4_version_after_earlier_runs():
     version = rule_version({(1, 2): "merge"})
-    assert version.startswith("r5-v3+")
-    # A different base never shares a generation with r5-v1/v2, so nothing is skipped as recorded.
-    assert next_version(version, ["r5-v1+x", "r5-v2+y"]) == version
+    assert version.startswith("r5-v4+")
+    # A different base never shares a generation with r5-v1/v2/v3, so nothing is skipped as recorded.
+    assert next_version(version, ["r5-v1+x", "r5-v2+y", "r5-v3+z"]) == version
     assert next_version(version, ["r5-v2+x", version, "r5-v2+y"]) == version + ".2"
 
 
@@ -652,8 +655,8 @@ def test_the_nps_rule_never_touches_other_sources():
     assert not nps_label_only(_raw(accident_id=900000001, source="avalanche", description=None))
 
 
-def test_an_exact_nps_pair_with_no_narrative_goes_to_review_not_merge():
-    pair = (_nps(900000001, NPS_LABEL), _nps(900000002, NPS_LABEL))
+def test_an_exact_nps_pair_with_no_narrative_and_no_day_goes_to_review_not_merge():
+    pair = (_nps(900000001, NPS_LABEL, date_precision="month"), _nps(900000002, NPS_LABEL, date_precision="month"))
     rows = {row.accident_id: row for row in pair}
     assert exact_groups(list(pair)) == [[900000001, 900000002]]
     plan = decide_all(rows, {})
@@ -661,6 +664,69 @@ def test_an_exact_nps_pair_with_no_narrative_goes_to_review_not_merge():
     assert [(lo, hi, basis) for lo, hi, _, basis in plan.review] == [(900000001, 900000002, "exact")]
     assert (900000001, 900000002) in plan.scored
     assert all(c.new_value is None or c.new_value is True for c in group_changes(rows, plan.merges))
+
+
+def test_r5_v4_a_same_day_same_park_same_label_nps_pair_merges_automatically():
+    rows = {i: _nps(i, NPS_LABEL) for i in (900000001, 900000002)}
+    plan = decide_all(rows, {})
+    assert plan.decided == {(900000001, 900000002): ("merge", 1.0, "auto")} and plan.review == []
+    assert plan.merges == [(900000001, 900000002)]
+    assert heads(rows, plan.merges) == {900000001: 900000001, 900000002: 900000001}
+
+
+def test_r5_v4_a_same_day_group_of_six_becomes_one_accident():
+    ids = range(900000001, 900000007)
+    rows = {i: _nps(i, "Climbing - Fall", mountain="Sample Peak National Park") for i in ids}
+    plan = decide_all(rows, {})
+    assert plan.review == [] and groups(rows, plan.merges) == [list(ids)]
+    assert sorted(plan.decided) == [(900000001, i) for i in ids if i != 900000001]
+
+
+def test_r5_v4_the_rule_does_not_need_the_rows_to_be_exact_duplicates():
+    # Same day, park and label, but R3 placed one row differently: still one accident, and the
+    # distance pair between them does not go to review and hold the group back.
+    rows = {
+        900000001: _nps(900000001, NPS_LABEL),
+        900000002: _nps(900000002, NPS_LABEL, latitude=40.01),
+        900000003: _nps(900000003, NPS_LABEL, latitude=40.02, geocode_precision="unknown"),
+    }
+    assert exact_groups(list(rows.values())) == []
+    plan = decide_all(rows, {})
+    assert plan.review == [] and groups(rows, plan.merges) == [[900000001, 900000002, 900000003]]
+
+
+@pytest.mark.parametrize("other", [
+    {"description": "Hiking - Fall"},  # same activity, different cause
+    {"description": "Climbing - Medical"},  # same cause, different activity
+    {"mountain": "Other National Park"},
+    {"date": date(2010, 7, 2)},
+    {"date_precision": "month"},
+    {"description": NPS_NARRATIVE},
+    {"source": "AAC"},
+])
+def test_r5_v4_a_pair_differing_in_day_park_label_or_story_does_not_auto_merge(other):
+    other = {"description": NPS_LABEL} | other
+    a, b = _nps(900000001, NPS_LABEL), _nps(900000002, other.pop("description"), **other)
+    assert nps_same_day_key(a) is not None
+    assert nps_same_day_groups([a, b]) == []
+    plan = decide_all({a.accident_id: a, b.accident_id: b}, {})
+    assert plan.merges == []
+
+
+def test_r5_v4_a_blank_label_or_park_never_matches():
+    assert nps_same_day_key(_nps(900000001, None)) is None
+    assert nps_same_day_key(_nps(900000001, NPS_LABEL, mountain=None, location=None)) is None
+    assert nps_same_day_key(_nps(900000001, NPS_LABEL, mountain=None, location="Sample National Park")) == (
+        date(2010, 7, 1), "sample national park", "hiking medical"
+    )
+
+
+def test_r5_v4_an_owner_distinct_still_outranks_the_same_day_rule():
+    rows = {i: _nps(i, NPS_LABEL) for i in (900000001, 900000002, 900000003)}
+    plan = decide_all(rows, {(900000001, 900000003): "distinct"})
+    # The 1-2 auto merge stands; 1-3 stays apart, and 2-3 is never joined through the group.
+    assert plan.merges == [(900000001, 900000002)]
+    assert groups(rows, plan.merges) == [[900000001, 900000002]]
 
 
 def test_an_exact_nps_group_of_three_sends_every_scored_pair_to_review():
@@ -732,7 +798,8 @@ def test_the_sql_label_only_predicate_matches_nps_label_only(r5_pg, source, desc
     assert fetch(r5_pg, sql) == [(expected,)]
 
 
-# One date per group; every row is canonical (the column default).
+# One date per group; every row is canonical (the column default). Decisions are r5-v3 unless
+# a fifth field says otherwise; precision is NULL unless the sixth says 'day'.
 _GATE_GROUPS = [
     ((900000001, 900000002), "NPS", NPS_LABEL, [(900000001, 900000002, "distinct", "owner")]),
     ((900000003, 900000004), "NPS", NPS_LABEL, [(900000003, 900000004, "merge", "owner")]),
@@ -742,21 +809,73 @@ _GATE_GROUPS = [
     ((900000011, 900000012, 900000013), "NPS", None,
      [(900000011, 900000012, "distinct", "owner"), (900000011, 900000013, "distinct", "owner")]),
     ((900000014, 900000015, 900000016), "NPS", None, [(900000014, 900000015, "distinct", "owner")]),
+    ((900000017, 900000018), "NPS", NPS_LABEL, [(900000017, 900000018, "distinct", "owner")], "r5-v3", "day"),
+    ((900000019, 900000020), "NPS", NPS_LABEL, [(900000019, 900000020, "distinct", "owner")], "r5-v4", "day"),
 ]
 
 
 @requires_pg
 def test_the_exact_duplicate_gate_excuses_only_owner_distinct_label_only_nps_groups(r5_pg):
     rows, decisions = [], []
-    for n, (ids, source, description, decided) in enumerate(_GATE_GROUPS):
-        rows += [f"({i}, '{source}', DATE '2010-07-01' + {n}, 40.0, -105.0, {_sql_text(description)})" for i in ids]
-        decisions += [f"({lo}, {hi}, 1.0, '{d}', '{by}', 'r5-v3')" for lo, hi, d, by in decided]
+    for n, (ids, source, description, decided, *extra) in enumerate(_GATE_GROUPS):
+        version, precision = extra or ("r5-v3", None)
+        rows += [f"({i}, '{source}', DATE '2010-07-01' + {n}, 40.0, -105.0, {_sql_text(description)}, "
+                 f"{_sql_text(precision)})" for i in ids]
+        decisions += [f"({lo}, {hi}, 1.0, '{d}', '{by}', '{version}')" for lo, hi, d, by in decided]
     run_sql(r5_pg, (
-        "INSERT INTO accidents (accident_id, source, date, latitude, longitude, description) VALUES "
+        "INSERT INTO accidents (accident_id, source, date, latitude, longitude, description, date_precision) VALUES "
         + ", ".join(rows) + "; "
         "INSERT INTO internal.duplicate_decisions (low_id, high_id, score, decision, decided_by, rule_version) VALUES "
         + ", ".join(decisions) + ";"
     ))
-    # Counted: an owner merge left unapplied, an auto distinct, no decision, a non-NPS group, and
-    # a three with one member lacking an owner distinct. Excused: the owner-distinct pair and three.
-    assert fetch(r5_pg, R5_EXACT_DUPLICATES_SQL) == [(5,)]
+    # Counted: an owner merge left unapplied, an auto distinct, no decision, a non-NPS group, a
+    # three with one member lacking an owner distinct, and (r5-v4) a same-day pair kept apart only
+    # by the r5-v3 review default. Excused: the owner-distinct pair and three with no day
+    # precision, and a same-day pair the owner kept distinct under r5-v4.
+    assert fetch(r5_pg, R5_EXACT_DUPLICATES_SQL) == [(6,)]
+
+
+SAME_DAY_SEED = """
+INSERT INTO accidents (accident_id, source, date, latitude, longitude, accident_type, injury_severity, mountain,
+                       description, date_precision, geocode_precision, activity) VALUES
+  (900000001, 'NPS', '2015-08-22', 43.79, -110.68, 'fall', 'fatal', 'Sample National Park', 'Climbing - Fall', 'day', 'unknown', 'rock_climbing'),
+  (900000002, 'NPS', '2015-08-22', 43.79, -110.68, 'fall', 'fatal', 'Sample National Park', 'Climbing - Fall', 'day', 'unknown', 'rock_climbing'),
+  (900000003, 'NPS', '2015-08-22', 43.79, -110.68, 'fall', 'fatal', 'Sample National Park', 'Climbing - Fall', 'day', 'unknown', 'rock_climbing'),
+  (900000004, 'NPS', '2016-01-02', 43.79, -110.68, 'fall', 'fatal', 'Sample National Park', 'Climbing - Fall', 'day', 'unknown', 'rock_climbing');
+INSERT INTO internal.duplicate_decisions (low_id, high_id, score, decision, decided_by, rule_version) VALUES
+  (900000001, 900000002, 1.0, 'distinct', 'owner', 'r5-v3'), (900000001, 900000003, 1.0, 'distinct', 'owner', 'r5-v3');
+INSERT INTO source_ingest_log (run_id, source, status) VALUES
+  (gen_random_uuid(), 'repair:r3', 'ok'), (gen_random_uuid(), 'repair:r4', 'ok');
+"""
+
+
+@requires_pg
+def test_r5_same_day_export_lists_r5_v3_owner_distincts_and_their_flip_merges_the_group(tmp_path, monkeypatch):
+    monkeypatch.setattr(review, "REVIEW_DIR", tmp_path)
+    out = tmp_path / "same_day.csv"
+    ids = (900000001, 900000002, 900000003)
+
+    async def scenario(url: str) -> None:
+        engine = create_async_engine(url)
+        try:
+            async with engine.begin() as conn:
+                # The owner decisions outrank the rule, so nothing merges yet.
+                assert (await dedupe.run_r5(conn, _args()))["groups"] == 0
+                summary = await dedupe.run_r5_same_day_export(conn, _args(out=str(out)))
+                assert summary["pairs"] == 2 and summary["group_sizes"] == {3: 1}
+            _fill(out, {(str(ids[0]), str(i)): "merge" for i in ids[1:]})
+            async with engine.begin() as conn:
+                with pytest.raises(ValueError, match="already decided differently"):
+                    await dedupe.run_r5_import(conn, _args(review_file=str(out)))
+                await dedupe.run_r5_import(conn, _args(review_file=str(out), overwrite=True, apply=True))
+                await dedupe.run_r5(conn, _args(apply=True))
+                got = await _all(conn, GROUPS_SQL)
+            assert got == [(i, ids[0], i == ids[0]) for i in ids] + [(900000004, None, True)]
+            async with engine.begin() as conn:
+                again = await dedupe.run_r5_same_day_export(conn, _args(out=str(out), overwrite=True))
+            assert again["pairs"] == 0
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=SAME_DAY_SEED) as name:
+        asyncio.run(scenario(sa_url(name)))

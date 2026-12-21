@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### R5 rule r5-v4: same-day park-service records with no story merge automatically - 2026-12-21
+
+- Owner ruling 2026-12-21, reversing ruling (a) (r5-v3) for this case: "2 stortyless records on the same day in the same place with the same general tag merge automatically." `dedupe.nps_same_day_key`: both rows label-only NPS (`nps_label_only`), the same day-precision date, the same park (`normalize_text` of the mountain field, else location) and the same whole label (activity and cause, e.g. "Climbing - Fall"). Groups of any size merge into one (the 2014-05-28 Rainier six become one accident). A row with a blank park or label, or a date coarser than a day, never matches. Rows need not be exact duplicates. Label-only NPS pairs outside the rule keep r5-v3 (review, conservative default distinct).
+- An owner decision still outranks the rule. All 35 same-day pairs hold an owner `distinct` recorded under r5-v3, so the rule changes nothing until the owner's answers are imported. New read-only step `r5-same-day-export --out` lists those pairs for `r5-import --overwrite`; runbook `docs/runbooks/2026-12-21-r5-v4-same-day-merge.md` (not yet run), which folds in the Teewinot file (its 1707–1708 row is now redundant; the two rows joining AAC record 4495 are not).
+- `R5_BASE` r5-v3 -> r5-v4. Acceptance cell `test_r5_no_exact_duplicates_among_canonical_rows`: a day-precision label-only NPS group is no longer excused by an owner `distinct` recorded before r5-v4 (`PRE_SAME_DAY_VERSIONS`); only one recorded under r5-v4 or later excuses it. The SQL does not test the park or label for blanks, so it is stricter than the code there, never looser.
+- Practice-copy dry run (`mpc-2-rehearsal`, read-only, 2026-12-21): 29 groups (26 pairs, two threes, one six; 64 rows), exactly the 35 pairs of the 2026-12-21 pairs sheet and nothing else; 7 groups are climbing records the model reads (11 rows leave `accidents_clean`). With every answer `merge` plus Teewinot: 46 groups (17 now), 0 review pairs.
+- Labelling guide (`data/review/labels/PROTOCOL.md`, local and gitignored): the label-only line now says same-day, same-park, same-label pairs are one accident.
+
 ### Railway: Config as Code to Infrastructure as Code (`.railway/railway.ts`) - 2026-11-25
 
 - Railway stops reading `railway*.toml` on 2026-12-01. `.railway/railway.ts` declares the whole production project (backend, celery-worker, frontend, catalog-cycle, both Redis services and their volumes), with the toml values that override the dashboard today. The owner applies it; runbook `docs/runbooks/2026-11-25-railway-iac-migration.md`, saved plan `…-iac-plan.txt`.
