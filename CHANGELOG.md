@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Review imports read the CONSENSUS files; `consensus_matches` check - 2026-12-21
+
+- Owner ruling 2026-12-20 (s-consensus) confirms the Step 12f default: review imports read the filled `<name>-CONSENSUS.csv`, not the blank plain export. New helper `consensus_matches EXPORT CONSENSUS ANSWER_COLUMN...` in `backend/scripts/runbook_helpers.sh` proves the CONSENSUS file is the export with only the answer column filled (same header and rows in order, every other column equal); it fails closed on a missing file, an empty export, a reordered or edited row, or an unknown column. Runbook note K21. Run against the five Stage B sets already imported on prod: all pass.
+
 ### Railway: Config as Code to Infrastructure as Code (`.railway/railway.ts`) - 2026-11-25
 
 - Railway stops reading `railway*.toml` on 2026-12-01. `.railway/railway.ts` declares the whole production project (backend, celery-worker, frontend, catalog-cycle, both Redis services and their volumes), with the toml values that override the dashboard today. The owner applies it; runbook `docs/runbooks/2026-11-25-railway-iac-migration.md`, saved plan `…-iac-plan.txt`.
