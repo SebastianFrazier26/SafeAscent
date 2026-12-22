@@ -11,7 +11,7 @@ import math
 import re
 import uuid
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -169,16 +169,41 @@ async def _legacy_rows(conn: AsyncConnection) -> list[LegacyRow]:
             for a, mp, r, m, lmp, rn, rla, rlo, mn, mla, mlo in (await conn.execute(LEGACY_SQL)).all()]
 
 
+@dataclass(frozen=True)
+class Holds:
+    """Which legacy accidents R10 leaves alone. `held` maps each accident r3_hold holds back to its
+    reason, owner- and LLM-decided accidents excluded; `cleared` is r3_hold's input (latest R3 link
+    revision is a clear -> the cleared id). D3's held-link review reads the same object, so the two
+    cannot disagree on which accidents are held."""
+
+    owner_decided: frozenset[int]
+    llm_linked: frozenset[int]
+    cleared: Mapping[int, str | None]
+    held: Mapping[int, str]
+
+    @property
+    def decided(self) -> frozenset[int]:
+        return self.owner_decided | self.llm_linked
+
+
+async def load_holds(conn: AsyncConnection, rows: Sequence[LegacyRow]) -> Holds:
+    owner_decided = frozenset(int(a) for (a,) in (await conn.execute(text(
+        "SELECT accident_id FROM internal.r10_unresolved WHERE owner_decision IS NOT NULL"))).all())
+    llm_linked = frozenset(int(a) for (a,) in (await conn.execute(text(
+        "SELECT accident_id FROM accident_legacy_links WHERE method = 'llm'"))).all())
+    cleared = {int(a): old for a, old, new in (await conn.execute(R3_LINK_SQL)).all() if new is None}
+    contradicted = frozenset(int(a) for (a,) in (await conn.execute(R3_CONTRADICTED_SQL)).all())
+    decided = owner_decided | llm_linked
+    held = {r.accident_id: h for r in rows if r.accident_id not in decided
+            for h in [r3_hold(r, cleared, contradicted)] if h is not None}
+    return Holds(owner_decided, llm_linked, cleared, held)
+
+
 async def run_r10(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, object]:
     catalog = frozenset(int(r) for (r,) in (await conn.execute(CATALOG_IDS_SQL)).all())
     rows = await _legacy_rows(conn)
-    owner_decided = {int(a) for (a,) in (await conn.execute(text(
-        "SELECT accident_id FROM internal.r10_unresolved WHERE owner_decision IS NOT NULL"))).all()}
-    llm_linked = {int(a) for (a,) in (await conn.execute(text(
-        "SELECT accident_id FROM accident_legacy_links WHERE method = 'llm'"))).all()}
-    decided = owner_decided | llm_linked
-    cleared = {int(a): old for a, old, new in (await conn.execute(R3_LINK_SQL)).all() if new is None}
-    contradicted = frozenset(int(a) for (a,) in (await conn.execute(R3_CONTRADICTED_SQL)).all())
+    holds = await load_holds(conn, rows)
+    owner_decided, llm_linked, decided = holds.owner_decided, holds.llm_linked, holds.decided
     held: Counter[str] = Counter()
     links: list[Link] = []
     unresolved: list[Unresolved] = []
@@ -188,7 +213,7 @@ async def run_r10(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, 
             conflicts += 1
         if row.accident_id in decided:
             continue
-        hold = r3_hold(row, cleared, contradicted)
+        hold = holds.held.get(row.accident_id)
         if hold is not None:
             held[hold] += 1
             continue

@@ -15,10 +15,8 @@ v1 (`held_links`) linked only on an exact name + state + small-area match and ot
 Proposal only, like v1: the CLI runs as the read-only `analyst` role in a READ ONLY transaction
 that is rolled back, and writes only gitignored review CSVs. Run from backend/ with the runbook
 helpers sourced and TARGET_HOST set to a Neon branch host:
-    ( _need_target && _load ./.env.analyst && \
-      ANALYST_DATABASE_URL="$(_retarget "$ANALYST_DATABASE_URL")" \
-      uv run python -m app.data.repair.held_links_v2 --out ../data/review/<name>.csv \
-        [--state-file ../data/review/<backfill>.csv] [--kept-out ../data/review/<name>.csv] )
+    TARGET_HOST=<branch host> ANALYSTMOD app.data.repair.held_links_v2 --out ../data/review/<name>.csv \
+        [--state-file ../data/review/<backfill>.csv] [--kept-out ../data/review/<name>.csv]
 """
 
 from __future__ import annotations
@@ -33,13 +31,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
-from sqlalchemy.pool import NullPool
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.data.repair import review
 from app.data.repair.geocode import _state_level_routes, foreign_state
 from app.data.repair.held_links import (
-    HIGH, LEAVE, LINK, LOW, HeldRow, _engine_url, clean_area_name, generic_name, load_held, place_text,
+    HIGH, LEAVE, LINK, LOW, HeldRow, analyst_engine, clean_area_name, generic_name, load_held, place_text,
+    read_only,
 )
 from app.data.repair.legacy_links import _legacy_id, _legacy_rows
 from app.catalog_ids import SUPPLEMENTAL_ID_FLOOR
@@ -691,24 +689,11 @@ async def run(conn: AsyncConnection, out: Path, overwrite: bool, state_file: Pat
 
 
 async def _main(args: argparse.Namespace) -> None:
-    from app.pipelines.db import verified_connect_args
-
-    url = _engine_url()
-    engine = create_async_engine(url, poolclass=NullPool,
-                                 connect_args=verified_connect_args(url, var="ANALYST_DATABASE_URL"))
-    try:
-        async with engine.connect() as conn:
-            await conn.execute(text("SET TRANSACTION READ ONLY"))
-            try:
-                result = await run(conn, Path(args.out), bool(args.overwrite),
-                                   Path(args.state_file) if args.state_file else None,
-                                   Path(args.kept_out) if args.kept_out else None,
-                                   Path(args.supplemental_file) if args.supplemental_file else None,
-                                   Path(args.supplemental_links) if args.supplemental_links else None)
-            finally:
-                await conn.rollback()
-    finally:
-        await engine.dispose()
+    result = await read_only(analyst_engine(), lambda conn: run(
+        conn, Path(args.out), bool(args.overwrite), Path(args.state_file) if args.state_file else None,
+        Path(args.kept_out) if args.kept_out else None,
+        Path(args.supplemental_file) if args.supplemental_file else None,
+        Path(args.supplemental_links) if args.supplemental_links else None))
     print(json.dumps(result, sort_keys=True))
 
 

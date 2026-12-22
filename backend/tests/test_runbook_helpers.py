@@ -58,7 +58,8 @@ def test_retarget_refuses_a_url_it_cannot_rewrite(shell, tmp_path):
 
 
 @pytest.mark.parametrize("helper", ["ING r9", "INGMOD app.pipelines.gnis", "INGLLM app.data.repair.r10_llm plan", "MIG current", "TRAIN run", "OWNER_PSQL -c 'SELECT 1'",
-                                    "ANALYST_PSQL -c 'SELECT 1'", "VERIFY tests/verify"])
+                                    "ANALYST_PSQL -c 'SELECT 1'", "ANALYSTMOD app.data.repair.held_links",
+                                    "VERIFY tests/verify"])
 def test_every_helper_refuses_before_reading_env_files_when_target_is_unset(shell, tmp_path, helper):
     out = _run(shell, f"{helper}; echo rc=$?", tmp_path)
     assert "TARGET_HOST is unset" in out.stderr

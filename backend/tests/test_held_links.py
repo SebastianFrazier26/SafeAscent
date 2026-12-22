@@ -1,8 +1,15 @@
+import argparse
+import asyncio
 import csv
+import json
+from contextlib import contextmanager
 
 import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.data.repair import held_links, review
+from app.data.repair import held_links, legacy_links, review
 from app.data.repair.held_links import (
     HIGH, LEAVE, LINK, LOW, CatalogRoute, HeldRow, candidate_ids, clean_area_name, name_index, name_key,
     place_match, propose, propose_all, state_relation,
@@ -32,7 +39,7 @@ def test_name_key_drops_route_filler_and_apostrophes():
 
 
 def test_clean_area_name_strips_scraped_counters():
-    assert clean_area_name("Yosemite National Park1,824/408/232/3,056") == "Yosemite National Park"
+    assert clean_area_name("Fixture Park12/34/5,678") == "Fixture Park"
 
 
 def test_state_relation():
@@ -138,15 +145,88 @@ def test_export_never_carries_narrative_and_lands_in_review_dir(tmp_path, monkey
         review._write(tmp_path.parent / "elsewhere.csv", [], held_links.EXPORT_COLUMNS, "owner_decision")
 
 
-def test_engine_url_needs_the_analyst_variable(monkeypatch):
+ANALYST = "postgresql://analyst:pw@ep-fixture.example/neondb?sslmode=verify-full"
+
+
+@pytest.mark.parametrize("url, target, message", [
+    (ANALYST, None, "TARGET_HOST is unset"),
+    (ANALYST, "", "TARGET_HOST is unset"),
+    (None, "ep-fixture.example", "ANALYST_DATABASE_URL is not set"),
+    (ANALYST, "ep-other.example", "does not point at TARGET_HOST"),
+])
+def test_the_analyst_url_needs_an_explicit_matching_target(url, target, message):
+    # Review of PR #50: the CLI refused nothing about the host, so a shell that forgot to retarget
+    # would read whatever host the env file names (prod).
+    with pytest.raises(SystemExit, match=message):
+        held_links.analyst_url(url, target)
+
+
+@pytest.mark.parametrize("target", ["ep-fixture.example", "EP-Fixture.example", "production"])
+def test_the_analyst_url_on_its_target_is_asyncpg_without_query(target):
+    url = held_links.analyst_url(ANALYST, target)
+    assert url == "postgresql+asyncpg://analyst:pw@ep-fixture.example/neondb"
+
+
+def test_engine_url_reads_settings_and_the_shell_target(monkeypatch):
     from app.config import settings
 
-    monkeypatch.setattr(settings, "ANALYST_DATABASE_URL", None)
-    with pytest.raises(SystemExit):
+    monkeypatch.setattr(settings, "ANALYST_DATABASE_URL", ANALYST)
+    monkeypatch.delenv("TARGET_HOST", raising=False)
+    with pytest.raises(SystemExit, match="TARGET_HOST is unset"):
         held_links._engine_url()
-    monkeypatch.setattr(settings, "ANALYST_DATABASE_URL",
-                        "postgresql://analyst:pw@ep-fixture.example/neondb?sslmode=verify-full")
+    monkeypatch.setenv("TARGET_HOST", "ep-fixture.example")
     assert held_links._engine_url().startswith("postgresql+asyncpg://analyst:pw@ep-fixture.example/neondb")
+
+
+def test_the_module_docstring_runs_through_the_target_checking_helper():
+    doc = held_links.__doc__ or ""
+    assert "ANALYSTMOD app.data.repair.held_links" in doc and "uv run python -m" not in doc
+
+
+class _FakeConn:
+    def __init__(self, log):
+        self.log = log
+
+    async def execute(self, stmt, *a, **k):
+        self.log.append(str(stmt))
+
+    async def rollback(self):
+        self.log.append("ROLLBACK")
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        self.log.append("CLOSE")
+
+
+class _FakeEngine:
+    def __init__(self):
+        self.log = []
+
+    def connect(self):
+        return _FakeConn(self.log)
+
+    async def dispose(self):
+        self.log.append("DISPOSE")
+
+
+def test_read_only_sets_the_transaction_first_and_always_rolls_back():
+    async def work(conn):
+        await conn.execute("SELECT 1")
+        return "done"
+
+    async def boom(conn):
+        await conn.execute("SELECT 1")
+        raise RuntimeError("x")
+
+    engine = _FakeEngine()
+    assert asyncio.run(held_links.read_only(engine, work)) == "done"
+    assert engine.log == ["SET TRANSACTION READ ONLY", "SELECT 1", "ROLLBACK", "CLOSE", "DISPOSE"]
+    engine = _FakeEngine()
+    with pytest.raises(RuntimeError):
+        asyncio.run(held_links.read_only(engine, boom))
+    assert engine.log == ["SET TRANSACTION READ ONLY", "SELECT 1", "ROLLBACK", "CLOSE", "DISPOSE"]
 
 
 def test_similar_but_different_route_names_never_match():
@@ -180,3 +260,97 @@ def test_a_match_only_on_a_broad_area_is_low_confidence():
 
 def test_known_places_index_skips_the_state_root():
     assert held_links.known_places([DENALI]) == {"AK": frozenset({"alaska range", "denali"})}
+
+
+# Postgres-backed (review of PR #50): the loaders and the read-only CLI path against a migrated
+# database, on test_legacy_links' fixture world.
+from tests.pgtest import migrated_db, requires_pg, run_on_conn, run_sql, sa_url  # noqa: E402
+from tests.test_legacy_links import PIN, SEED, _ns, _prepare, _r3_link_revision  # noqa: E402
+
+HELD_SETUP = ";".join([
+    # 2: R3 cleared the very link its legacy route carries. 6: R3 cleared a different id.
+    _r3_link_revision(2, "900000012", None, "r3-v5"),
+    _r3_link_revision(6, "900000011", None, "r3-v5"),
+    # 5: cleared, then a later R3 rule restored it: the latest revision is not a clear.
+    _r3_link_revision(5, "900000011", None, "r3-v5"),
+    _r3_link_revision(5, None, "900000011", "r3-v6"),
+    # 7: cleared but owner-decided; 9: cleared but LLM-linked. Neither is held.
+    _r3_link_revision(7, "900000011", None, "r3-v5"),
+    _r3_link_revision(9, "900000011", None, "r3-v5"),
+    "INSERT INTO internal.r10_unresolved (accident_id, reason, owner_decision) VALUES (7, 'legacy_route_no_mp_id', 'no_link')",
+    "INSERT INTO accident_legacy_links (accident_id, route_id, method, r10_version, llm_call_id) "
+    "VALUES (9, 900000011, 'llm', 'fixture', gen_random_uuid())",
+    # 3: no link of its own and R3 contradicts its point: held as r3_contradicted.
+    "UPDATE accidents SET geocode_method = 'fallback_state_contradiction' WHERE accident_id = 3",
+    "UPDATE accidents SET state = 'Colorado', mountain = 'Fixture Crag', location = 'Fixture Canyon', "
+    "route = 'Fixture Dihedral' WHERE accident_id = 2",
+])
+EXPECTED_HELD = [
+    HeldRow(2, "r3_unlinked", "fixture", "Colorado", "Fixture Crag, Fixture Canyon", "Fixture Dihedral",
+            "Fixture Dihedral", 900000012, 900000012),
+    HeldRow(3, "r3_contradicted", None, None, "", None, "Fixture Dihedral Direct", None, None),
+    HeldRow(6, "r3_unlinked_mismatch", "fixture", None, "", None, "Fixture Gone", 900000011, 900000099),
+]
+
+
+@contextmanager
+def _held_world():
+    with migrated_db(PIN, seed_sql=SEED) as name:
+        _prepare(name)
+        run_sql(name, HELD_SETUP)
+        yield name
+
+
+@requires_pg
+def test_load_held_is_exactly_what_r10_holds():
+    with _held_world() as name:
+        held = run_on_conn(name, held_links.load_held)
+        r10 = run_on_conn(name, lambda c: legacy_links.run_r10(c, _ns()))
+    assert held == EXPECTED_HELD
+    assert (r10["r3_unlinked"], r10["r3_unlinked_mismatch"], r10["r3_contradicted"]) == (1, 1, 1)
+
+
+@requires_pg
+def test_load_catalog_reads_the_area_chain_below_the_state_root_and_route_counts():
+    extra = ("INSERT INTO mp_locations (mp_id, name, parent_id, latitude, longitude) VALUES "
+             "(900000120, 'Fixture Wall', 900000110, 40.001, -105.301);"
+             "INSERT INTO mp_routes (mp_route_id, name, location_id, type, grade) VALUES "
+             "(900000014, 'Fixture Wall Line', 900000120, 'Trad', '5.11a');")
+    with migrated_db(PIN, seed_sql=SEED + extra) as name:
+        _prepare(name)
+        catalog = run_on_conn(name, held_links.load_catalog)
+    assert catalog == {
+        900000011: CatalogRoute(900000011, "Fixture Arete", "CO", ("Fixture Crag",), False, (3,)),
+        900000012: CatalogRoute(900000012, "Fixture Dihedral", "CO", ("Fixture Crag",), False, (3,)),
+        900000014: CatalogRoute(900000014, "Fixture Wall Line", "CO", ("Fixture Crag", "Fixture Wall"), False, (3, 1)),
+    }
+
+
+@requires_pg
+def test_main_runs_read_only_and_writes_only_the_review_csv(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(review, "REVIEW_DIR", tmp_path)
+    with _held_world() as name:
+        monkeypatch.setattr(held_links, "_engine_url", lambda: sa_url(name))
+        before = run_on_conn(name, lambda c: c.execute(text("SELECT count(*) FROM accident_legacy_links")))
+        asyncio.run(held_links._main(argparse.Namespace(out=str(tmp_path / "held.csv"), overwrite=False)))
+        after = run_on_conn(name, lambda c: c.execute(text("SELECT count(*) FROM accident_legacy_links")))
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["held"] == 3 and summary["held_version"] == held_links.HELD_VERSION
+    assert [r["accident_id"] for r in csv.DictReader((tmp_path / "held.csv").open())] == ["2", "3", "6"]
+    assert before == after
+
+
+@requires_pg
+def test_the_read_only_session_cannot_write():
+    async def write(conn):
+        await conn.execute(text("INSERT INTO mountains (mountain_id, name) VALUES (900000901, 'Fixture Write')"))
+
+    async def read_only_flag(conn):
+        return (await conn.execute(text("SHOW transaction_read_only"))).scalar_one()
+
+    with migrated_db(PIN, seed_sql=SEED) as name:
+        assert asyncio.run(held_links.read_only(create_async_engine(sa_url(name)), read_only_flag)) == "on"
+        with pytest.raises(DBAPIError, match="read-only transaction"):
+            asyncio.run(held_links.read_only(create_async_engine(sa_url(name)), write))
+        assert run_on_conn(name, lambda c: c.execute(text(
+            "SELECT count(*) FROM mountains WHERE mountain_id = 900000901"))) == [(0,)]

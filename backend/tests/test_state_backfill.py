@@ -1,4 +1,7 @@
+import argparse
+import asyncio
 import csv
+import json
 
 import pytest
 
@@ -107,3 +110,61 @@ def test_dry_run_turns_a_blank_state_name_match_into_a_link_and_a_foreign_place_
 def test_cli_has_no_apply_flag():
     opts = {a for action in sb.build_parser()._actions for a in action.option_strings}
     assert not any("apply" in o for o in opts)
+
+
+def test_the_cli_goes_through_the_shared_read_only_path(monkeypatch, tmp_path):
+    # Review of PR #51: _main opened its own transaction; it now uses held_links.read_only and
+    # held_links.analyst_engine, which refuses without an explicit TARGET_HOST.
+    from app.data.repair import held_links
+
+    calls = []
+
+    async def fake_read_only(engine, fn):
+        calls.append(engine)
+        return {"dry_run": True}
+
+    monkeypatch.setattr(held_links, "analyst_engine", lambda: "engine")
+    monkeypatch.setattr(held_links, "read_only", fake_read_only)
+    args = argparse.Namespace(review_file=str(tmp_path / "b.csv"), accept_unreviewed_sure=False, out=None, overwrite=False)
+    asyncio.run(sb._main(args))
+    assert calls == ["engine"]
+
+
+def test_the_module_docstring_runs_through_the_target_checking_helper():
+    doc = sb.__doc__ or ""
+    assert "ANALYSTMOD app.data.repair.state_backfill" in doc and "uv run python -m" not in doc
+
+
+# Postgres-backed (review of PR #51): the dry run over the real loaders, on test_held_links' world
+# (held 2 has state Colorado; held 3 and 6 have none).
+from tests.pgtest import requires_pg, run_on_conn, sa_url  # noqa: E402
+from tests.test_held_links import _held_world  # noqa: E402
+
+
+@requires_pg
+def test_dry_run_over_the_database_fills_only_blank_held_rows(tmp_path):
+    review_file = _write(tmp_path / "b.csv", [_r(6, "Colorado", "US", "sure", "agree"), _r(3, "", "", "unknown")])
+    with _held_world() as name:
+        result = run_on_conn(name, lambda c: sb.run(c, review_file, False, None, False))
+        clash = _write(tmp_path / "clash.csv", [_r(2, "Utah", "US", "sure", "agree")])
+        with pytest.raises(ValueError, match="already has a state"):
+            run_on_conn(name, lambda c: sb.run(c, clash, False, None, False))
+    assert (result["held_blank_state"], result["filled"], result["left_blank"]) == (2, 1, 1)
+    assert result["backfill_ids_not_held_blank"] == 0 and result["rows"] == 1
+
+
+@requires_pg
+def test_main_runs_read_only_and_writes_only_the_dry_run_csv(tmp_path, monkeypatch, capsys):
+    from app.data.repair import held_links, review
+
+    monkeypatch.setattr(review, "REVIEW_DIR", tmp_path)
+    review_file = _write(tmp_path / "b.csv", [_r(6, "Colorado", "US", "sure", "agree")])
+    with _held_world() as name:
+        monkeypatch.setattr(held_links, "_engine_url", lambda: sa_url(name))
+        args = argparse.Namespace(review_file=str(review_file), accept_unreviewed_sure=False,
+                                  out=str(tmp_path / "dry.csv"), overwrite=False)
+        asyncio.run(sb._main(args))
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["filled"] == 1 and summary["out"] == str(tmp_path / "dry.csv")
+    [row] = list(csv.DictReader((tmp_path / "dry.csv").open()))
+    assert (row["accident_id"], row["state_used"]) == ("6", "Colorado")
