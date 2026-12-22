@@ -6,6 +6,7 @@ export const FULL_GAP = 8;
 // A fling faster than this (px/ms) moves one snap in its direction even on a short drag.
 const FLING_VELOCITY = 0.5;
 export const DRAG_SLOP = 6;
+export const VELOCITY_STALE_MS = 100;
 
 export const SNAP_LABEL: Record<SheetSnap, string> = {
   peek: 'collapsed',

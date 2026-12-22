@@ -21,6 +21,7 @@ export function initSentry(dsn: string): { captureException: typeof captureExcep
     // does not allow. Session replay is deliberately not installed.
     tracePropagationTargets: [],
     beforeSend: scrubEvent,
+    beforeSendTransaction: scrubEvent,
     beforeBreadcrumb: scrubBreadcrumb,
   });
   return { captureException };

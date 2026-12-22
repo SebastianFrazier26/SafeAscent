@@ -42,3 +42,17 @@ describe('scrubBreadcrumb', () => {
     expect(b).toEqual({ category: 'console', level: 'error', message: undefined, data: undefined });
   });
 });
+
+describe('scrubEvent on a transaction', () => {
+  it('scrubs a performance transaction the same way', () => {
+    const tx = {
+      type: 'transaction',
+      transaction: '/',
+      user: { ip_address: '203.0.113.9' },
+      request: { url: 'https://safeascent.test/?search=moby', headers: { Referer: 'x' } },
+    } as unknown as ErrorEvent;
+    const out = scrubEvent(tx);
+    expect(out.user).toBeUndefined();
+    expect(out.request).toEqual({ url: 'https://safeascent.test/' });
+  });
+});
