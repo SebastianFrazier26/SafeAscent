@@ -11,6 +11,8 @@ import uuid
 from datetime import date
 from pathlib import Path
 
+import asyncpg
+import pytest
 from alembic import command
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -64,6 +66,16 @@ INSERT INTO mp_ticks (tick_id, route_id, climber_name, tick_date, created_at) VA
 INSERT INTO accidents (accident_id, source, date, latitude, longitude) VALUES
   (900000001, 'AAC', '2023-05-02', 40.0, -105.0), (900000002, 'NPS', '2010-07-01', 36.5, -118.3);
 """
+
+
+def _view_write_refused(dbname: str, url: str, sql: str, *, role: str, view: str, priv: str) -> None:
+    # From 0014 the clean views join a LATERAL subquery, so Postgres refuses any write as
+    # "not automatically updatable" before it checks privileges; the privilege itself is
+    # checked directly so a stray grant still fails the test.
+    with pytest.raises((asyncpg.exceptions.InsufficientPrivilegeError,
+                        asyncpg.exceptions.ObjectNotInPrerequisiteStateError)):
+        _as(url, sql)
+    assert _fetch_row(dbname, f"SELECT has_table_privilege('{role}', 'public.{view}', '{priv}')") == [False]
 
 
 def _run_real_jobs_as_ingest(ingest_url: str, owner_url: str, tmp_path, monkeypatch) -> None:
@@ -467,7 +479,8 @@ def test_phase2_roles_least_privilege(role_cleanup, fresh_db, tmp_path, monkeypa
     _as(analyst, clean_views)
     _as(ingest, clean_views)
     _as(ingest, "SELECT count(*) FROM accident_conditions")
-    _denied(ingest, "DELETE FROM accidents_clean WHERE false")
+    _view_write_refused(fresh_db, ingest, "DELETE FROM accidents_clean WHERE false",
+                        role="ingest", view="accidents_clean", priv="DELETE")
 
     # Plan 3 (0007): ingest writes conditions (DELETE only for the 3-year prune) and upserts the
     # series registry and normals, which it never deletes; app and analyst only read.
@@ -495,8 +508,10 @@ def test_phase2_roles_least_privilege(role_cleanup, fresh_db, tmp_path, monkeypa
         "VALUES (0, 0, '2020-01-06', '2020-01-12')")
     _denied(ingest, "DELETE FROM area_weekly_weather WHERE false")
     _denied(analyst, "BEGIN READ WRITE; DELETE FROM grid_bucket_series WHERE false; COMMIT")
-    _denied(app, "UPDATE accidents_clean SET source_url = 'x' WHERE false")
-    _denied(analyst, "BEGIN READ WRITE; DELETE FROM accidents_clean_daily WHERE false; COMMIT")
+    _view_write_refused(fresh_db, app, "UPDATE accidents_clean SET source_url = 'x' WHERE false",
+                        role="app", view="accidents_clean", priv="UPDATE")
+    _view_write_refused(fresh_db, analyst, "BEGIN READ WRITE; DELETE FROM accidents_clean_daily WHERE false; COMMIT",
+                        role="analyst", view="accidents_clean_daily", priv="DELETE")
 
     # MP catalog plan (0008): ingest upserts the catalog and the tick-source seam, never deletes;
     # app and analyst read the catalog, and app never reads the seam.
