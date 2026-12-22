@@ -490,6 +490,21 @@ def test_plan_never_counts_points_register_quarantines():
     assert after["unregistered_units_estimate"] == 0 and "warning" not in after
 
 
+@requires_pg
+def test_plan_counts_a_us_record_across_the_line_that_register_zones():
+    # localday.BORDER_RULE: the same 49.3 point filed under a US state root is a US record, so
+    # register gives it the nearest US zone and the plan must count its bucket until then.
+    us_root = ("INSERT INTO canonical_areas (area_id, parent_id, path, depth, tree_status, state_code, "
+               "coord_precision, catalog_version) VALUES (910000000, NULL, '910000000', 1, 'us', 'MT', 'none', 't');")
+    with migrated_db(seed_sql=_routes_seed([49.3]) + us_root) as name:
+        url = sa_url(name)
+        before = asyncio.run(_plan_report(url, today=TODAY))
+        asyncio.run(run_window(lambda: create_async_engine(url), _Recorder().client(), **_kwargs()))  # type: ignore[arg-type]
+        after = asyncio.run(_plan_report(url, today=TODAY))
+    assert before["unregistered_route_buckets"] == 1
+    assert (after["unregistered_incident_buckets"], after["unregistered_route_buckets"]) == (0, 0)
+
+
 def test_a_bad_incident_start_is_a_clean_exit(monkeypatch):
     from app.pipelines import era5_window
 
