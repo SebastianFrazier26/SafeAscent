@@ -3,9 +3,11 @@ MP Routes API endpoints.
 Uses mp_routes table for Mountain Project climbing routes.
 Includes all analytics and safety endpoints.
 """
-from typing import Optional
+import gzip
+from typing import Literal, Optional
 from datetime import date, datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, text, or_, and_, not_
 import logging
@@ -25,12 +27,13 @@ from app.schemas.mp_route import (
     MpRouteWithSafety,
     MpRouteMapWithSafetyResponse,
     MpRouteMapWithSafetyMeta,
+    MpRouteMapCompactResponse,
     SafetyScore,
 )
 from app.ml.dataset import STATIC_FEATURES
 from app.ml.explain import explain
 from app.ml.registry import BundleCorrupt, BundleMissing
-from app.services import model_scores
+from app.services import map_payload, model_scores
 from app.services.weather_service import (
     WEATHER_API_URL,
     OPEN_METEO_API_KEY,
@@ -437,6 +440,56 @@ async def get_mp_routes_for_map(
 # BULK SAFETY ENDPOINT - Returns routes with pre-computed safety scores
 # ============================================================================
 
+async def _map_route_rows(db: AsyncSession, season: Optional[str]) -> list:
+    query = (
+        select(
+            MpRoute.mp_route_id,
+            MpRoute.name,
+            MpRoute.grade,
+            MpRoute.type,
+            MpRoute.location_id,
+            MpLocation.latitude,
+            MpLocation.longitude,
+        )
+        .join(MpLocation, MpRoute.location_id == MpLocation.mp_id)
+        .where(
+            MpLocation.latitude.isnot(None),
+            MpLocation.longitude.isnot(None)
+        )
+    )
+
+    # ALWAYS exclude 'unknown' type routes from display and calculations
+    if season == "winter":
+        query = query.where(
+            and_(
+                or_(
+                    func.lower(MpRoute.type).contains('ice'),
+                    func.lower(MpRoute.type).contains('mixed')
+                ),
+                func.lower(MpRoute.type) != 'unknown'
+            )
+        )
+    else:
+        query = query.where(
+            and_(
+                not_(func.lower(MpRoute.type).contains('ice')),
+                not_(func.lower(MpRoute.type).contains('mixed')),
+                func.lower(MpRoute.type) != 'unknown'
+            )
+        )
+
+    # Exclude known bad-coordinate routes
+    query = query.where(
+        not_(func.lower(MpRoute.name).in_([
+            "itchy bitchy",
+            "rompin' with the rattlers",
+        ]))
+    )
+
+    result = await db.execute(query)
+    return result.fetchall()
+
+
 @router.get("/mp-routes/map-with-safety", response_model=MpRouteMapWithSafetyResponse)
 async def get_mp_routes_with_safety(
     target_date: date = Query(
@@ -475,62 +528,13 @@ async def get_mp_routes_with_safety(
 
     date_str = target_date.isoformat()
 
-    # Query routes with coordinates (same as /mp-routes/map)
-    query = (
-        select(
-            MpRoute.mp_route_id,
-            MpRoute.name,
-            MpRoute.grade,
-            MpRoute.type,
-            MpRoute.location_id,
-            MpLocation.latitude,
-            MpLocation.longitude,
-        )
-        .join(MpLocation, MpRoute.location_id == MpLocation.mp_id)
-        .where(
-            MpLocation.latitude.isnot(None),
-            MpLocation.longitude.isnot(None)
-        )
-    )
-
-    # Apply season filter
-    # ALWAYS exclude 'unknown' type routes from display and calculations
-    if season == "winter":
-        query = query.where(
-            and_(
-                or_(
-                    func.lower(MpRoute.type).contains('ice'),
-                    func.lower(MpRoute.type).contains('mixed')
-                ),
-                func.lower(MpRoute.type) != 'unknown'
-            )
-        )
-    else:
-        # Default: rock routes (everything except ice/mixed/unknown)
-        query = query.where(
-            and_(
-                not_(func.lower(MpRoute.type).contains('ice')),
-                not_(func.lower(MpRoute.type).contains('mixed')),
-                func.lower(MpRoute.type) != 'unknown'
-            )
-        )
-
-    # Exclude known bad-coordinate routes
-    query = query.where(
-        not_(func.lower(MpRoute.name).in_([
-            "itchy bitchy",
-            "rompin' with the rattlers",
-        ]))
-    )
-
-    result = await db.execute(query)
-    rows = result.fetchall()
+    rows = await _map_route_rows(db, season)
 
     route_ids = [row.mp_route_id for row in rows]
     version = await model_scores.active_version(db)
     # One stored row per route for the month (CM = 1 in MVP-1). A route without a row is
     # missing (safety=None), never 0 and never gray.
-    scores = await model_scores.get_scores(db, route_ids, target_date.month) if version else {}
+    scores = await model_scores.get_scores(db, route_ids, model_scores.stored_row_month(target_date)) if version else {}
 
     routes_with_safety = []
     stored_count = 0
@@ -581,6 +585,58 @@ async def get_mp_routes_with_safety(
         routes=routes_with_safety,
         meta=meta,
     )
+
+
+@router.get(
+    "/mp-routes/map-with-safety/compact",
+    response_class=Response,
+    responses={
+        200: {"description": "Gzipped JSON when the client accepts gzip; the shape of map-with-safety with "
+                             "only the fields the map draws (no location_id; safety holds risk_score, "
+                             "color_code, data_status and confidence, or is null).",
+              "content": {"application/json": {"schema": MpRouteMapCompactResponse.model_json_schema()}}},
+        304: {"description": "The client's copy (If-None-Match) is current."},
+    },
+)
+async def get_mp_routes_with_safety_compact(
+    request: Request,
+    target_date: Optional[date] = Query(
+        default=None,
+        description="Target date (YYYY-MM-DD). Defaults to today.",
+    ),
+    season: Literal["rock", "winter"] = Query("rock", description="'rock' (default) or 'winter' (ice/mixed)"),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """
+    The map's payload: map-with-safety's routes and meta with only the fields the map reads, built
+    once per (active model version, date, season) and served gzipped with an ETag. Same stored rows,
+    same unavailable/insufficient rules: a route without a stored row has safety=null.
+    """
+    if target_date is None:
+        target_date = date.today()
+    version = await model_scores.active_version(db)
+    key = map_payload.MapKey(model_version=version, score_date=target_date, season=season)
+
+    async def build() -> map_payload.MapPayload:
+        rows = await _map_route_rows(db, season)
+        scores = (await model_scores.get_scores(db, [r.mp_route_id for r in rows],
+                                                model_scores.stored_row_month(target_date))
+                  if version else {})
+        meta = {"target_date": target_date.isoformat(), "season": season, "model_version": version}
+        # Serializing and compressing ~150K routes takes about a second; off the event loop.
+        payload = await run_in_threadpool(lambda: map_payload.pack(map_payload.build_body(rows, scores, meta)))
+        logger.info("compact map payload built: %s %s %s, %d bytes (%d gzipped)", version, target_date,
+                    season, payload.raw_size, len(payload.gzipped))
+        return payload
+
+    payload = await map_payload.cache.get_or_build(key, build)
+    headers = {"ETag": payload.etag, "Cache-Control": map_payload.CACHE_CONTROL, "Vary": "Accept-Encoding"}
+    if map_payload.etag_matches(request.headers.get("if-none-match"), payload.etag):
+        return Response(status_code=304, headers=headers)
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        return Response(payload.gzipped, media_type="application/json",
+                        headers={**headers, "Content-Encoding": "gzip"})
+    return Response(gzip.decompress(payload.gzipped), media_type="application/json", headers=headers)
 
 
 @router.get("/mp-routes/{mp_route_id}", response_model=MpRouteDetail)
@@ -655,7 +711,7 @@ async def calculate_mp_route_safety(
     range, confidence and evidence. 404 "score unavailable" when there is no active model or
     no stored row for the route: unavailable is not the same as insufficient (gray).
     """
-    stored = await model_scores.get_score(db, mp_route_id, target_date.month)
+    stored = await model_scores.get_score(db, mp_route_id, model_scores.stored_row_month(target_date))
     if stored is None:
         raise HTTPException(status_code=404, detail=SCORE_UNAVAILABLE)
     name = (await db.execute(select(MpRoute.name).where(MpRoute.mp_route_id == mp_route_id))).scalar_one_or_none()
@@ -701,10 +757,11 @@ async def get_route_forecast(
     days = [start_date + timedelta(days=i) for i in range(7)]
     # Each day carries its month's stored score (CM = 1 in MVP-1): no per-day model call.
     version = await model_scores.active_version(db)
-    month_scores = {m: await model_scores.get_score(db, mp_route_id, m) for m in sorted({d.month for d in days})}
+    month_scores = {m: await model_scores.get_score(db, mp_route_id, m)
+                    for m in sorted({model_scores.stored_row_month(d) for d in days})}
 
     for target_date in days:
-        stored = month_scores[target_date.month]
+        stored = month_scores[model_scores.stored_row_month(target_date)]
         try:
             # Fetch weather for this date
             weather = fetch_current_weather_pattern(
@@ -1009,7 +1066,7 @@ async def get_risk_breakdown(
     relative rate (each a multiplier against the typical route of its type and month), plus the
     evidence term. Nearby incidents are context, not cause, and stay in /accidents.
     """
-    stored = await model_scores.get_score(db, mp_route_id, target_date.month)
+    stored = await model_scores.get_score(db, mp_route_id, model_scores.stored_row_month(target_date))
     if stored is None:
         raise HTTPException(status_code=404, detail=SCORE_UNAVAILABLE)
     name = (await db.execute(select(MpRoute.name).where(MpRoute.mp_route_id == mp_route_id))).scalar_one_or_none()

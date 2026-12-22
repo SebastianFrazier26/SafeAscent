@@ -9,6 +9,7 @@ import logging
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, fields
+from datetime import date
 from typing import Any, Literal, cast
 
 from sqlalchemy import text
@@ -68,6 +69,12 @@ class StoredScore:
 _FLOATS = ("rr_mean", "rr_q05", "rr_q95", "percentile", "pct_q05", "pct_q95", "n_eff_geo", "n_eff_feature",
            "per10k_mean", "per10k_q05", "per10k_q95")
 _FIELD_NAMES = tuple(f.name for f in fields(StoredScore))
+
+
+def stored_row_month(target_date: date) -> int:
+    """The stored row a date reads: its month (CM = 1 in MVP-1, plan DP2). Every endpoint goes
+    through here, so daily stored rows replace this one mapping."""
+    return target_date.month
 
 
 def _finite(v: Any) -> bool:

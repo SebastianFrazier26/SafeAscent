@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from app.config import settings
 from app.api.v1 import accidents, predict, locations, mp_routes, admin
@@ -28,6 +29,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Level 6, not Starlette's 9: on a ~65 MB map payload 9 took ~1.2 s against 0.2 s for 4% less (2026-12-21).
+# A response that already carries Content-Encoding (the compact map) passes through untouched.
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 
 
 @app.get("/")

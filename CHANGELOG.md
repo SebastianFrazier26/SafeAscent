@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### API: compact, gzipped, cacheable map payload - 2026-12-21
+
+- New `GET /api/v1/mp-routes/map-with-safety/compact` (same `target_date`/`season` query; `season` must be `rock` or `winter`). Same routes, meta and stored rows as `map-with-safety`, with only the fields the map draws: `mp_route_id`, `name`, `latitude`, `longitude`, `grade`, `type`, and `safety` as `{risk_score, color_code, data_status, confidence}` or null. `color_code` stays because the frontend's `routeSafetyProps` tells insufficient (gray) from unavailable by it. Each marker is held to `check_score_status`, as `SafetyScore` is. The frontend switches by changing the URL; `map-with-safety` is unchanged.
+- The body is built once per (active model version, the date the response represents, season), gzipped once and kept per process for 10 minutes (at most 8 entries); concurrent first loads wait for one build. A promotion changes the key at once. The key is the date, never its month, so it stays correct when scores become daily. Responses carry a strong `ETag` (hash of the body), `Cache-Control: public, max-age=300` and `Vary: Accept-Encoding`; `If-None-Match` gets a 304.
+- `GZipMiddleware` (level 6, responses of 1 KB or more) on every response; one that already carries `Content-Encoding` passes through.
+- `model_scores.stored_row_month(date)` is now the only place a date picks its stored row (every endpoint goes through it), so daily rows replace one function.
+- Measured on synthetic local data (117,858 rock routes, emulated PostGIS container): `map-with-safety` 57.6 MB, 6.8-12.9 s, not compressed before; 3.0 MB gzipped after (still ~9 s to build). Compact: 25.3 MB raw / 2.1 MB gzipped; 6.3 s on a cold build, 2-13 ms from the cache; 304 revalidation 2 ms.
+
 ### R5 rule r5-v4: same-day park-service records with no story merge automatically - 2026-12-21
 
 - Owner ruling 2026-12-21, reversing ruling (a) (r5-v3) for this case: "2 stortyless records on the same day in the same place with the same general tag merge automatically." `dedupe.nps_same_day_key`: both rows label-only NPS (`nps_label_only`), the same day-precision date, the same park (`normalize_text` of the mountain field, else location) and the same whole label (activity and cause, e.g. "Climbing - Fall"). Groups of any size merge into one (the 2014-05-28 Rainier six become one accident). A row with a blank park or label, or a date coarser than a day, never matches. Rows need not be exact duplicates. Label-only NPS pairs outside the rule keep r5-v3 (review, conservative default distinct).
