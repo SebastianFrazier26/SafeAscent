@@ -53,7 +53,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m app.data.repair")
     parser.add_argument("step", choices=sorted(STEPS))
     parser.add_argument("--apply", action="store_true", help="write changes (default: dry run)")
-    parser.add_argument("--review-file", help="decisions CSV for *-import steps")
+    parser.add_argument(
+        "--review-file",
+        help="decisions CSV for *-import steps (mf-tags-import: accidents absent from the file keep any tag they hold)",
+    )
     parser.add_argument("--out", help="output path for *-export steps")
     parser.add_argument(
         "--overwrite", action="store_true", help="*-export (and r5 --apply): replace an existing file (it may hold filled decisions); r5-import / mf-tags-import: replace earlier owner decisions"
