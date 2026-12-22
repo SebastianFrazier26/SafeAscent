@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Frontend: neutral relative-risk wording and "How scores work" - 2026-12-22
 
 - Owner ruling 2026-12-22: band text compares the route with similar routes and never tells the climber what to do. `BAND_COMPARISON` (riskUtils): "Lower than typical for this type" (unchanged), "Around typical", "Above typical", "Among the highest for this type"; legend bands are Lower/Middle/Higher/Highest with their ranges. Gone: "Exercise caution", "reconsider route", "strongly advise against", "Increased caution", "Consider postponing", "Not recommended".
+- The project page (`site/index.html`) uses the same band names in its band strip and its model-constants block, which `test_site_model_constants.py` holds equal to the frontend legend.
 - "Safety Score Legend" -> "Relative Risk Legend"; header tagline "route safety predictions & weather reporting" -> "relative risk estimates for climbing routes".
 - "How scores work" dialog (draft text for owner review) linked from the legend, the score summary and the side panel: statistical estimate from past accident reports, route type and location, climbing traffic and weather; relative, not absolute; not safety advice; climbing is dangerous; use your own judgment. Time-neutral (no "day" or "month" claims): served scores are monthly today and moving to daily, and that work updates the copy.
 
