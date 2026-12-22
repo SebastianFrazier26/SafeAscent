@@ -32,6 +32,11 @@ CACHE_CONTROL = "public, max-age=300"
 # side covers both.
 MAX_DATE_OFFSET_DAYS = 366
 
+
+def today() -> date:
+    """The server's date for the default target_date and the bound; one seam tests pin."""
+    return date.today()
+
 Season = Literal["rock", "winter"]
 
 

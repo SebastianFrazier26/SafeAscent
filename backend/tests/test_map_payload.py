@@ -25,6 +25,15 @@ def _empty_cache():
     map_payload.cache.clear()
 
 
+# The fixed dates below (JULY, 2026-01-10) must stay inside the 366-day bound whenever the suite runs.
+PINNED_TODAY = date(2026, 7, 4)
+
+
+@pytest.fixture(autouse=True)
+def _pinned_today(monkeypatch):
+    monkeypatch.setattr(map_payload, "today", lambda: PINNED_TODAY)
+
+
 def _row(route_id: int) -> SimpleNamespace:
     return SimpleNamespace(mp_route_id=route_id, name=f"R{route_id}", latitude=40.0, longitude=-105.0,
                            grade="5.9", type="Trad", location_id=1)
@@ -176,11 +185,13 @@ def test_locks_go_with_their_entries():
 
 
 @pytest.mark.parametrize("offset", [-367, 367])
-def test_compact_refuses_dates_far_from_today(test_client, offset):
+def test_compact_refuses_dates_far_from_today(test_client, seeded_scores, offset):
     from datetime import timedelta
 
-    far = (date.today() + timedelta(days=offset)).isoformat()
+    far = (PINNED_TODAY + timedelta(days=offset)).isoformat()
     assert _get(test_client, {"target_date": far}).status_code == 422
+    near = (PINNED_TODAY + timedelta(days=offset - (1 if offset > 0 else -1))).isoformat()
+    assert _get(test_client, {"target_date": near}).status_code == 200
 
 
 def test_gzip_and_identity_have_their_own_etags(test_client, seeded_scores):
