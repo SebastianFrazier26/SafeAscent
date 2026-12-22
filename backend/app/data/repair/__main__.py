@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.data.repair import activity, area_weekly, dates, dedupe, experience, geocode, legacy_links, severity
+from app.data.repair import activity, area_weekly, dates, death_tags, dedupe, experience, geocode, legacy_links, severity
 
 Step = Callable[[AsyncConnection, argparse.Namespace], Awaitable[dict[str, object]]]
 STEPS: dict[str, Step] = {
@@ -39,6 +39,7 @@ STEPS: dict[str, Step] = {
     "r5": dedupe.run_r5,
     "r5-import": dedupe.run_r5_import,
     "r5-same-day-export": dedupe.run_r5_same_day_export,
+    "mf-tags-import": death_tags.run_mf_tags_import,
     "r12": experience.run_r12,
     "r12-golden-export": experience.run_r12_golden_export,
     "r7": area_weekly.run_r7,
@@ -55,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--review-file", help="decisions CSV for *-import steps")
     parser.add_argument("--out", help="output path for *-export steps")
     parser.add_argument(
-        "--overwrite", action="store_true", help="*-export (and r5 --apply): replace an existing file (it may hold filled decisions); r5-import: replace earlier owner decisions"
+        "--overwrite", action="store_true", help="*-export (and r5 --apply): replace an existing file (it may hold filled decisions); r5-import / mf-tags-import: replace earlier owner decisions"
     )
     parser.add_argument(
         "--exclude", action="append", default=[], metavar="PATH",

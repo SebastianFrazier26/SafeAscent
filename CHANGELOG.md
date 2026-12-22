@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Severity: owner-reviewed death counts for story records (migration 0015) - 2026-12-22
+
+- Owner ruling 2026-12-22: "An agent reads the ~52 stories and tags those that clearly say two or more died." 0014 counts deaths from park-service records only; AAC and avalanche-centre records state them only in their text. Migration `0015_story_death_tags` adds `internal.story_death_tags` (`accident_id`, `deaths` >= 2, `decided_by` 'owner', `rule_version`) and `accidents_clean.death_count` becomes the larger of the park-service count and the largest tag in the accident's r5 group (the row's own tag outside a group). With no tags the views answer exactly as 0014. The downgrade refuses while any tag exists, then restores 0014's view in place.
+- `python -m app.data.repair mf-tags-import --review-file <csv> [--apply] [--overwrite]` (`mf-tags-v1`): every row needs the owner's `owner_check` (`ok` takes the agent's verdict, else `tag` or `no`; an `unclear` verdict needs `tag` or `no`); `owner_deaths` overrides the count. Story records only; a changed or withdrawn tag needs `--overwrite`. The dry run writes inside a savepoint it rolls back, so it reports the exact `multi_fatal` count the apply leaves.
+- Grants: block 0015 in `grants_phase2.sql`/`verify_roles_phase2.sql` (ingest SELECT, INSERT, UPDATE, DELETE on the tag table; trainer reads the view only).
+- Agent sheet (gitignored `data/review/multi_fatal_story_tags_2026-12-22.csv`): 97 story records in `accidents_clean` (on `r5v4-rehearsal`) whose text mentions several deaths, read one by one: 53 tag, 34 no, 10 unclear. Runbook `2026-12-21-0014-multi-fatal.md` gains section 0015 (after the r5-v4 runbook's P3b and 0014).
+
 ### Severity: one accident with several deaths is `multi_fatal`, counting 1.5 - 2026-12-21
 
 - Owner rulings 2026-12-21: "One accident with multiple deaths should be 1 accident with a MAX severity tag (higher severity score than 1 death)", and it counts 1.5, fixed, not growing with the number of deaths. Migration `0014_multi_fatal_severity` appends `death_count` and `severity_level` to `accidents_clean` (and `accidents_clean_daily`). `death_count` is derived in the view: the park-service records (one per decedent, distinct source ids) in the accident's r5 group; NULL when no park-service record is in it (AAC and avalanche counts live only in narrative text; whether those get the tag is still an open owner question). `severity_level` is `multi_fatal` from 2 deaths, `fatal` for 1, else `injury_severity` normalized. No new stored column, no apply step, no grant change.

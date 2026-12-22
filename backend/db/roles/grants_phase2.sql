@@ -26,7 +26,7 @@ SET ROLE migrator;
 -- tests/test_roles_phase2.py pins the two copies equal). to_regclass is safe here: migrator owns
 -- schema internal.
 SELECT trim(leading '; ' from problems) = '' AS blocks_ok, problems AS block_problems,
-       at_0005, at_0007, at_0008, at_0009, at_0010, at_0011
+       at_0005, at_0007, at_0008, at_0009, at_0010, at_0011, at_0015
 FROM (
   WITH objects (rev, rel) AS (VALUES
     ('0004', 'public.source_ingest_log'), ('0004', 'internal.accident_revisions'),
@@ -44,7 +44,8 @@ FROM (
     ('0009', 'public.scoring_unit_features'),
     ('0010', 'public.accident_legacy_links'), ('0010', 'public.accident_route_links'),
     ('0010', 'internal.r10_unresolved'), ('0010', 'internal.r10_llm_calls'), ('0010', 'internal.r10_llm_gates'),
-    ('0011', 'internal.exposure_index')),
+    ('0011', 'internal.exposure_index'),
+    ('0015', 'internal.story_death_tags')),
   blocks AS (
     SELECT rev, bool_and(to_regclass(rel) IS NOT NULL) AS complete, bool_or(to_regclass(rel) IS NOT NULL) AS present
     FROM objects GROUP BY rev)
@@ -56,17 +57,18 @@ FROM (
                       (CASE WHEN b.present AND EXISTS (SELECT 1 FROM blocks e WHERE e.rev < b.rev AND NOT e.complete)
                             THEN b.rev || ' present after an absent block' END)) AS v(p)), '')
          -- A rev dropped from the list above would leave its flag NULL, which \gset unsets and \if
-         -- reads as false with only a warning: so the list itself must hold all eight.
+         -- reads as false with only a warning: so the list itself must hold all nine.
          || CASE WHEN (SELECT array_agg(rev ORDER BY rev) FROM blocks)
-                      = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0011'] THEN ''
-                 ELSE '; block list does not hold exactly 0004-0011' END
+                      = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0011', '0015'] THEN ''
+                 ELSE '; block list does not hold exactly 0004-0011 and 0015' END
            AS problems,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0005'), false) AS at_0005,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0007'), false) AS at_0007,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0008'), false) AS at_0008,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0009'), false) AS at_0009,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0010'), false) AS at_0010,
-         coalesce(bool_or(complete) FILTER (WHERE rev = '0011'), false) AS at_0011
+         coalesce(bool_or(complete) FILTER (WHERE rev = '0011'), false) AS at_0011,
+         coalesce(bool_or(complete) FILTER (WHERE rev = '0015'), false) AS at_0015
   FROM blocks
 ) s \gset
 \if :blocks_ok
@@ -232,6 +234,11 @@ GRANT SELECT, INSERT ON internal.r10_llm_calls, internal.r10_llm_gates TO ingest
 \if :at_0011
 REVOKE UPDATE ON internal.exposure_index FROM ingest;
 GRANT SELECT, INSERT, DELETE ON internal.exposure_index TO ingest;
+\endif
+
+-- Story death tags (0015): mf-tags-import inserts, changes and (with --overwrite) withdraws owner tags.
+\if :at_0015
+GRANT SELECT, INSERT, UPDATE, DELETE ON internal.story_death_tags TO ingest;
 \endif
 
 RESET ROLE;

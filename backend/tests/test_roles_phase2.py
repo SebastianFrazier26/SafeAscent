@@ -872,6 +872,12 @@ STAGED_MUTATIONS: dict[str, list[tuple[str, str, str | None]]] = {
         ("GRANT SELECT (description) ON internal.accidents_raw TO ingest",
          "ingest accidents_raw column privileges match the expected set: description",
          "REVOKE SELECT (description) ON internal.accidents_raw FROM ingest"),
+        # Block 0015: the tag table is written by mf-tags-import, never truncated.
+        ("GRANT TRUNCATE ON internal.story_death_tags TO ingest",
+         "ingest TRUNCATE on internal.story_death_tags matches the expected set",
+         "REVOKE TRUNCATE ON internal.story_death_tags FROM ingest"),
+        ("REVOKE DELETE ON internal.story_death_tags FROM ingest",
+         "ingest DELETE on internal.story_death_tags matches the expected set", None),
     ],
 }
 PHASE3_FROM = ("0012_model_registry", "head")
@@ -979,4 +985,4 @@ def test_grants_and_verify_share_one_block_list():
 
     grants, verify = blocks(GRANTS_PHASE2), blocks(VERIFY_PHASE2)
     assert grants == verify
-    assert sorted({rev for rev, _ in grants}) == [f"{n:04d}" for n in range(4, 12)]
+    assert sorted({rev for rev, _ in grants}) == [*(f"{n:04d}" for n in range(4, 12)), "0015"]

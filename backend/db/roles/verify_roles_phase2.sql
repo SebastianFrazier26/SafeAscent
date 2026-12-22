@@ -36,7 +36,8 @@ INSERT INTO block_objects VALUES
   ('0010', 'public.accident_legacy_links', 'r'), ('0010', 'public.accident_route_links', 'v'),
   ('0010', 'internal.r10_unresolved', 'r'), ('0010', 'internal.r10_llm_calls', 'r'),
   ('0010', 'internal.r10_llm_gates', 'r'),
-  ('0011', 'internal.exposure_index', 'r');
+  ('0011', 'internal.exposure_index', 'r'),
+  ('0015', 'internal.story_death_tags', 'r');
 
 -- active: every relation of the block exists, so all of its expectations below apply.
 CREATE TEMP TABLE blocks AS
@@ -60,9 +61,9 @@ SELECT 'block ' || o.rev || ' relation exists with its expected kind: ' || o.tbl
 FROM block_objects o JOIN blocks b ON b.rev = o.rev
 WHERE b.present
 UNION ALL
-SELECT 'block list holds exactly 0004-0011',
+SELECT 'block list holds exactly 0004-0011 and 0015',
        (SELECT array_agg(rev ORDER BY rev) FROM blocks)
-         = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0011'];
+         = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0011', '0015'];
 
 -- An absent trailing block looks like an earlier revision, so the schema alone cannot tell "at 0010"
 -- from "0011 recorded but its table missing" (a bad stamp, a hand drop). alembic_version settles it:
@@ -193,7 +194,10 @@ INSERT INTO ingest_privs VALUES
   ('internal.r10_llm_gates', 'SELECT'), ('internal.r10_llm_gates', 'INSERT'),
   -- Exposure (0011): snapshots are cleared, reinserted and pruned, never updated.
   ('internal.exposure_index', 'SELECT'), ('internal.exposure_index', 'INSERT'),
-  ('internal.exposure_index', 'DELETE');
+  ('internal.exposure_index', 'DELETE'),
+  -- Story death tags (0015): owner tags in, changed or withdrawn.
+  ('internal.story_death_tags', 'SELECT'), ('internal.story_death_tags', 'INSERT'),
+  ('internal.story_death_tags', 'UPDATE'), ('internal.story_death_tags', 'DELETE');
 -- Plan 3 reads the 0006 clean views. R7: area_weekly_weather SELECT is table-level; UPDATE is
 -- column-level (longitude only), checked below.
 INSERT INTO ingest_privs
