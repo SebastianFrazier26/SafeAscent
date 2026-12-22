@@ -52,6 +52,8 @@ OUTDOOR_TYPES: Mapping[str, frozenset[str]] = {
 }
 # Status codes after which the policy expects a client to stop, not retry.
 STOP_STATUSES = frozenset({403, 429})
+# A server that stops answering at all may be blocking us; keep asking and the block can get longer.
+MAX_CONSECUTIVE_FAILURES = 3
 
 
 @dataclass(frozen=True)
@@ -144,7 +146,11 @@ Getter = Callable[[str, Mapping[str, str], Mapping[str, str]], tuple[int, Any]]
 
 
 def _httpx_get(url: str, params: Mapping[str, str], headers: Mapping[str, str]) -> tuple[int, Any]:
-    response = httpx.get(url, params=dict(params), headers=dict(headers), timeout=30.0)
+    # A connect timeout ended the 2026-12-22 live run after 250 of 324 queries; it is a failed query, not a crash.
+    try:
+        response = httpx.get(url, params=dict(params), headers=dict(headers), timeout=30.0)
+    except httpx.TransportError as exc:
+        raise RuntimeError(f"Nominatim unreachable: {type(exc).__name__}") from exc
     return response.status_code, response.json() if response.status_code == 200 else None
 
 
@@ -190,13 +196,17 @@ def run_fetch(
     }
     if fetcher is None:
         return summary | {"mode": "dry_run"}
-    fetched = failed = 0
+    fetched = failed = in_a_row = 0
     for query in todo:
         try:
             results = fetcher.search(query)
         except RuntimeError:
             failed += 1
+            in_a_row += 1
+            if in_a_row >= MAX_CONSECUTIVE_FAILURES:
+                return summary | {"mode": "live", "fetched": fetched, "failed": failed, "stopped": "consecutive_failures"}
             continue
+        in_a_row = 0
         entries[query] = {"fetched_at": datetime.now(UTC).isoformat(timespec="seconds"), "results": results}
         _save(cache_path, entries)
         fetched += 1

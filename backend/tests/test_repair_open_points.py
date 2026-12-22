@@ -306,6 +306,25 @@ def test_run_fetch_dry_run_counts_and_live_run_caches_with_attribution(tmp_path)
     assert nominatim.run_fetch(queries, cache_path=cache)["to_fetch"] == 1
 
 
+def test_a_network_error_is_a_failed_query_not_a_crash(monkeypatch):
+    def boom(*args, **kwargs):
+        raise nominatim.httpx.ConnectTimeout("timed out")
+    monkeypatch.setattr(nominatim.httpx, "get", boom)
+    with pytest.raises(RuntimeError, match="unreachable"):
+        nominatim._httpx_get(nominatim.NOMINATIM_URL, {}, {})
+
+
+def test_run_fetch_stops_after_consecutive_failures(tmp_path):
+    cache = tmp_path / "nominatim.json"
+    queries = ["A, CO", "B, CO", "C, CO", "D, CO", "E, CO"]
+    get, calls = _getter([(500, None), (200, RAW), (500, None), (500, None), (500, None)])
+    clock = _Clock()
+    live = nominatim.run_fetch(queries, cache_path=cache, fetcher=nominatim.Fetcher("https://example.org/p", get, clock, clock.sleep))
+    assert (live["fetched"], live["failed"], live["stopped"]) == (1, 4, "consecutive_failures")
+    assert len(calls) == 5
+    assert set(nominatim.load_cache(cache)) == {"B, CO"}
+
+
 def test_load_cache_refuses_a_file_without_the_licence_record(tmp_path):
     bad = tmp_path / "c.json"
     bad.write_text(json.dumps({"entries": {}}))

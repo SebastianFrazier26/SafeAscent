@@ -30,6 +30,20 @@ Built from `~/Developer/safeascent-private/backups/pre-2a/accidents.dump` (4,790
 
 Training effect (same database after `r4` and `r2r1`, `app.ml.incidents.place`): before r3o 1,342 cell / 845 state / 532 dropped of 2,719 clean rows. After r3o with `GOOGLE_FALLBACK_POINTS = "use"`: 1,526 / 661 / 532 (moved rows now carry a trusted `area` label). 673 clean rows are `google_fallback` (131 cell, 270 state, 272 dropped). `"drop_point"`: 1,395 / 792 / 532. `"drop_row"`: 2,046 rows, 1,395 / 391 / 260.
 
+## Live Nominatim run and agent review (2026-12-22)
+
+Owner rulings 2026-12-22: keep Google points as the fallback; training `"use"`; run Nominatim with the project repo URL as contact; an agent reviews the uncertain matches. Run against the throwaway practice database only. Cache, query list and review files live in the private data folder, not in the repo; pass them with `--cache`/`--nominatim-cache`.
+
+| | rows |
+|---|---|
+| Nominatim queries / any answer / any outdoor answer | 324 / 30 / 13 |
+| rows placed by Nominatim (auto) | 18 of 451 asked |
+| review pool after Nominatim | 285 (272 of the earlier 277, 13 new with OSM-only candidates) |
+| agent verdicts: open point / keep Google / unsure | 255 (200 GNIS, 49 MP area, 6 OSM) / 23 / 7 |
+| practice-copy totals after import and `r3o --apply` | gnis 524, mp_area 497, nominatim 24, google_fallback 513 |
+
+`r3o-review-import` records the agent's picks under `r3o-review-v1` with method `owner_open_pick`, so on production they would read as owner picks; the owner delegated this review, but say so in the session.
+
 ## Owner decisions
 
 - **Training switch** `GOOGLE_FALLBACK_POINTS` (`use` / `drop_point` / `drop_row`): step 7.
