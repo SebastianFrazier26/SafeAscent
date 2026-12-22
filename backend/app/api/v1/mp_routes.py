@@ -614,9 +614,10 @@ async def get_mp_routes_with_safety_compact(
     once per (active model version, date, season) and served gzipped with an ETag. Same stored rows,
     same unavailable/insufficient rules: a route without a stored row has safety=null.
     """
+    today = map_payload.today()
     if target_date is None:
-        target_date = date.today()
-    if abs((target_date - date.today()).days) > map_payload.MAX_DATE_OFFSET_DAYS:
+        target_date = today
+    if abs((target_date - today).days) > map_payload.MAX_DATE_OFFSET_DAYS:
         raise HTTPException(status_code=422,
                             detail=f"target_date must be within {map_payload.MAX_DATE_OFFSET_DAYS} days of today")
     version = await model_scores.active_version(db)
