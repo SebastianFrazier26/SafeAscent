@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Frontend: the map no longer re-renders the page on every frame - 2026-12-22
+
+- The map is uncontrolled (`initialViewState`); it was controlled through `onMove`, which re-rendered the whole `MapView` on every animation frame of a pan or zoom. The view is kept once per gesture (`onMoveEnd`) so a season switch, which remounts the map for its style, still keeps it.
+- Layer specs moved to `components/mapLayers.ts` as module constants, so react-map-gl's per-render paint/layout diff compares the same objects. Same layers, filters and colours; the source-guard tests (`riskPalette.test.ts`, `clusterColor.test.ts`) now read that file.
+- Hovering a route re-renders only when the hovered route changes; the unused zoom state and the debug `console.log`s are gone (warnings and errors kept).
+
 ### Frontend: lighter first load - 2026-12-22
 
 - The route analytics modal (with recharts) is lazy-loaded and prefetched when the browser is idle; the entry chunk drops from 1,306 KB (390 KB gzip) to 745 KB (227 KB gzip).
