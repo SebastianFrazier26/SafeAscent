@@ -37,7 +37,7 @@ INSERT INTO block_objects VALUES
   ('0010', 'internal.r10_unresolved', 'r'), ('0010', 'internal.r10_llm_calls', 'r'),
   ('0010', 'internal.r10_llm_gates', 'r'),
   ('0011', 'internal.exposure_index', 'r'),
-  ('0014', 'public.supplemental_areas', 'r'), ('0014', 'public.supplemental_routes', 'r');
+  ('0015', 'public.supplemental_areas', 'r'), ('0015', 'public.supplemental_routes', 'r');
 
 -- active: every relation of the block exists, so all of its expectations below apply.
 CREATE TEMP TABLE blocks AS
@@ -61,9 +61,9 @@ SELECT 'block ' || o.rev || ' relation exists with its expected kind: ' || o.tbl
 FROM block_objects o JOIN blocks b ON b.rev = o.rev
 WHERE b.present
 UNION ALL
-SELECT 'block list holds exactly 0004-0011 and 0014',
+SELECT 'block list holds exactly 0004-0011 and 0015',
        (SELECT array_agg(rev ORDER BY rev) FROM blocks)
-         = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0011', '0014'];
+         = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0011', '0015'];
 
 -- An absent trailing block looks like an earlier revision, so the schema alone cannot tell "at 0010"
 -- from "0011 recorded but its table missing" (a bad stamp, a hand drop). alembic_version settles it:
@@ -195,7 +195,7 @@ INSERT INTO ingest_privs VALUES
   -- Exposure (0011): snapshots are cleared, reinserted and pruned, never updated.
   ('internal.exposure_index', 'SELECT'), ('internal.exposure_index', 'INSERT'),
   ('internal.exposure_index', 'DELETE'),
-  -- Supplemental catalog (0014): upserted, withdrawn by status, never deleted.
+  -- Supplemental catalog (0015): upserted, withdrawn by status, never deleted.
   ('public.supplemental_areas', 'SELECT'), ('public.supplemental_areas', 'INSERT'),
   ('public.supplemental_areas', 'UPDATE'),
   ('public.supplemental_routes', 'SELECT'), ('public.supplemental_routes', 'INSERT'),

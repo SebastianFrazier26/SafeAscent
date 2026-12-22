@@ -4,7 +4,7 @@ Routes the MP copy lacks at a usable place (filed under a state with no crag, or
 crag an accident names) are researched from public sources, reviewed by the owner, and kept in
 the committed `data/manual/supplemental_routes.csv`: never Mountain Project data, never an MP id,
 one public source per row. This job loads that file into canonical_areas/canonical_routes under
-ids at or above SUPPLEMENTAL_ID_FLOOR (migration 0014): each route sits on its own supplemental
+ids at or above SUPPLEMENTAL_ID_FLOOR (migration 0015): each route sits on its own supplemental
 area, a child of the state root, at the coordinates its source gives. Names and facts go to
 supplemental_areas/supplemental_routes, never to the MP tables.
 

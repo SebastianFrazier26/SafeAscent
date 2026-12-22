@@ -1,66 +1,75 @@
-import asyncpg
-import pytest
+import importlib.util
+from pathlib import Path
+
 from alembic import command
 
-from tests.pgtest import fetch, migrated_db, requires_pg, run_sql
+from app.ml import incidents
+from tests.pgtest import fetch, migrated_db, requires_pg
+from tests.test_migration_0006 import CLEAN_COLUMNS
 from tests.test_migrations import _alembic_cfg
 
-pytestmark = requires_pg
-TARGET = "0014_supplemental_catalog"
-MP = """
-INSERT INTO mp_locations (mp_id, name, parent_id, latitude, longitude) VALUES (900000100, 'Alaska', NULL, NULL, NULL);
-INSERT INTO mp_routes (mp_route_id, name, location_id, type, grade) VALUES (900000001, 'Fixture Route', 900000100, 'Trad', '5.9');
-INSERT INTO canonical_areas (area_id, parent_id, path, depth, tree_status, state_code, lat, lon, coord_precision,
-  coord_source_id, point_key, catalog_version) VALUES
-  (900000100, NULL, '900000100', 1, 'us', 'AK', NULL, NULL, 'none', NULL, NULL, 'cat-mp-v1');
+REV_0013 = "0013_drop_legacy_weather"
+REV_0014 = "0014_multi_fatal_severity"
+VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
+
+# Group 10: three park-service decedents (one loaded twice) and the AAC report of the same
+# accident, which is the head. Group 20: one decedent plus its AAC report. 30: a lone decedent.
+# 9: a lone AAC fatal whose narrative may name several deaths: no structured count. Group 50: an
+# AAC head with no severity, merged with a park-service death record, is fatal.
+SEED = """
+INSERT INTO accidents (accident_id, source, source_id, injury_severity, incident_group_id, is_canonical,
+  activity_class, country, date_precision) VALUES
+  (1, 'AAC', 'a1', 'Fatal', 10, true,  'climbing', 'US', 'day'),
+  (2, 'NPS', '7',  'fatal', 10, false, 'climbing', 'US', 'day'),
+  (3, 'NPS', '8',  'fatal', 10, false, 'climbing', 'US', 'day'),
+  (4, 'NPS', '8',  'fatal', 10, false, 'climbing', 'US', 'day'),
+  (5, 'nps', NULL, 'fatal', 10, false, 'climbing', 'US', 'day'),
+  (6, 'NPS', '9',  'fatal', 20, true,  'climbing', 'US', 'month'),
+  (7, 'AAC', 'a2', 'fatal', 20, false, 'climbing', 'US', 'month'),
+  (8, 'NPS', '11', 'fatal', NULL, true, 'climbing', 'US', 'day'),
+  (9, 'AAC', 'a3', ' Fatal ', NULL, true, 'climbing', 'US', 'day'),
+  (11, 'AAC', 'a4', '', NULL, true, 'climbing', 'US', 'day'),
+  (12, 'AAC', 'a5', NULL, 50, true, 'climbing', 'US', 'day'),
+  (13, 'NPS', '12', 'fatal', 50, false, 'climbing', 'US', 'day');
 """
-SUPP = """
-INSERT INTO supplemental_areas (area_id, name, state_code, lat, lon, coord_of, source_url, review_version, facts_sha256)
-VALUES (8100000001, 'Fixture Peak', 'AK', 63.07, -151.0, 'summit', 'https://example.org/peak', 'r1', 'h');
-INSERT INTO supplemental_routes (route_id, supp_id, name, area_id, type_group, grade, source_url, researched_on, status,
-  review_version, facts_sha256)
-VALUES (8000000001, 'sr001', 'Fixture Ridge', 8100000001, 'alpine', NULL, 'https://example.org/r', '2026-12-21', 'active',
-  'r1', 'h');
-INSERT INTO canonical_areas (area_id, parent_id, path, depth, tree_status, state_code, lat, lon, coord_precision,
-  coord_source_id, point_key, catalog_version) VALUES
-  (8100000001, 900000100, '900000100.8100000001', 2, 'us', 'AK', 63.07, -151.0, 'own', 8100000001, '63.07000:-151.00000',
-   'cat-supp-v1');
-INSERT INTO canonical_routes (route_id, area_id, type_group, is_boulder, disciplines, type_rule_version, scorable,
-  unscorable_reason, facts_sha256, catalog_version) VALUES
-  (8000000001, 8100000001, 'alpine', false, '{alpine}', 'rt-supp-v1', true, NULL, 'h', 'cat-supp-v1');
-"""
-ROUTE = ("INSERT INTO canonical_routes (route_id, area_id, type_group, is_boulder, disciplines, type_rule_version, "
-         "scorable, unscorable_reason, facts_sha256, catalog_version) VALUES ")
 
 
-def test_0014_checks_clean_and_keeps_both_halves_pinned():
-    with migrated_db(seed_sql=MP + SUPP) as name:
-        command.check(_alembic_cfg(name))
-        rows = fetch(name, "SELECT route_id, catalog_source, mp_route_id, supplemental_route_id FROM canonical_routes")
-        assert rows == [(8000000001, "supplemental", None, 8000000001)]
-        run_sql(name, ROUTE + "(900000001, 900000100, 'trad', false, '{trad}', 'rt-mp-v3', true, NULL, 'h', 'v')")
-        assert fetch(name, "SELECT catalog_source FROM canonical_routes WHERE route_id = 900000001") == [("mp",)]
-        # An MP-range id still needs its mp_routes row, a supplemental one its supplemental_routes row.
-        with pytest.raises(asyncpg.ForeignKeyViolationError):
-            run_sql(name, ROUTE + "(900000999, 900000100, 'trad', false, '{trad}', 'rt-mp-v3', true, NULL, 'h', 'v')")
-        with pytest.raises(asyncpg.ForeignKeyViolationError):
-            run_sql(name, ROUTE + "(8000000999, 8100000001, 'trad', false, '{trad}', 'rt-supp-v1', true, NULL, 'h', 'v')")
-        with pytest.raises(asyncpg.ForeignKeyViolationError):
-            run_sql(name, "DELETE FROM supplemental_routes")
-        with pytest.raises(asyncpg.CheckViolationError):
-            run_sql(name, "INSERT INTO supplemental_areas (area_id, name, state_code, lat, lon, coord_of, source_url, "
-                          "review_version, facts_sha256) VALUES (900000555, 'x', 'AK', 1, 1, 'x', 'x', 'x', 'x')")
-        run_sql(name, "UPDATE canonical_routes SET scorable = false, unscorable_reason = 'withdrawn' "
-                      "WHERE route_id = 8000000001")
+def _load(name: str):
+    spec = importlib.util.spec_from_file_location(name, VERSIONS / f"{name}.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-def test_0014_downgrade_refuses_while_supplemental_rows_exist_and_restores_the_fks():
-    with migrated_db(TARGET, seed_sql=MP + SUPP) as name:
-        with pytest.raises(RuntimeError, match="supplemental rows"):
-            command.downgrade(_alembic_cfg(name), "0013_drop_legacy_weather")
-        run_sql(name, "DELETE FROM canonical_routes; DELETE FROM canonical_areas WHERE area_id >= 8000000000; "
-                      "DELETE FROM supplemental_routes; DELETE FROM supplemental_areas")
-        command.downgrade(_alembic_cfg(name), "0013_drop_legacy_weather")
-        assert fetch(name, "SELECT to_regclass('public.supplemental_routes')") == [(None,)]
-        with pytest.raises(asyncpg.ForeignKeyViolationError):
-            run_sql(name, ROUTE + "(900000999, 900000100, 'trad', false, '{trad}', 'rt-mp-v3', true, NULL, 'h', 'v')")
+def test_0014_literals_match_the_model_and_0006():
+    m = _load(REV_0014)
+    assert (m.MULTI_FATAL_LEVEL, m.MULTI_FATAL_MIN_DEATHS) == (incidents.MULTI_FATAL_LEVEL,
+                                                               incidents.MULTI_FATAL_MIN_DEATHS)
+    m6 = _load("0006_accidents_clean")
+    assert m.COLUMNS_0006 == m6.COLUMNS
+    assert m.down_revision == REV_0013 and len(REV_0014) <= 32
+
+
+@requires_pg
+def test_0014_counts_park_service_decedents_and_tags_multi_fatal():
+    with migrated_db(REV_0014, SEED) as name:
+        rows = fetch(name, "SELECT accident_id, death_count, severity_level FROM accidents_clean ORDER BY 1")
+        # 1: ids 7 and 8 (8 loaded twice) and the id-less row 5 make three; 6: one; 8: one; 9 and 11: no count.
+        assert rows == [(1, 3, "multi_fatal"), (6, 1, "fatal"), (8, 1, "fatal"), (9, None, "fatal"),
+                        (11, None, None), (12, 1, "fatal")]
+        assert fetch(name, "SELECT accident_id FROM accidents_clean_daily ORDER BY 1") == [(1,), (8,), (9,), (11,), (12,)]
+        for view in ("accidents_clean", "accidents_clean_daily"):
+            cols = fetch(name, "SELECT column_name::text FROM information_schema.columns "
+                               f"WHERE table_schema = 'public' AND table_name = '{view}' ORDER BY ordinal_position")
+            assert [c for (c,) in cols] == [*CLEAN_COLUMNS, "death_count", "severity_level"]
+
+
+@requires_pg
+def test_0014_downgrade_restores_the_0006_views():
+    with migrated_db(REV_0014, SEED) as name:
+        command.downgrade(_alembic_cfg(name), REV_0013)
+        cols = fetch(name, "SELECT column_name::text FROM information_schema.columns "
+                           "WHERE table_schema = 'public' AND table_name = 'accidents_clean' ORDER BY ordinal_position")
+        assert [c for (c,) in cols] == CLEAN_COLUMNS
+        assert fetch(name, "SELECT accident_id FROM accidents_clean ORDER BY 1") == [(1,), (6,), (8,), (9,), (11,), (12,)]

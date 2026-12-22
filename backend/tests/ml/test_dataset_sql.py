@@ -78,6 +78,7 @@ def test_read_incidents_skips_excluded_and_carries_link_and_year(db):
     assert (linked.link_method, linked.link_route_id, linked.route_type_group, linked.route_area_id,
             linked.route_scorable) == ("mp_route_id", 900000001, "trad", 900000110, True)
     assert (rows[900000902].year_lo, rows[900000902].year_hi) == (2003, 2005)
+    assert {r.weight for r in rows.values()} == {1.0}  # no multi-fatal accident in the seed
     assert interval(rows[900000902]) == (date(2003, 1, 1), date(2006, 1, 1))
     # no date and no year range: the year column alone makes it an interval, never no_date
     assert rows[900000904].year == 2001 and rows[900000904].date is None

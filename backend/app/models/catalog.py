@@ -1,5 +1,5 @@
 """Route catalog (migration 0008): derived columns keyed by the MP ids, plus reviewed supplemental routes
-under ids at or above SUPPLEMENTAL_ID_FLOOR (migration 0014), whose names and facts live in their own tables."""
+under ids at or above SUPPLEMENTAL_ID_FLOOR (migration 0015), whose names and facts live in their own tables."""
 
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ class CanonicalArea(Base):
     )
 
     area_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
-    # The id range is the provenance (0014): each half keeps the foreign key the single FK did.
+    # The id range is the provenance (0015): each half keeps the foreign key the single FK did.
     mp_location_id: Mapped[int | None] = mapped_column(
         BigInteger, _mp_part("area_id"), ForeignKey("mp_locations.mp_id", ondelete="RESTRICT"))
     supplemental_area_id: Mapped[int | None] = mapped_column(
@@ -117,7 +117,7 @@ class CanonicalRoute(Base):
 
 
 class SupplementalArea(Base):
-    """A researched place for a supplemental route (0014): its own point from a public source."""
+    """A researched place for a supplemental route (0015): its own point from a public source."""
 
     __tablename__ = "supplemental_areas"
     __table_args__ = (
@@ -139,7 +139,7 @@ class SupplementalArea(Base):
 
 
 class SupplementalRoute(Base):
-    """A reviewed route the MP copy lacks at a usable place (0014); never MP data."""
+    """A reviewed route the MP copy lacks at a usable place (0015); never MP data."""
 
     __tablename__ = "supplemental_routes"
     __table_args__ = (

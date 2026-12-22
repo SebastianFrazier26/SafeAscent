@@ -101,6 +101,6 @@ def test_cli_steps_are_plan_and_apply_only(monkeypatch):
 def test_one_id_floor_everywhere():
     from app.pipelines import mp_catalog
 
-    text = (REPO / "backend" / "alembic" / "versions" / "0014_supplemental_catalog.py").read_text()
+    text = (REPO / "backend" / "alembic" / "versions" / "0015_supplemental_catalog.py").read_text()
     assert f"FLOOR = {sc.SUPPLEMENTAL_ID_FLOOR:_}" in text
     assert str(sc.SUPPLEMENTAL_ID_FLOOR) in str(mp_catalog.STORED_SCORABLE_SQL)
