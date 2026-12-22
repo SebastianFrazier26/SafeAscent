@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### API: Sentry error tracking, no personal data - 2026-12-21
+
+- `sentry-sdk==3.1.0`, initialised in `app.main` only when `SENTRY_DSN` is set (owner approval 2026-12-22: free plan, backend and frontend, no personal data). The 3.x SDK replaces `send_default_pii` with `data_collection`; it is set to collect no user info, cookies, request headers, query parameters, bodies, SQL parameters or stack-frame variables, and `before_send` strips the request to method and path and drops `user` and frame variables in case an integration adds them anyway. `SENTRY_TRACES_SAMPLE_RATE` (default 0.05). New settings in `.env.example`; `DEPLOYMENT.md` says where the DSN goes. The celery worker is not instrumented yet.
+- Review fixes (2026-12-22): traced requests are streamed spans in SDK 3.x and skip `before_send` (3.1 has no `before_send_transaction`), so `before_send_span` now strips query strings, headers, user agent, client address and query parameters from span attributes. The API engine sets `hide_parameters=True`, so bound values (search terms) never reach exception text. `DEPLOYMENT.md`: turn on the project's "Prevent Storing of IP Addresses".
 ### API: location breadcrumb in one query - 2026-12-21
 
 - `get_location_breadcrumb` (route detail) reads the whole `parent_id` chain with one recursive CTE instead of one query per level (up to 15). Same output: most general first, stopped at a state, at most 15 levels. A `parent_id` cycle is now walked once instead of repeating names up to the cap.

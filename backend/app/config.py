@@ -9,7 +9,7 @@ build args (enforced by tests/test_env_example_parity.py).
 import json
 from typing import Annotated, Literal
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # Production only: an unset CORS_ORIGINS on a deployed service must not admit
@@ -52,6 +52,11 @@ class Settings(BaseSettings):
     OPEN_METEO_API_KEY: str | None = None
     USE_VECTORIZED_ALGORITHM: bool = True
     SKIP_WEATHER_STATISTICS: bool = False
+
+    # Unset: no error tracking (local, CI). The DSN is not a secret in Sentry's model, but it stays
+    # out of the repo like any other per-deploy value.
+    SENTRY_DSN: str | None = None
+    SENTRY_TRACES_SAMPLE_RATE: float = Field(default=0.05, ge=0.0, le=1.0)
 
     HEALTHCHECKS_NIGHTLY_URL: str | None = None
     HEALTHCHECKS_BEAT_URL: str | None = None

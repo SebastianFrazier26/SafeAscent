@@ -42,6 +42,7 @@ Worker notes for the relaunch:
 - `HEALTHCHECKS_CATALOG_URL` (optional) on `catalog-cycle`: `/start`, then success only for an `ok` cycle, `/fail` otherwise.
 - Frontend build args: `VITE_API_BASE_URL` (the API's `/api/v1` URL), `VITE_MAPBOX_TOKEN` (public token), `MAINTENANCE_MODE`.
 - `MIGRATOR_DATABASE_URL` is set on **no** service. It lives only in the owner's gitignored `backend/.env.migrator`, for the explicit migration step.
+- `SENTRY_DSN` on `backend` only (the owner creates the Sentry project on the free plan and copies its DSN into the Railway variable; never a file). Unset disables error tracking. `SENTRY_TRACES_SAMPLE_RATE` defaults to 0.05 (5% of requests traced). No personal data is sent: no user, IP, cookies, headers, query strings, bodies, SQL parameters or local variables (`app/observability.py`, `tests/test_observability.py`). In the Sentry project, turn on Settings > Security & Privacy > "Prevent Storing of IP Addresses": the SDK sends none, but Sentry can still record the address an event arrives from.
 
 ## Trainer (Phase 3)
 
