@@ -31,6 +31,8 @@ _ALLOWED_METRICS = frozenset({
     "cells", "null_points", "full_coverage_cells", "tick_coverage_mean", "spearman_point_ticks", "dropped_rows",
     # mp_tick_aggregates --scope rock: routes kept off the quarantine (exposure plan X-1, 2026-10-21).
     "routes_waiting_unknown_route", "routes_waiting_ice_mixed_route", "routes_waiting_route_incomplete",
+    # localday register: zones localday.BORDER_RULE gave (review of PR #49, 2026-12-21).
+    "border_rule_accidents", "border_rule_series",
 })
 
 

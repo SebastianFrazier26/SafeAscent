@@ -58,7 +58,8 @@ def test_retarget_refuses_a_url_it_cannot_rewrite(shell, tmp_path):
 
 
 @pytest.mark.parametrize("helper", ["ING r9", "INGMOD app.pipelines.gnis", "INGLLM app.data.repair.r10_llm plan", "MIG current", "TRAIN run", "OWNER_PSQL -c 'SELECT 1'",
-                                    "ANALYST_PSQL -c 'SELECT 1'", "VERIFY tests/verify"])
+                                    "ANALYST_PSQL -c 'SELECT 1'", "ANALYSTMOD app.data.repair.held_links",
+                                    "VERIFY tests/verify"])
 def test_every_helper_refuses_before_reading_env_files_when_target_is_unset(shell, tmp_path, helper):
     out = _run(shell, f"{helper}; echo rc=$?", tmp_path)
     assert "TARGET_HOST is unset" in out.stderr
@@ -365,3 +366,39 @@ def test_bg_wait_refuses_rolled_back_while_a_repair_process_lives(shell, tmp_pat
     script = f"sh -c 'sleep 5; : {marker}' & sleep 0.3; bg_wait k.log 0; echo rc=$?; kill $! 2>/dev/null"
     out = _run(shell, script, tmp_path, BG_ENV | {"BG_GUARD_PATTERN": marker})
     assert out.stdout.strip().endswith("rc=2") and "do not rerun" in out.stderr and "rolled back" not in out.stderr
+
+
+EXPORT = "accident_id,state,correct\n900000001,WY,\n900000002,CO,\n"
+
+
+def test_consensus_matches_passes_when_only_the_answers_differ(shell, tmp_path):
+    (tmp_path / "a.csv").write_text(EXPORT)
+    (tmp_path / "a-CONSENSUS.csv").write_text("accident_id,state,correct\n900000001,WY,yes\n900000002,CO,no\n")
+    out = _run(shell, "consensus_matches a.csv a-CONSENSUS.csv correct && echo PASS", tmp_path)
+    assert "2 rows match outside correct" in out.stdout and "PASS" in out.stdout, out.stderr
+
+
+@pytest.mark.parametrize(
+    "consensus, answers, message",
+    [
+        ("accident_id,state,correct\n900000001,WY,yes\n900000002,UT,no\n", "correct", "line 3 differs in state"),
+        ("accident_id,state,correct\n900000002,CO,no\n900000001,WY,yes\n", "correct", "line 2 differs in accident_id"),
+        ("accident_id,state,correct\n900000001,WY,yes\n", "correct", "2 rows in a.csv, 1 in"),
+        ("accident_id,correct,state\n900000001,yes,WY\n900000002,no,CO\n", "correct", "the headers differ"),
+        ("accident_id,state,correct\n900000001,WY,yes\n900000002,CO,no\n", "decision", "has no column decision"),
+        (None, "correct", "cannot read a-CONSENSUS.csv"),
+    ],
+)
+def test_consensus_matches_fails_closed(shell, tmp_path, consensus, answers, message):
+    (tmp_path / "a.csv").write_text(EXPORT)
+    if consensus is not None:
+        (tmp_path / "a-CONSENSUS.csv").write_text(consensus)
+    out = _run(shell, f"consensus_matches a.csv a-CONSENSUS.csv {answers} && echo PASS", tmp_path)
+    assert "PASS" not in out.stdout and message in out.stderr, out.stderr
+
+
+def test_consensus_matches_refuses_an_empty_export(shell, tmp_path):
+    (tmp_path / "a.csv").write_text("accident_id,state,correct\n")
+    (tmp_path / "a-CONSENSUS.csv").write_text("accident_id,state,correct\n")
+    out = _run(shell, "consensus_matches a.csv a-CONSENSUS.csv correct && echo PASS", tmp_path)
+    assert "PASS" not in out.stdout and "has no rows" in out.stderr
