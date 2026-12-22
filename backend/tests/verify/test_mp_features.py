@@ -29,11 +29,10 @@ def test_no_point_is_pending_and_terminal_misses_are_bounded():
 
 
 # Stage D2 rehearsal 2026-11-25: 12 points (83 of 163,364 scorable routes; offshore islands, the
-# Minnesota border, coastal Maine/NH, Skagway) have no US zone. The points step stores them with
-# NULL tz and quarantines them `no_timezone`, the same rule register applies (PR #38: missing,
-# never mapped to a guessed US zone), so the old `== 0` could never pass. Bounded instead: every
-# NULL-tz point is one the latest points run quarantined, and their routes stay a sliver.
-# Default ruling, owner to confirm.
+# Minnesota border, coastal Maine/NH, Skagway) had no US zone and were stored with NULL tz. Since
+# localday.BORDER_RULE (owner ruling 2026-12-20) they take the nearest US zone, so a later points
+# run fills them; a NULL left is a point further than BORDER_MAX_KM from any US zone. Bounded:
+# every NULL-tz point is one the latest points run quarantined, and their routes stay a sliver.
 MAX_NO_TZ_ROUTE_SHARE = 0.001
 
 
