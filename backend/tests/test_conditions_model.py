@@ -9,7 +9,7 @@ from datetime import date
 import numpy as np
 import pytest
 
-from app.ml.conditions_model import (CM_MAX, FACTORS, FACTOR_BITS, LAPSE_C_PER_M, Adopted, Case, ConditionsConfig,
+from app.ml.conditions_model import (CM_MAX, ConditionsEstimate, data_caps, FACTORS, FACTOR_BITS, LAPSE_C_PER_M, Adopted, Case, ConditionsConfig,
                                      DayValues, FactorResult, Stratum, build_strata, calendar_doy, cm_for, estimate,
                                      factors_for,
                                      fired, fit_clogit, fit_family, holm, indicators, referent_days, split_years)
@@ -329,3 +329,45 @@ def test_holm_runs_across_every_family_not_per_family(monkeypatch):
     both = cmod.estimate({"rock_family": stratum, "mountain": stratum})
     wet = next(f for f in both.factors if f.factor == "wet_rock")
     assert not wet.adopted and wet.p_holm == pytest.approx(0.072) and "Holm" in wet.reason
+
+
+
+def _adopted_est(mults):
+    return ConditionsEstimate([FactorResult(n, "rock_family", math.log(m), 0.05, 1e-6, 1000, 200, adopted=True,
+                                            reason="adopted") for n, m in mults.items()])
+
+
+def _case_rows(*patterns):
+    """One stratum per case-day pattern of (wet_rock, snow_on_rock)."""
+    out = []
+    for i, (wet, snow) in enumerate(patterns):
+        X = np.zeros((4, len(FACS)))
+        X[0, COL["wet_rock"]], X[0, COL["snow_on_rock"]] = wet, snow
+        X[1, COL["wet_rock"]] = X[1, COL["snow_on_rock"]] = 1.0  # a referent day with both: never counts
+        out.append(Stratum(i, 2000, False, X))
+    return {"rock_family": out, "mountain": []}
+
+
+def test_cap_is_the_largest_combination_seen_on_an_accident_day():
+    est = _adopted_est({"wet_rock": 1.5, "snow_on_rock": 1.6})
+    # Both together on an accident day: the data support 1.5 x 1.6.
+    assert data_caps(_case_rows((1, 0), (0, 1), (1, 1)), est)["rock_family"] == pytest.approx(2.4)
+    # Never together on an accident day (only on a referent): the cap is the largest single one.
+    caps = data_caps(_case_rows((1, 0), (0, 1)), est)
+    assert caps == {"rock_family": pytest.approx(1.6), "mountain": 1.0}
+    fl = factors_for("rock_family")
+    adopted = {("wet_rock", "rock_family"): Adopted(1.5, 1.2, 1.8), ("snow_on_rock", "rock_family"): Adopted(1.6, 1.3, 2.0)}
+    both = indicators(_dv(precip=8.0, snow=2.0), "trad", 0.0, False, fl)
+    cm, lo, hi, mask = cm_for(adopted, "trad", both, fl, lead=0, cap=caps["rock_family"])
+    assert cm == pytest.approx(1.6) and lo <= cm <= hi and fired(mask) == ["wet_rock", "snow_on_rock"]
+
+
+def test_cap_never_exceeds_the_hard_bound_and_is_one_with_nothing_adopted():
+    assert data_caps(_case_rows((1, 1)), _adopted_est({"wet_rock": 2.0, "snow_on_rock": 2.0}))["rock_family"] == CM_MAX
+    assert data_caps(_case_rows((1, 1)), ConditionsEstimate([])) == {"rock_family": 1.0, "mountain": 1.0}
+
+
+def test_estimate_records_its_data_cap():
+    est = estimate(world(5000, {"wet_rock": 2.0}, rng=np.random.default_rng(1)))
+    wet = by_name(est)["wet_rock"]
+    assert wet.adopted and est.caps["rock_family"] == pytest.approx(wet.multiplier) and est.caps["mountain"] == 1.0

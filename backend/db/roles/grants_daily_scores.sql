@@ -26,9 +26,16 @@ GRANT SELECT (point_key, tz) ON public.feature_points TO scorer;
 GRANT SELECT ON public.cell_climatology TO scorer;
 -- The cell elevation training uses, so the lapse correction is the same at serve time.
 GRANT SELECT (grid_bucket, month, ref_elevation_m) ON public.cell_climate_normals TO scorer;
--- Writes: forecast and stopgap rows through cell_conditions.upsert_rows (ON CONFLICT needs SELECT, INSERT,
--- UPDATE); no DELETE, so ERA5 rows and their prune stay ingest's.
-GRANT SELECT, INSERT, UPDATE ON public.cell_daily_conditions TO scorer;
+-- Writes: forecast and stopgap rows through cell_conditions.upsert_rows. Owner ruling 2026-12-22: the nightly
+-- job must not be able to write or overwrite ERA5 history. Grants go as far as grants can: column-level
+-- INSERT and UPDATE on exactly the columns upsert_rows writes (never the key columns on UPDATE, never the
+-- alert/AQI/SWE/snow-depth columns other jobs own), no DELETE or TRUNCATE. Grants cannot tell an ERA5 row
+-- from a forecast row; the row-level part is 0018's trigger cell_daily_conditions_scorer_guard.
+GRANT SELECT ON public.cell_daily_conditions TO scorer;
+GRANT INSERT (grid_bucket, tz, date, tmax, tmin, precip_mm, snowfall_cm, wind_max_ms, gust_max_ms, freeze_thaw,
+  record_kind, is_forecast, model, source, fetched_at, run_id) ON public.cell_daily_conditions TO scorer;
+GRANT UPDATE (tmax, tmin, precip_mm, snowfall_cm, wind_max_ms, gust_max_ms, freeze_thaw, record_kind, is_forecast,
+  model, source, fetched_at, run_id) ON public.cell_daily_conditions TO scorer;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.forecast_cell_extras TO scorer;
 GRANT SELECT, INSERT, UPDATE, DELETE ON model.daily_runs TO scorer;
 GRANT SELECT, INSERT, DELETE ON model.route_daily_scores TO scorer;

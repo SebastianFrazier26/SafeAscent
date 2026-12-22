@@ -164,7 +164,7 @@ log-likelihood against the null, and by the mean probability given to the true a
 1/stratum size (the calibration check).
 - A family whose held-out gain is not positive adopts nothing.
 - The adopted multiplier is the all-years refit of a selected factor, which must pass gates 1–4 on all years
-  too. The multiplier is the fitted RR, capped at 3.0 (Q11).
+  too. The multiplier is the fitted RR. The combined CM is capped by the data cap (§1.6), never above 3.0.
 - With nothing adopted, CM = 1.
 
 ### 1.4 Stored and served
@@ -188,20 +188,36 @@ row per (factor, family). A fit is a `candidate`.
 - `EXCLUSIVE` in `conditions_model.py` already makes avalanche danger take precedence over `new_snow` and
   `snow_on_rock`, so one snowfall never counts twice.
 
-### 1.6 OWNER DECISIONS (settings; current values; not tuned)
+### 1.6 OWNER DECISIONS (ruled 2026-12-22)
 
-These are judgement calls a statistician would flag. Each is a setting in `app.config`, bounds-checked at startup (holdout share in (0, 1), likely weight in [0, 1], minimum cases ≥ 1, miss rate in [0, 1), cut-points ordered), with the value below,
+Each is a setting in `app.config` (or a fixed rule where marked), bounds-checked at startup: holdout share in
+(0, 1), likely weight in [0, 1], minimum cases ≥ 1, miss rate in [0, 1), cut-points ordered. Each is
 recorded in every fitted version's `definitions.config`. Changing one is an owner decision.
 
-| Setting | Value | Alternative to consider |
+| Decision | Value | Status |
 |---|---|---|
-| `CM_LIKELY_WEIGHT` | 0.5 | exact-only as the primary fit, with likely dates as a sensitivity analysis |
-| `CM_REFERENT_SCHEME` | `same_month` (Janes et al. 2005) | `cross_year` (sensitivity only today) |
-| `CM_CROSS_YEAR_YEARS` | 8 | the sensitivity design's window |
-| `CM_MIN_EXPOSED_CASES` | 100 | power above (§1.3) |
-| `CM_HOLDOUT_SHARE` | 0.2 | held-out share of case years |
-| `CM_MISS_RATE_MAX` | 0.01 | below this measured miss rate, an unforecast factor stops widening later days' range (§2) |
-| `FORECAST_CONFIDENCE_HIGH_MAX_LEAD` / `_MEDIUM_MAX_LEAD` | 1 / 3 | cut-points of the confidence word (§2) |
+| `CM_LIKELY_WEIGHT` | **0.75** | owner-decided 2026-12-22 ("likely dates at half weight... 75%") |
+| `CM_REFERENT_SCHEME` | `same_month` (Janes et al. 2005); `cross_year` is a sensitivity analysis | owner-decided 2026-12-22 ("keep all four") |
+| `CM_CROSS_YEAR_YEARS` | 8 (the sensitivity design's window) | owner-decided 2026-12-22 |
+| `CM_MIN_EXPOSED_CASES` | 100 (power in §1.3) | owner-decided 2026-12-22 |
+| `CM_HOLDOUT_SHARE` | 0.2 | owner-decided 2026-12-22 |
+| `CM_MISS_RATE_MAX` | 0.01 (below this measured miss rate, an unforecast factor stops widening later days' range, §2) | owner-decided 2026-12-22 |
+| `FORECAST_CONFIDENCE_HIGH_MAX_LEAD` / `_MEDIUM_MAX_LEAD` | 1 / 3 | owner-decided 2026-12-22 |
+| Lapse rate | 6.5 °C/km (fixed rule) | owner-decided 2026-12-22 |
+| Multiplier cap | **from the data, never above 3.0** (fixed rule, below) | owner-decided 2026-12-22 |
+| Trainer read access to the fit's inputs | allowed (`grants_phase3.sql`) | owner-decided 2026-12-22 |
+| Block the nightly job from writing ERA5 history | yes: column-level grants plus the 0018 trigger (§4) | owner-decided 2026-12-22 |
+| Avalanche danger factor | not built; usable only with written permission, non-commercially | owner-decided 2026-12-22 |
+| Second confidence score | design it before relaunch (§2 proposal) | owner-decided 2026-12-22 |
+
+**The data cap.** Per family, the cap on the combined multiplier is the largest product of adopted
+multipliers over a combination of adopted factors that actually held together on at least one accident day
+(`data_caps`). 3.0 is only the hard upper bound.
+- A combination never seen on an accident day is cut to that cap, not extrapolated. This holds even if the
+  combination appears on referent days.
+- With nothing adopted the cap is 1.
+- It is stored per version (`cm_cap_rock_family`, `cm_cap_mountain`, CHECK 1–3) and applied to CM nightly.
+- The range's upper end is bounded only by 3.0, because it carries uncertainty rather than the point estimate.
 
 ### 1.7 What runs now vs after C3
 
@@ -289,8 +305,13 @@ merge, then `0017_map_hidden_routes`. It is applied in an owner session with `MI
 **Spend ledger.** `model.daily_runs` rows are never pruned (a few hundred a year). The monthly and daily
 Open-Meteo caps sum `units_spent` from them; a test holds the caps across the 14-day daily prune.
 
-**ERA5 guard (least privilege).** `scorer` has INSERT/UPDATE on `cell_daily_conditions` for forecast and
-stopgap rows. A `BEFORE INSERT OR UPDATE` trigger from 0018 refuses, for `current_user = 'scorer'` only:
+**ERA5 guard (least privilege; owner ruling 2026-12-22).** At grant level, `scorer` has SELECT on
+`cell_daily_conditions`, and column-level INSERT and UPDATE on exactly the columns the upsert writes:
+- no UPDATE of the key columns;
+- none of the alert, AQI, SWE or snow-depth columns other jobs own;
+- no DELETE or TRUNCATE.
+
+Grants cannot distinguish an ERA5 row from a forecast row, so the row-level part is the trigger below. A `BEFORE INSERT OR UPDATE` trigger from 0018 refuses, for `current_user = 'scorer'` only:
 - any row that is not `forecast` or `stopgap` with source `open_meteo_forecast`;
 - any update of an ERA5 row.
 

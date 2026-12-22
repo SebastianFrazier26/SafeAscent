@@ -63,7 +63,7 @@ def test_reader_builds_standard_strata_with_lapse_and_calendar_doy():
         # Same weekday, same month and year: 3 or 4 referents; the case day is the only wet one.
         assert all(s.X.shape[0] in (4, 5) for s in strata)
         assert all(s.X[0, 0] == 1.0 and s.X[1:, 0].sum() == 0 for s in strata)
-        assert [s.weight for s in strata] == [1.0, 1.0, 0.5]
+        assert [s.weight for s in strata] == [1.0, 1.0, 0.75]  # owner ruling 2026-12-22: likely dates at 0.75
         assert all(s.X.shape[0] > 10 for s in ds.sensitivity["referents_cross_year"]["rock_family"])
 
 
@@ -72,7 +72,7 @@ def test_write_estimate_activate_and_refusal_rolls_back():
         FactorResult("wet_rock", "rock_family", float(np.log(1.6)), 0.1, 0.0001, 1400, 220, beta_exact_only=0.4,
                      p_holm=0.001, adopted=True, reason="adopted"),
         FactorResult("wind", "rock_family", 0.05, 0.1, 0.6, 1400, 180, p_holm=1.0, reason="not significant")],
-        validation={"rock_family": {"holdout_passed": True}})
+        validation={"rock_family": {"holdout_passed": True}}, caps={"rock_family": 1.6, "mountain": 1.0})
     with migrated_db(seed_sql=SEED + scores_seed_sql("active")) as name:
         async def write(conn):
             for v in ("cm-a", "cm-b"):
@@ -80,8 +80,9 @@ def test_write_estimate_activate_and_refusal_rolls_back():
             await activate(conn, "cm-a")
             return await load_active(conn)
 
-        version, adopted = run_on_conn(name, write)
+        version, adopted, caps = run_on_conn(name, write)
         assert version == "cm-a" and set(adopted) == {("wet_rock", "rock_family")}
+        assert caps == {"rock_family": pytest.approx(1.6), "mountain": 1.0}
         assert adopted[("wet_rock", "rock_family")].multiplier == pytest.approx(1.6)
 
         async def refuse(conn):
@@ -100,7 +101,7 @@ def test_write_estimate_activate_and_refusal_rolls_back():
         assert fetch(name, "SELECT version, status FROM model.condition_models ORDER BY version") == \
             [("cm-a", "retired"), ("cm-b", "active")]
         assert fetch(name, "SELECT definitions->'config'->>'likely_weight' FROM model.condition_models "
-                           "WHERE version = 'cm-b'") == [("0.5",)]
+                           "WHERE version = 'cm-b'") == [("0.75",)]
 
 
 def test_calibration_compares_forecast_and_era5_frequencies():

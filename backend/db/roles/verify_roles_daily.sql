@@ -11,7 +11,6 @@ SELECT t, 'SELECT' FROM unnest(ARRAY['model.registry', 'model.route_scores', 'mo
   'model.condition_factors', 'public.cell_climatology', 'public.cell_daily_conditions', 'public.forecast_cell_extras',
   'model.daily_runs', 'model.route_daily_scores', 'model.route_weekly_scores']) AS t;
 INSERT INTO scorer_privs VALUES
-  ('public.cell_daily_conditions', 'INSERT'), ('public.cell_daily_conditions', 'UPDATE'),
   ('public.forecast_cell_extras', 'INSERT'), ('public.forecast_cell_extras', 'UPDATE'),
   ('public.forecast_cell_extras', 'DELETE'),
   ('model.daily_runs', 'INSERT'), ('model.daily_runs', 'UPDATE'), ('model.daily_runs', 'DELETE'),
@@ -24,6 +23,16 @@ INSERT INTO scorer_cols VALUES
   ('public.route_static_features', 'elevation_m'), ('public.feature_points', 'point_key'),
   ('public.feature_points', 'tz'), ('public.cell_climate_normals', 'grid_bucket'),
   ('public.cell_climate_normals', 'month'), ('public.cell_climate_normals', 'ref_elevation_m');
+
+-- cell_daily_conditions writes are column-level only (owner ruling 2026-12-22, grants_daily_scores.sql).
+CREATE TEMP TABLE scorer_write_cols (priv text, col text);
+INSERT INTO scorer_write_cols
+SELECT 'INSERT', c FROM unnest(ARRAY['grid_bucket', 'tz', 'date', 'tmax', 'tmin', 'precip_mm', 'snowfall_cm',
+  'wind_max_ms', 'gust_max_ms', 'freeze_thaw', 'record_kind', 'is_forecast', 'model', 'source', 'fetched_at',
+  'run_id']) AS c
+UNION ALL
+SELECT 'UPDATE', c FROM unnest(ARRAY['tmax', 'tmin', 'precip_mm', 'snowfall_cm', 'wind_max_ms', 'gust_max_ms',
+  'freeze_thaw', 'record_kind', 'is_forecast', 'model', 'source', 'fetched_at', 'run_id']) AS c;
 
 CREATE TEMP TABLE rels AS
 SELECT c.oid, n.nspname || '.' || c.relname AS tbl, n.nspname AS schema, c.relkind
@@ -80,7 +89,15 @@ INSERT INTO role_checks
 SELECT 'scorer has no column-level write on ' || r.tbl,
        NOT EXISTS (SELECT 1 FROM pg_attribute a CROSS JOIN LATERAL aclexplode(a.attacl) x
                    WHERE a.attrelid = r.oid AND x.grantee = to_regrole('scorer') AND x.privilege_type <> 'SELECT')
-FROM rels r WHERE r.relkind <> 'S';
+FROM rels r WHERE r.relkind <> 'S' AND r.tbl <> 'public.cell_daily_conditions';
+-- Exactly the listed columns, for each write privilege, on cell_daily_conditions (no key column on UPDATE).
+INSERT INTO role_checks
+SELECT 'scorer ' || p.priv || ' columns on cell_daily_conditions match the allowlist',
+       bool_and(has_column_privilege('scorer', 'public.cell_daily_conditions'::regclass, a.attname, p.priv)
+                = EXISTS (SELECT 1 FROM scorer_write_cols w WHERE w.priv = p.priv AND w.col = a.attname))
+FROM unnest(ARRAY['INSERT', 'UPDATE', 'REFERENCES']) AS p(priv)
+JOIN pg_attribute a ON a.attrelid = 'public.cell_daily_conditions'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+GROUP BY p.priv;
 
 INSERT INTO role_checks
 SELECT 'scorer has nothing on sequence ' || tbl,

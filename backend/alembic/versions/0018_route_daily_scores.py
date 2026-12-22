@@ -126,7 +126,13 @@ def upgrade() -> None:
         sa.Column("min_exposed_cases", sa.Integer(), nullable=False),
         sa.Column("definitions", postgresql.JSONB(), nullable=False),
         sa.Column("validation", postgresql.JSONB(), nullable=False),
+        # Owner ruling 2026-12-22: the cap is taken from the data per family (the largest combined multiplier
+        # seen on an accident day), 3.0 only the hard upper bound; 1 when nothing is adopted.
+        sa.Column("cm_cap_rock_family", sa.Double(), server_default=sa.text("1"), nullable=False),
+        sa.Column("cm_cap_mountain", sa.Double(), server_default=sa.text("1"), nullable=False),
         sa.CheckConstraint(f"status IN {MODEL_STATUSES}", name="condition_models_status_check"),
+        sa.CheckConstraint("cm_cap_rock_family BETWEEN 1 AND 3 AND cm_cap_mountain BETWEEN 1 AND 3",
+                           name="condition_models_cap_check"),
         sa.CheckConstraint("likely_weight >= 0 AND likely_weight <= 1", name="condition_models_weight_check"),
         sa.CheckConstraint("(status = 'active') = (activated_at IS NOT NULL) OR status = 'retired'",
                            name="condition_models_activated_check"),

@@ -51,15 +51,16 @@ CLIM_SQL = text(
 LAST_ERA5_SQL = text("SELECT max(date) FROM cell_daily_conditions WHERE record_kind = 'era5'")
 INSERT_MODEL_SQL = text(
     "INSERT INTO model.condition_models (version, status, data_hash, n_cases, n_cases_likely, likely_weight, alpha, "
-    "min_exposed_cases, definitions, validation) VALUES (:version, 'candidate', :hash, :n, :n_likely, :w, :alpha, "
-    ":min_exposed, CAST(:defs AS jsonb), CAST(:val AS jsonb))")
+    "min_exposed_cases, definitions, validation, cm_cap_rock_family, cm_cap_mountain) VALUES (:version, 'candidate', "
+    ":hash, :n, :n_likely, :w, :alpha, :min_exposed, CAST(:defs AS jsonb), CAST(:val AS jsonb), :cap_rock, :cap_mtn)")
 INSERT_FACTOR_SQL = text(
     "INSERT INTO model.condition_factors (version, factor, family, beta, se, rr, ci_lo, ci_hi, p_value, p_holm, "
     "beta_exact_only, n_strata, n_exposed_cases, adopted, multiplier, reason) VALUES (:version, :factor, :family, "
     ":beta, :se, :rr, :ci_lo, :ci_hi, :p_value, :p_holm, :beta_exact_only, :n_strata, :n_exposed_cases, :adopted, "
     ":multiplier, :reason)")
 ACTIVE_FACTORS_SQL = text(
-    "SELECT m.version, f.factor, f.family, f.multiplier, f.ci_lo, f.ci_hi FROM model.condition_models m "
+    "SELECT m.version, f.factor, f.family, f.multiplier, f.ci_lo, f.ci_hi, m.cm_cap_rock_family, m.cm_cap_mountain "
+    "FROM model.condition_models m "
     "LEFT JOIN model.condition_factors f ON f.version = m.version AND f.adopted WHERE m.status = 'active'")
 RETIRE_SQL = text("UPDATE model.condition_models SET status = 'retired' WHERE status = 'active'")
 ACTIVATE_SQL = text("UPDATE model.condition_models SET status = 'active', activated_at = now() "
@@ -151,7 +152,8 @@ async def write_estimate(conn: AsyncConnection, version: str, est: ConditionsEst
     await conn.execute(INSERT_MODEL_SQL, {
         "version": version, "hash": hash_, "n": n, "n_likely": n_likely, "w": config.likely_weight,
         "alpha": config.alpha, "min_exposed": config.min_exposed_cases, "defs": json.dumps(defs),
-        "val": json.dumps(est.validation, default=str)})
+        "val": json.dumps(est.validation, default=str), "cap_rock": est.caps["rock_family"],
+        "cap_mtn": est.caps["mountain"]})
     for f in est.factors:
         lo, hi = f.ci
         await conn.execute(INSERT_FACTOR_SQL, {
@@ -161,16 +163,19 @@ async def write_estimate(conn: AsyncConnection, version: str, est: ConditionsEst
             "multiplier": f.multiplier, "reason": f.reason})
 
 
-async def load_active(conn: AsyncConnection) -> tuple[str | None, dict[tuple[str, Family], Adopted]]:
-    """(active version or None, its adopted factors). An active version that adopted nothing gives {}: CM = 1."""
+async def load_active(conn: AsyncConnection) -> tuple[str | None, dict[tuple[str, Family], Adopted], dict[Family, float]]:
+    """(active version or None, its adopted factors, its per-family data caps). An active version that adopted
+    nothing gives {} and caps of 1: CM = 1."""
     version: str | None = None
     adopted: dict[tuple[str, Family], Adopted] = {}
-    for v, factor, family, mult, lo, hi in (await conn.execute(ACTIVE_FACTORS_SQL)).all():
+    caps: dict[Family, float] = {"rock_family": 1.0, "mountain": 1.0}
+    for v, factor, family, mult, lo, hi, cap_rock, cap_mtn in (await conn.execute(ACTIVE_FACTORS_SQL)).all():
         version = str(v)
+        caps = {"rock_family": float(cap_rock), "mountain": float(cap_mtn)}
         if factor is not None:
             fam: Family = "mountain" if family == "mountain" else "rock_family"
             adopted[(str(factor), fam)] = Adopted(float(mult), float(lo), float(hi))
-    return version, adopted
+    return version, adopted, caps
 
 
 async def activate(conn: AsyncConnection, version: str) -> None:

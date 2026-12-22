@@ -33,6 +33,8 @@ LAPSE_C_PER_M: Final = 0.0065
 # ETCCDI wet-day definition (daily precipitation >= 1 mm) and WMO measurable snowfall.
 WET_DAY_MM: Final = 1.0
 MEASURABLE_SNOW_CM: Final = 1.0
+# Owner ruling 2026-12-22: the cap on the combined multiplier comes from the data (data_caps: the largest
+# relative risk of a factor combination seen on an accident day), and 3.0 is only the hard upper bound.
 CM_MAX: Final = 3.0
 ALPHA: Final = 0.05
 Z975: Final = 1.959963984540054
@@ -44,7 +46,7 @@ class ConditionsConfig:
     """Every value here is an OWNER DECISION listed in the spec (§1.6); app.config carries the settings that
     set them, and the defaults below are the values the spec states. None of them sets a multiplier."""
 
-    likely_weight: float = 0.5
+    likely_weight: float = 0.75
     referent_scheme: ReferentScheme = "same_month"
     cross_year_years: int = 8
     # The Phase 3 spec's v2.3 gate ("at least 100 exposed cases per replaced rule"); power in spec §1.3.
@@ -378,6 +380,7 @@ class FactorResult:
 class ConditionsEstimate:
     factors: list[FactorResult]
     validation: dict[str, object] = field(default_factory=dict)
+    caps: dict[Family, float] = field(default_factory=lambda: {"rock_family": 1.0, "mountain": 1.0})
 
     def adopted(self) -> dict[tuple[str, Family], float]:
         return {(f.factor, f.family): m for f in self.factors if (m := f.multiplier) is not None}
@@ -528,7 +531,31 @@ def estimate(strata: dict[Family, list[Stratum]], *, config: ConditionsConfig = 
                 for target in results:
                     if target.factor == r.factor and target.family == fam:
                         target.sensitivity[name] = r.beta
-    return ConditionsEstimate(results, validation)
+    est = ConditionsEstimate(results, validation)
+    est.caps = data_caps(strata, est)
+    return est
+
+
+def data_caps(strata: dict[Family, list[Stratum]], est: ConditionsEstimate) -> dict[Family, float]:
+    """Per family, the largest combined multiplier the data support: the product of the adopted multipliers
+    over each combination of adopted factors that actually held together on at least one accident day, the
+    maximum over those days, never above CM_MAX. A combination never seen on an accident day is not
+    extrapolated to (its product is cut to this cap). With nothing adopted the cap is 1."""
+    adopted = est.adopted()
+    caps: dict[Family, float] = {"rock_family": 1.0, "mountain": 1.0}
+    for fam, ss in strata.items():
+        cols = [(j, adopted[(f.name, fam)]) for j, f in enumerate(factors_for(fam)) if (f.name, fam) in adopted]
+        if not cols:
+            continue
+        best = 1.0
+        for st in ss:
+            prod = 1.0
+            for j, m in cols:
+                if st.X[0, j] > 0:
+                    prod *= m
+            best = max(best, prod)
+        caps[fam] = min(CM_MAX, best)
+    return caps
 
 
 def definitions() -> dict[str, object]:
@@ -559,13 +586,14 @@ class Adopted:
 def cm_for(adopted: dict[tuple[str, Family], Adopted], group: str, ind: Sequence[bool | None],
            factors: Sequence[FactorDef], *, lead: int,
            miss_rate: Callable[[str, int], float | None] = lambda f, lead: None,
-           miss_rate_max: float = 0.01) -> tuple[float, float, float, int]:
+           miss_rate_max: float = 0.01, cap: float = CM_MAX) -> tuple[float, float, float, int]:
     """(CM, CM_lo, CM_hi, mask) for one route-day from the adopted factors only. A factor that holds
     multiplies CM by its fitted relative risk and the range by its 95% CI. A factor that does not hold, or
     whose inputs are missing, cannot raise CM (unknown is not exposure) but can raise CM_hi: on day 0 the
     forecast is taken as the day, on later days a factor the forecast does not show may still happen, so
     its upper bound joins CM_hi unless a measured miss rate for that lead day is below `miss_rate_max` (an
-    owner decision, default 1%; from the forecast-vs-ERA5 comparison). Everything is capped at CM_MAX."""
+    owner decision, default 1%; from the forecast-vs-ERA5 comparison). CM is capped at the family's data cap
+    (`cap`, from data_caps, never above CM_MAX); the range's upper end only at CM_MAX."""
     fam = FAMILY_OF[group]
     cm = lo = hi = 1.0
     mask = 0
@@ -583,7 +611,7 @@ def cm_for(adopted: dict[tuple[str, Family], Adopted], group: str, ind: Sequence
             r = miss_rate(f.name, lead) if x is not None else None
             if r is None or r >= miss_rate_max:
                 hi *= max(a.ci_hi, a.multiplier)
-    cm = min(cm, CM_MAX)
+    cm = min(cm, cap, CM_MAX)
     return cm, min(lo, cm), max(min(hi, CM_MAX), cm), mask
 
 

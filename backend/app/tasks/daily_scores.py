@@ -27,7 +27,7 @@ from app.celery_app import celery_app
 from app.config import settings
 from app.db.ssl import connect_args_for
 from app.healthchecks import ping
-from app.ml.conditions_model import (FAMILY_OF, Adopted, DayValues, Family, calendar_doy, cm_for, factors_for,
+from app.ml.conditions_model import (CM_MAX, FAMILY_OF, Adopted, DayValues, Family, calendar_doy, cm_for, factors_for,
                                      indicators)
 from app.ml.conditions_store import load_active
 from app.ml.daily import CM_SOURCE_CODES, N_DAYS, DayInputs, score_day
@@ -185,7 +185,7 @@ def day_values(weather: Weather, clim: Clim, cell: tuple[int, str], day: date) -
 
 def day_inputs(routes: Sequence[RouteRow], weather: Weather, clim: Clim, elev: Elev, ok: set[tuple[int, str]],
                day: date, lead: int, *, rules_enabled: bool, adopted: dict[tuple[str, Family], Adopted] | None,
-               miss_rate_max: float = 0.01) -> DayInputs:
+               miss_rate_max: float = 0.01, caps: dict[Family, float] | None = None) -> DayInputs:
     todays = [r for r in routes if r.month == day.month]
     n = len(todays)
     cm, lo, hi = np.ones(n), np.ones(n), np.ones(n)
@@ -205,9 +205,11 @@ def day_inputs(routes: Sequence[RouteRow], weather: Weather, clim: Clim, elev: E
             continue
         cell_elev = elev.get((r.cell[0], day.month))
         delta = r.elevation_m - cell_elev if r.elevation_m is not None and cell_elev is not None else 0.0
-        fl = facs[FAMILY_OF[r.group]]
+        fam = FAMILY_OF[r.group]
+        fl = facs[fam]
         cm[i], lo[i], hi[i], mask[i] = cm_for(adopted, r.group, indicators(v, r.group, delta, r.sandstone, fl), fl,
-                                              lead=lead, miss_rate_max=miss_rate_max)
+                                              lead=lead, miss_rate_max=miss_rate_max,
+                                              cap=(caps or {}).get(fam, CM_MAX))
         source[i] = CM_SOURCE_CODES["rules"]
     return DayInputs(
         route_id=np.array([r.route_id for r in todays], dtype=np.int64),
@@ -276,7 +278,7 @@ async def _run_locked(engine: AsyncEngine, clients: Clients, *, d0: date, rules_
         version = (await conn.execute(ACTIVE_SQL)).scalar_one_or_none()
         if version is None:
             return {"ok": False, "reason": "no_active_version"}
-        cm_version, adopted_map = await load_active(conn)
+        cm_version, adopted_map, cm_caps = await load_active(conn)
         adopted = adopted_map if cm_version is not None else None
         routes = await read_routes(conn, str(version), d0)
         cells = cells_of(routes)
@@ -314,7 +316,7 @@ async def _run_locked(engine: AsyncEngine, clients: Clients, *, d0: date, rules_
         for lead, day in enumerate(days_for(d0)):
             rows += await insert_day(conn, run_id, day, lead, day_inputs(
                 routes, weather, clim, elev, outcome.ok, day, lead, rules_enabled=rules_enabled, adopted=adopted,
-                miss_rate_max=settings.CM_MISS_RATE_MAX))
+                miss_rate_max=settings.CM_MISS_RATE_MAX, caps=cm_caps))
 
     publish = rows > 0 and (share >= MIN_CELL_SHARE or not rules_enabled or not adopted)
     reasons: defaultdict[str, int] = defaultdict(int)

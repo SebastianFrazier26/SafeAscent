@@ -37,8 +37,8 @@ SELECT {BUCKET}, d, 30, -5, 5, 20, 30, 1991, 2020, 'test' FROM generate_series(1
 # A fitted, active conditions model that adopted wet rock (as the estimator would write it).
 CONDITIONS = """
 INSERT INTO model.condition_models (version, status, activated_at, data_hash, n_cases, n_cases_likely, likely_weight,
-  alpha, min_exposed_cases, definitions, validation)
-VALUES ('cm-test', 'active', now(), 'h', 1500, 150, 0.5, 0.05, 100, '{}', '{}');
+  alpha, min_exposed_cases, definitions, validation, cm_cap_rock_family, cm_cap_mountain)
+VALUES ('cm-test', 'active', now(), 'h', 1500, 150, 0.75, 0.05, 100, '{}', '{}', 1.5, 1);
 INSERT INTO model.condition_factors (version, factor, family, beta, se, rr, ci_lo, ci_hi, p_value, p_holm,
   beta_exact_only, n_strata, n_exposed_cases, adopted, multiplier, reason) VALUES
   ('cm-test', 'wet_rock', 'rock_family', 0.405, 0.1, 1.5, 1.2, 1.9, 0.0001, 0.001, 0.4, 1400, 220, true, 1.5,
@@ -164,8 +164,8 @@ def test_lapse_uses_the_training_elevation_reference():
     # cell_climate_normals.ref_elevation_m, as in training, not the forecast response's 2100 m.
     seed = (_seed() + CLIMATOLOGY + """
 INSERT INTO model.condition_models (version, status, activated_at, data_hash, n_cases, n_cases_likely, likely_weight,
-  alpha, min_exposed_cases, definitions, validation)
-VALUES ('cm-m', 'active', now(), 'h', 1500, 150, 0.5, 0.05, 100, '{}', '{}');
+  alpha, min_exposed_cases, definitions, validation, cm_cap_rock_family, cm_cap_mountain)
+VALUES ('cm-m', 'active', now(), 'h', 1500, 150, 0.75, 0.05, 100, '{}', '{}', 1, 1.4);
 INSERT INTO model.condition_factors (version, factor, family, rr, ci_lo, ci_hi, n_strata, n_exposed_cases, adopted,
   multiplier, reason) VALUES ('cm-m', 'freeze_thaw', 'mountain', 1.4, 1.2, 1.7, 900, 150, true, 1.4, 'adopted');
 UPDATE canonical_routes SET type_group = 'alpine';
@@ -192,6 +192,17 @@ UPDATE route_static_features SET elevation_m = CASE route_id WHEN 900000001 THEN
         assert _run(name, cold_client())["ok"]
         assert fetch(name, "SELECT route_id, cm FROM model.route_daily_scores WHERE lead_day = 0 ORDER BY 1") == \
             [(900000001, 1.0), (900000002, pytest.approx(1.4))]
+
+
+def test_data_cap_from_the_active_model_bounds_cm():
+    # The same wet day, with the active model's rock cap lowered to 1.2: CM stops at the data cap.
+    with migrated_db(seed_sql=_seed_fitted() + "UPDATE model.condition_models SET cm_cap_rock_family = 1.2;") as name:
+        wet = D0 + timedelta(days=2)
+        assert _run(name, _client(wet_day=wet))["ok"]
+        assert fetch(name, f"SELECT DISTINCT cm FROM model.route_daily_scores WHERE score_date = '{wet}'") == \
+            [(pytest.approx(1.2),)]
+        with pytest.raises(asyncpg.CheckViolationError):
+            run_sql(name, "UPDATE model.condition_models SET cm_cap_mountain = 3.5")
 
 
 def test_no_active_conditions_model_keeps_cm_one():
