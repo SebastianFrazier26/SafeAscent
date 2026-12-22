@@ -289,9 +289,9 @@ export const fetchNearbyAccidents = async (
   return body.data;
 };
 
-export const healthCheck = async (): Promise<boolean> => {
+export const healthCheck = async (signal?: AbortSignal): Promise<boolean> => {
   try {
-    const response = await api.get('/health');
+    const response = await api.get('/health', { signal });
     return response.status === 200;
   } catch {
     return false;

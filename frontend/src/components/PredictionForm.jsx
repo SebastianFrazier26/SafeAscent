@@ -30,55 +30,66 @@ export default function PredictionForm({ onRouteSelect }) {
   const [routeOptions, setRouteOptions] = useState([]);
   const [loadingRoutes, setLoadingRoutes] = useState(false);
   const [selectedRoute, setSelectedRoute] = useState(null);
+  const [searchError, setSearchError] = useState(null);
 
   // Fetch route and mountain suggestions when user types
   useEffect(() => {
     if (!routeSearch || routeSearch.length < 2) {
       setRouteOptions([]);
+      setLoadingRoutes(false);
       return;
     }
+
+    // Each keystroke aborts the previous search, so a slow earlier response can never
+    // overwrite the options for what is typed now.
+    const controller = new AbortController();
+    const fetchJson = async (url) => {
+      const response = await fetch(url, { signal: controller.signal });
+      if (!response.ok) throw new Error(`Search failed: HTTP ${response.status}`);
+      return response.json();
+    };
 
     const fetchOptions = async () => {
       setLoadingRoutes(true);
       try {
-        // Fetch both MP routes and locations in parallel
-        const [routesResponse, locationsResponse] = await Promise.all([
-          fetch(`${API_BASE_URL}/mp-routes?search=${encodeURIComponent(routeSearch)}&limit=8`),
-          fetch(`${API_BASE_URL}/locations?search=${encodeURIComponent(routeSearch)}&limit=5`)
+        const query = encodeURIComponent(routeSearch);
+        const [routesData, locationsData] = await Promise.all([
+          fetchJson(`${API_BASE_URL}/mp-routes?search=${query}&limit=8`),
+          fetchJson(`${API_BASE_URL}/locations?search=${query}&limit=5`),
         ]);
 
-        const routesData = await routesResponse.json();
-        const locationsData = await locationsResponse.json();
-
-        // Combine results - locations first (marked as resultType: 'location'), then routes
+        // Locations first; resultType keeps a search hit's kind apart from a route's climbing type.
         const locations = (locationsData.data || []).map(loc => ({
           ...loc,
-          resultType: 'location',  // Use resultType to distinguish result type
+          resultType: 'location',
           route_count: loc.route_count || 0,
-          // Map mp_id to mountain_id for backwards compatibility
           mountain_id: loc.mp_id
         }));
 
         const routes = (routesData.data || []).map(r => ({
           ...r,
-          resultType: 'route',  // Use resultType to distinguish from route's actual climbing type
-          routeType: r.type,    // Preserve the actual route type (Ice, Trad, Sport, etc.)
-          // Map mp_route_id to route_id for backwards compatibility
+          resultType: 'route',
+          routeType: r.type,
           route_id: r.mp_route_id
         }));
 
         setRouteOptions([...locations, ...routes]);
+        setSearchError(null);
       } catch (err) {
+        if (controller.signal.aborted) return;
         console.error('Error fetching options:', err);
         setRouteOptions([]);
+        setSearchError('Search is unavailable right now. Try again in a moment.');
       } finally {
-        setLoadingRoutes(false);
+        if (!controller.signal.aborted) setLoadingRoutes(false);
       }
     };
 
-    // Debounce the search
     const timeout = setTimeout(fetchOptions, 300);
-    return () => clearTimeout(timeout);
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
   }, [routeSearch]);
 
   const handleRouteSelect = (event, value) => {
@@ -108,10 +119,11 @@ export default function PredictionForm({ onRouteSelect }) {
         <Box component="form" onSubmit={handleSubmit}>
           {/* Route Search */}
           <Box sx={{ mb: 3 }}>
-            <Typography variant="subtitle1" fontWeight={500} gutterBottom>
+            <Typography variant="subtitle1" component="label" htmlFor="route-search" fontWeight={500} gutterBottom sx={{ display: 'block' }}>
               Route Name
             </Typography>
             <Autocomplete
+              id="route-search"
               value={selectedRoute}
               onChange={handleRouteSelect}
               inputValue={routeSearch}
@@ -173,7 +185,9 @@ export default function PredictionForm({ onRouteSelect }) {
                   </Box>
                 </Box>
               )}
-              noOptionsText={routeSearch.length < 2 ? 'Type to search routes or locations...' : 'No results found'}
+              noOptionsText={
+                routeSearch.length < 2 ? 'Type to search routes or locations...' : searchError ?? 'No results found'
+              }
             />
             <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: 'block' }}>
               Search by route name or climbing area (case-insensitive) • Click route markers for details

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Frontend: honest status, retry, collapsible legend, accessibility - 2026-12-22
+
+- The header dot follows `GET /api/v1/health` (`useApiHealth`: polled every 60 s while the tab is visible, re-checked on focus and when the network returns): "Live", "Offline" or "Connecting". It was always green.
+- A failed route load shows a retry button (`role="alert"`); the loading indicator sits beside the legend instead of hidden under it.
+- The legend is collapsible (`aria-expanded`), at most 280 px wide, starts collapsed below the `md` breakpoint, and scrolls instead of covering the map controls.
+- Route search aborts the superseded request on each keystroke, checks the HTTP status and says when search is unavailable; the input has a real label.
+- `<main>` landmark and heading order (h1, then h2s). Local Lighthouse accessibility 98 -> 100.
+
 ### Frontend: the map no longer re-renders the page on every frame - 2026-12-22
 
 - The map is uncontrolled (`initialViewState`); it was controlled through `onMove`, which re-rendered the whole `MapView` on every animation frame of a pan or zoom. The view is kept once per gesture (`onMoveEnd`) so a season switch, which remounts the map for its style, still keeps it.

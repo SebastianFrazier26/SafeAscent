@@ -8,7 +8,7 @@ import { lazy, Suspense, useState, useRef, useCallback, useEffect, useMemo } fro
 import { Map as MapGL, NavigationControl, ScaleControl, Source, Layer, Popup } from 'react-map-gl';
 import {
   Backdrop, Box, Paper, Typography, CircularProgress, Dialog, DialogTitle,
-  DialogContent, DialogActions, Button, Chip, Divider, ToggleButtonGroup, ToggleButton
+  DialogContent, DialogActions, Button, Chip, Divider, ToggleButtonGroup, ToggleButton, useMediaQuery
 } from '@mui/material';
 import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
@@ -107,8 +107,10 @@ export default function MapView({ selectedRouteForZoom }) {
       mp_route_id: selectedRoute.properties.mp_route_id,
     } : null), [selectedRoute, okSafety, insufficientSafety]);
 
-  // Track safety score loading progress (now just for display, bulk fetch is fast)
-  const [safetyLoadingProgress, setSafetyLoadingProgress] = useState({ loaded: 0, total: 0, isLoading: false });
+  const [routesReloadKey, setRoutesReloadKey] = useState(0);
+  const retryRoutes = useCallback(() => setRoutesReloadKey((k) => k + 1), []);
+  // Read once at mount: the legend's open state is the user's after that.
+  const legendStartsOpen = useMediaQuery((theme) => theme.breakpoints.up('md'), { noSsr: true });
 
   // Map view mode: 'clusters' (navigation) or 'risk' (risk coverage overlay)
   const [mapViewMode, setMapViewMode] = useState('clusters');
@@ -185,7 +187,6 @@ export default function MapView({ selectedRouteForZoom }) {
         // Clear old routes immediately to force clean re-render on season change
         setRoutes(null);
         setLoading(true);
-        setSafetyLoadingProgress({ loaded: 0, total: 0, isLoading: true });
 
         // Format date for API
         const dateStr = format(selectedDate, 'yyyy-MM-dd');
@@ -221,14 +222,12 @@ export default function MapView({ selectedRouteForZoom }) {
 
         // Convert to GeoJSON format with auto-spacing for overlapping routes
         const features = [];
-        let routesWithSafety = 0;
 
         coordMap.forEach((routesAtLocation, _coordKey) => {
           if (routesAtLocation.length === 1) {
             // Single route - use original coordinates
             const route = routesAtLocation[0];
             const safetyProps = routeSafetyProps(route.safety);
-            if (safetyProps.data_status !== null) routesWithSafety++;
 
             features.push({
               type: 'Feature',
@@ -270,7 +269,6 @@ export default function MapView({ selectedRouteForZoom }) {
               const offsetLat = startLat + row * baseOffset;
 
               const safetyProps = routeSafetyProps(route.safety);
-              if (safetyProps.data_status !== null) routesWithSafety++;
 
               features.push({
                 type: 'Feature',
@@ -299,18 +297,16 @@ export default function MapView({ selectedRouteForZoom }) {
 
         setRoutes(geojson);
         setError(null);
-        setSafetyLoadingProgress({ loaded: routesWithSafety, total: features.length, isLoading: false });
       } catch (err) {
         console.error('Error fetching routes:', err);
         setError(err.message);
-        setSafetyLoadingProgress({ loaded: 0, total: 0, isLoading: false });
       } finally {
         setLoading(false);
       }
     };
 
     fetchRoutesWithSafety();
-  }, [seasonFilter, selectedDate]); // Re-fetch when season or date changes
+  }, [seasonFilter, selectedDate, routesReloadKey]);
 
   /**
    * Helper: Check if a route type is ice/mixed (winter season)
@@ -632,82 +628,30 @@ export default function MapView({ selectedRouteForZoom }) {
           </Typography>
         </Paper>
 
-        {/* Safety Score Loading Progress */}
-        {safetyLoadingProgress.isLoading && (
-          <Paper
-            elevation={3}
-            sx={{
-              position: 'absolute',
-              top: 290,  // Moved further down to avoid overlap
-              left: 16,
-              p: 1.25,  // More compact
-              zIndex: 1,
-              bgcolor: 'info.50',
-              borderRadius: 2,
-              border: 1,
-              borderColor: 'info.200',
-              maxWidth: 240,
-            }}
-          >
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
-              <CircularProgress size={16} thickness={5} />
-              <Typography variant="body2" fontWeight={600} sx={{ fontSize: '0.85rem' }}>
-                Loading Safety Data
-              </Typography>
-            </Box>
-            {safetyLoadingProgress.total > 0 ? (
-              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5, fontSize: '0.7rem' }}>
-                {safetyLoadingProgress.loaded} / {safetyLoadingProgress.total} routes
-                ({Math.round((safetyLoadingProgress.loaded / safetyLoadingProgress.total) * 100)}%)
-              </Typography>
-            ) : (
-              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5, fontSize: '0.7rem' }}>
-                Fetching routes...
-              </Typography>
-            )}
-            <Box sx={{
-              width: '100%',
-              height: 4,
-              bgcolor: 'grey.200',
-              borderRadius: 1,
-              overflow: 'hidden',
-              mb: 0.5,
-            }}>
-              <Box sx={{
-                width: safetyLoadingProgress.total > 0
-                  ? `${(safetyLoadingProgress.loaded / safetyLoadingProgress.total) * 100}%`
-                  : '10%',
-                height: '100%',
-                bgcolor: 'info.main',
-                transition: 'width 0.3s ease',
-              }} />
-            </Box>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontSize: '0.65rem', lineHeight: 1.25 }}>
-              💡 Colors appear as data loads
-            </Typography>
-          </Paper>
-        )}
-
-        {/* Note: Main loading indicator removed - map shows its own loading state */}
-
-        {/* Error message */}
         {error && (
           <Paper
+            role="alert"
             elevation={3}
             sx={{
               position: 'absolute',
               top: 16,
               left: '50%',
               transform: 'translateX(-50%)',
-              px: 3,
-              py: 2,
+              zIndex: 2,
+              px: 2,
+              py: 1,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1.5,
+              maxWidth: 'calc(100% - 32px)',
               bgcolor: 'error.light',
               color: 'error.contrastText',
             }}
           >
-            <Typography variant="body2">
-              ⚠️ Error loading routes: {error}
-            </Typography>
+            <Typography variant="body2">Couldn&apos;t load routes: {error}</Typography>
+            <Button size="small" variant="outlined" color="inherit" onClick={retryRoutes} disabled={loading} sx={{ flexShrink: 0 }}>
+              Retry
+            </Button>
           </Paper>
         )}
 
@@ -733,7 +677,32 @@ export default function MapView({ selectedRouteForZoom }) {
           </Paper>
         )}
 
-        <RiskLegend />
+        <Box
+          sx={{
+            position: 'absolute',
+            // Starts below the date/view panel so an open legend scrolls instead of covering it.
+            top: 340,
+            bottom: 40,
+            left: 16,
+            right: { xs: 16, sm: 'auto' },
+            zIndex: 1,
+            display: 'flex',
+            alignItems: 'flex-end',
+            gap: 1,
+            pointerEvents: 'none',
+            '& > *': { pointerEvents: 'auto' },
+          }}
+        >
+          <RiskLegend defaultExpanded={legendStartsOpen} />
+          {loading && (
+            <Paper role="status" elevation={3} sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 1, borderRadius: 2 }}>
+              <CircularProgress size={16} thickness={5} aria-hidden />
+              <Typography variant="body2" fontWeight={600} sx={{ fontSize: '0.85rem' }}>
+                Loading routes…
+              </Typography>
+            </Paper>
+          )}
+        </Box>
 
         {/* Mapbox attribution (required) */}
         <Paper
