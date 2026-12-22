@@ -10,7 +10,8 @@ import numpy as np
 import pytest
 
 from app.ml.conditions_model import (CM_MAX, FACTORS, FACTOR_BITS, LAPSE_C_PER_M, Adopted, Case, ConditionsConfig,
-                                     DayValues, Stratum, build_strata, calendar_doy, cm_for, estimate, factors_for,
+                                     DayValues, FactorResult, Stratum, build_strata, calendar_doy, cm_for, estimate,
+                                     factors_for,
                                      fired, fit_clogit, fit_family, holm, indicators, referent_days, split_years)
 from app.ml.daily import CM_SOURCE_CODES, DayInputs, forecast_confidence, percentile_in, score_day
 
@@ -307,3 +308,24 @@ def test_factor_frequencies_count_only_evaluable_days():
 
     freq = factor_frequencies([_dv(precip=8.0), _dv(), _dv(precip=None)])
     assert freq["wet_rock"] == (1, 2) and "wet_sandstone" not in freq
+
+
+def _fake_family(fam, p_first):
+    names = [f.name for f in factors_for(fam)]
+    return [FactorResult(n, fam, 0.5 if i == 0 else 0.01, 0.1, p_first if i == 0 else 0.9, 1500, 200,
+                         beta_exact_only=0.4) for i, n in enumerate(names)]
+
+
+def test_holm_runs_across_every_family_not_per_family(monkeypatch):
+    # p = 0.006: 6 tests (one family) -> Holm 0.036, adopted; 12 tests (both families) -> 0.072, not adopted.
+    import app.ml.conditions_model as cmod
+
+    monkeypatch.setattr(cmod, "fit_family", lambda ss, fam: _fake_family(fam, 0.006 if fam == "rock_family" else 0.9))
+    monkeypatch.setattr(cmod, "heldout_score", lambda train, test, cols: {"ll_gain": 1.0})
+    stratum = [Stratum(i, 2000 + i % 10, False, np.zeros((4, 1))) for i in range(20)]
+    assert len(factors_for("rock_family")) == 6 and len(factors_for("mountain")) == 6
+    one = by_name(cmod.estimate({"rock_family": stratum, "mountain": []}))["wet_rock"]
+    assert one.adopted and one.p_holm == pytest.approx(0.036)
+    both = cmod.estimate({"rock_family": stratum, "mountain": stratum})
+    wet = next(f for f in both.factors if f.factor == "wet_rock")
+    assert not wet.adopted and wet.p_holm == pytest.approx(0.072) and "Holm" in wet.reason

@@ -9,7 +9,7 @@ build args (enforced by tests/test_env_example_parity.py).
 import json
 from typing import Annotated, Literal
 
-from pydantic import field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # Production only: an unset CORS_ORIGINS on a deployed service must not admit
@@ -91,14 +91,14 @@ class Settings(BaseSettings):
     OPEN_METEO_FREE_MONTH_CAP: int = 270_000
     DAILY_ARCHIVE_DAYS: int = 14
     # Conditions model OWNER DECISIONS (spec 2026-12-22 §1.6); the values are the spec's, not tuned.
-    CM_LIKELY_WEIGHT: float = 0.5
+    CM_LIKELY_WEIGHT: float = Field(0.5, ge=0.0, le=1.0)
     CM_REFERENT_SCHEME: Literal["same_month", "cross_year"] = "same_month"
-    CM_CROSS_YEAR_YEARS: int = 8
-    CM_MIN_EXPOSED_CASES: int = 100
-    CM_HOLDOUT_SHARE: float = 0.2
-    CM_MISS_RATE_MAX: float = 0.01
-    FORECAST_CONFIDENCE_HIGH_MAX_LEAD: int = 1
-    FORECAST_CONFIDENCE_MEDIUM_MAX_LEAD: int = 3
+    CM_CROSS_YEAR_YEARS: int = Field(8, ge=1)
+    CM_MIN_EXPOSED_CASES: int = Field(100, ge=1)
+    CM_HOLDOUT_SHARE: float = Field(0.2, gt=0.0, lt=1.0)
+    CM_MISS_RATE_MAX: float = Field(0.01, ge=0.0, lt=1.0)
+    FORECAST_CONFIDENCE_HIGH_MAX_LEAD: int = Field(1, ge=0, le=6)
+    FORECAST_CONFIDENCE_MEDIUM_MAX_LEAD: int = Field(3, ge=0, le=6)
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -109,6 +109,12 @@ class Settings(BaseSettings):
         # DATABASE_URL fail-loud error at import time.
         hide_input_in_errors=True,
     )
+
+    @model_validator(mode="after")
+    def _confidence_cut_points_ordered(self) -> "Settings":
+        if self.FORECAST_CONFIDENCE_HIGH_MAX_LEAD > self.FORECAST_CONFIDENCE_MEDIUM_MAX_LEAD:
+            raise ValueError("FORECAST_CONFIDENCE_HIGH_MAX_LEAD must not exceed FORECAST_CONFIDENCE_MEDIUM_MAX_LEAD")
+        return self
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

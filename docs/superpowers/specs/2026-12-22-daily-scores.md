@@ -145,7 +145,7 @@ Selection is on the **training years only**: the earliest 80% of case years, per
 selected if all of these hold:
 
 1. RR > 1. Q4: rules only raise risk; a protective estimate is reported, never used.
-2. Holm-adjusted p < 0.05 across every (factor, family) tested in that run. Up to 12 tests: 6 per family,
+2. Holm-adjusted p < 0.05 across every (factor, family) tested in that run (both families pooled, never per family; the all-years refit is Holm-adjusted the same way). Up to 12 tests: 6 per family,
    fewer when a factor has no variation; wet sandstone is dormant. The unadjusted 95% CI lower bound must
    also be > 1.
 3. **≥ `CM_MIN_EXPOSED_CASES` exposed accident days** (owner decision, 100; the Phase 3 spec's v2.3 gate).
@@ -190,7 +190,7 @@ row per (factor, family). A fit is a `candidate`.
 
 ### 1.6 OWNER DECISIONS (settings; current values; not tuned)
 
-These are judgement calls a statistician would flag. Each is a setting in `app.config` with the value below,
+These are judgement calls a statistician would flag. Each is a setting in `app.config`, bounds-checked at startup (holdout share in (0, 1), likely weight in [0, 1], minimum cases ≥ 1, miss rate in [0, 1), cut-points ordered), with the value below,
 recorded in every fitted version's `definitions.config`. Changing one is an owner decision.
 
 | Setting | Value | Alternative to consider |

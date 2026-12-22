@@ -143,3 +143,23 @@ async def test_skip_weather_statistics_setting_short_circuits(monkeypatch):
     monkeypatch.setattr(weather_service.settings, "SKIP_WEATHER_STATISTICS", True)
     monkeypatch.setattr(weather_service.requests, "get", _no_network)
     assert await weather_service.fetch_weather_statistics(40.0, -105.0, 3000.0, "summer") is None
+
+
+@pytest.mark.parametrize("name,value", [
+    ("CM_HOLDOUT_SHARE", "0"), ("CM_HOLDOUT_SHARE", "1"), ("CM_LIKELY_WEIGHT", "-0.1"), ("CM_LIKELY_WEIGHT", "1.5"),
+    ("CM_MIN_EXPOSED_CASES", "0"), ("CM_MISS_RATE_MAX", "1"), ("CM_MISS_RATE_MAX", "-0.01"),
+    ("CM_CROSS_YEAR_YEARS", "0"), ("FORECAST_CONFIDENCE_HIGH_MAX_LEAD", "7"), ("CM_REFERENT_SCHEME", "weekly"),
+])
+def test_conditions_model_settings_are_bounded(monkeypatch, name, value):
+    with pytest.raises(ValidationError, match=name):
+        _settings(monkeypatch, DATABASE_URL=TEST_DB_URL, **{name: value})
+
+
+def test_conditions_model_defaults_and_ordered_cut_points(monkeypatch):
+    s = _settings(monkeypatch, DATABASE_URL=TEST_DB_URL)
+    assert (s.CM_LIKELY_WEIGHT, s.CM_REFERENT_SCHEME, s.CM_MIN_EXPOSED_CASES, s.CM_HOLDOUT_SHARE, s.CM_MISS_RATE_MAX,
+            s.FORECAST_CONFIDENCE_HIGH_MAX_LEAD, s.FORECAST_CONFIDENCE_MEDIUM_MAX_LEAD) == (
+        0.5, "same_month", 100, 0.2, 0.01, 1, 3)
+    with pytest.raises(ValidationError, match="must not exceed"):
+        _settings(monkeypatch, DATABASE_URL=TEST_DB_URL, FORECAST_CONFIDENCE_HIGH_MAX_LEAD="4",
+                  FORECAST_CONFIDENCE_MEDIUM_MAX_LEAD="3")

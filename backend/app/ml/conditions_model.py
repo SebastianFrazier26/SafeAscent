@@ -489,22 +489,24 @@ def heldout_score(train: Sequence[Stratum], test: Sequence[Stratum], cols: Seque
 
 def estimate(strata: dict[Family, list[Stratum]], *, config: ConditionsConfig = DEFAULT_CONFIG,
              sensitivity: dict[str, dict[Family, list[Stratum]]] | None = None) -> ConditionsEstimate:
-    """Per family: select factors with every gate on the training years only; score the selected set on the
-    held-out years; adopt a family's selected factors only when that family's held-out log-likelihood gain is
-    positive, with the multiplier refitted on all years and required to pass the gates there too. Sensitivity
-    designs (cross-year referents, ...) are recorded per factor and never gate."""
+    """Select factors with every gate on the training years only, Holm-adjusted across every (factor, family)
+    tested in the run (spec §1.3), not per family; score each family's selected set on its held-out years;
+    adopt a family's selected factors only when that family's held-out log-likelihood gain is positive, with
+    the multiplier refitted on all years and required to pass the gates there too, again with Holm across
+    every family's refits. Sensitivity designs are recorded per factor and never gate."""
+    fams = [fam for fam, ss in strata.items() if ss]
+    splits = {fam: split_years(strata[fam], config.holdout_share) for fam in fams}
+    selected = {fam: fit_family(splits[fam][0], fam) for fam in fams}
+    _gate([r for fam in fams for r in selected[fam]], config)
+    final = {fam: fit_family(strata[fam], fam) for fam in fams}
+    _gate([r for fam in fams for r in final[fam]], config)
     results: list[FactorResult] = []
-    validation: dict[str, object] = {"selection": "training years only; held-out per family"}
-    for fam, ss in strata.items():
-        if not ss:
-            continue
-        train, test, cut = split_years(ss, config.holdout_share)
-        selected = fit_family(train, fam)
-        _gate(selected, config)
-        chosen = [j for j, r in enumerate(selected) if r.adopted]
-        final = fit_family(ss, fam)
-        _gate(final, config)
-        fam_val: dict[str, object] = {"cut_year": cut, "selected_on_training": [selected[j].factor for j in chosen]}
+    validation: dict[str, object] = {"selection": "training years only; Holm across all families; held-out per family"}
+    for fam in fams:
+        train, test, cut = splits[fam]
+        chosen = [j for j, r in enumerate(selected[fam]) if r.adopted]
+        fam_val: dict[str, object] = {"cut_year": cut,
+                                      "selected_on_training": [selected[fam][j].factor for j in chosen]}
         passed = False
         if chosen and test:
             score = heldout_score(train, test, chosen)
@@ -514,12 +516,12 @@ def estimate(strata: dict[Family, list[Stratum]], *, config: ConditionsConfig = 
             fam_val["holdout"] = "too few case years to hold out"
         fam_val["holdout_passed"] = passed
         validation[fam] = fam_val
-        for j, r in enumerate(final):
+        for j, r in enumerate(final[fam]):
             if r.adopted and not (j in chosen and passed):
                 r.adopted = False
                 r.reason = ("not selected on the training years" if j not in chosen
                             else "selected set did not improve held-out log-likelihood")
-        results.extend(final)
+        results.extend(final[fam])
     for name, alt in (sensitivity or {}).items():
         for fam, ss in alt.items():
             for r in fit_family(ss, fam):
