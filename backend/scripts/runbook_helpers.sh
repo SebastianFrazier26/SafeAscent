@@ -222,6 +222,44 @@ if a != b:
 print(f"{sum(a.values())} ids match")' "$@"
 }
 
+# consensus_matches EXPORT_CSV CONSENSUS_CSV ANSWER_COLUMN...: owner ruling 2026-12-20 (s-consensus):
+# an import reads the filled <name>-CONSENSUS.csv, never the plain export, whose answers are blank
+# and which the importer refuses. This proves the CONSENSUS file is that export with only the
+# answers filled in: same header in the same order, same rows in the same order, every other
+# column byte-equal. Run it, and same_ids on the export, before each import that reads it.
+consensus_matches() {
+  [ "$#" -ge 3 ] || { echo "usage: consensus_matches EXPORT_CSV CONSENSUS_CSV ANSWER_COLUMN..." >&2; return 1; }
+  python3 -c '
+import csv, sys
+(export, consensus), answers = sys.argv[1:3], sys.argv[3:]
+tables = []
+for p in (export, consensus):
+    try:
+        with open(p, newline="", encoding="utf-8-sig") as fh:
+            reader = csv.reader(fh)
+            tables.append((next(reader, None), list(reader)))
+    except OSError as e:
+        sys.exit(f"consensus_matches: cannot read {p}: {e.strerror}")
+(h1, r1), (h2, r2) = tables
+if not h1 or not r1:
+    sys.exit(f"consensus_matches: {export} has no rows (an empty export is never a match: stop and ask the owner)")
+if h1 != h2:
+    sys.exit(f"consensus_matches: the headers differ: {export} {h1}; {consensus} {h2}")
+missing = [c for c in answers if c not in h1]
+if missing:
+    sys.exit(f"consensus_matches: {export} has no column {missing[0]}")
+if len(r1) != len(r2):
+    sys.exit(f"consensus_matches: {len(r1)} rows in {export}, {len(r2)} in {consensus}")
+keep = [i for i, c in enumerate(h1) if c not in answers]
+for n, (a, b) in enumerate(zip(r1, r2), start=2):
+    if len(a) != len(h1) or len(b) != len(h1):
+        sys.exit(f"consensus_matches: line {n} does not have {len(h1)} fields")
+    bad = [h1[i] for i in keep if a[i] != b[i]]
+    if bad:
+        sys.exit(f"consensus_matches: line {n} differs in {bad[0]}, which is not an answer column")
+print(f"{len(r1)} rows match outside", " ".join(answers))' "$@"
+}
+
 # Long applies (I5): an agent tool call is capped at 10 minutes, and R3/R5/R12 on Neon run
 # longer. bg_start runs CMD (a helper such as ING) under nohup with its output in LOG, from
 # backend/, inheriting the exported TARGET_HOST; bg_wait polls LOG for the exit line.
