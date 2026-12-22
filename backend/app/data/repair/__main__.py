@@ -38,6 +38,7 @@ STEPS: dict[str, Step] = {
     "r4-review-import": activity.run_r4_review_import,
     "r5": dedupe.run_r5,
     "r5-import": dedupe.run_r5_import,
+    "r5-owner-merge": dedupe.run_r5_owner_merge,
     "r5-same-day-export": dedupe.run_r5_same_day_export,
     "r12": experience.run_r12,
     "r12-golden-export": experience.run_r12_golden_export,
@@ -55,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--review-file", help="decisions CSV for *-import steps")
     parser.add_argument("--out", help="output path for *-export steps")
     parser.add_argument(
-        "--overwrite", action="store_true", help="*-export (and r5 --apply): replace an existing file (it may hold filled decisions); r5-import: replace earlier owner decisions"
+        "--overwrite", action="store_true", help="*-export (and r5 --apply): replace an existing file (it may hold filled decisions); r5-import / r5-owner-merge: replace earlier owner decisions"
     )
     parser.add_argument(
         "--exclude", action="append", default=[], metavar="PATH",

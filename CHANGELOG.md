@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### R5: owner merges for pairs R5 never scores (`r5-owner-merge`) - 2026-12-22
+
+- Owner ruling 2026-12-22: "Let the import take my merge for these four, and merge them". Story records 4009, 1102, 4358 and 4679 each tell of a park-service accident (same park, month or day, deaths and cause), but R5 never scores those pairs, so `r5-import` refuses them. New step `python -m app.data.repair r5-owner-merge --review-file <csv> [--apply] [--overwrite]`: a file of `low_id,high_id,decision,reason` rows, `merge` only, each with a reason. It refuses an id that does not exist, a row whose group R5 does not own, a pair R5 scores (that goes through `r5-import`), an owner `distinct` unless `--overwrite`, and anything that would contradict another owner decision. Recorded as owner decisions under `r5-v4-unscored`; a re-run is a no-op; the next `r5 --apply` merges them.
+- Answers file `data/review/r5_unscored_owner_merge_2026-12-22.csv` (gitignored): 4009 to 1435/1436, 1102 to 1508/1509, 4358 to 1601–1606, 4679 to 1874/1875. Read-only dry run on `r5v4-rehearsal`: 12 pairs, groups unchanged at 46, 4 more non-canonical rows, 3 leave `accidents_clean`.
+- 2026-12-22 owner (death-tags sheet): 1097 and 4159 are one accident, and so are 4892, 4893 and 4894. These pairs are scored and held an owner `distinct`, so they go through `r5-import --overwrite` (`data/review/r5_same_accident_2026-12-22.csv`, 4 pairs). Runbook `2026-12-21-r5-v4-same-day-merge.md` step P3b (after the three `r5-import` files and their gate, before the apply) imports both files; P5 now expects `4847|48` and `3001` (simulated read-only on `r5v4-rehearsal`). P3b runs before 0014 and the death tags (0015), or 4009 and 4358 count twice.
+
 ### API: compact, gzipped, cacheable map payload - 2026-12-21
 
 - New `GET /api/v1/mp-routes/map-with-safety/compact` (same `target_date`/`season` query; `season` must be `rock` or `winter`). Same routes, meta and stored rows as `map-with-safety`, with only the fields the map draws: `mp_route_id`, `name`, `latitude`, `longitude`, `grade`, `type`, and `safety` as `{risk_score, color_code, data_status, confidence}` or null. `color_code` stays because the frontend's `routeSafetyProps` tells insufficient (gray) from unavailable by it. Each marker is held to `check_score_status`, as `SafetyScore` is. The frontend switches by changing the URL; `map-with-safety` is unchanged.
