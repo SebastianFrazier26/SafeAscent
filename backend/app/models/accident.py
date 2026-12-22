@@ -72,6 +72,8 @@ class Accident(Base):
     year_hi = Column(SmallInteger, nullable=True)
     geocode_precision = Column(Text, nullable=True)
     geocode_method = Column(Text, nullable=True)
+    # Migration 0014 (rule r3o): open source of a once-Google AAC point, or google_fallback.
+    coord_source = Column(Text, nullable=True)
     country = Column(Text, nullable=True)
     activity_class = Column(Text, nullable=True)
     activity_rule_version = Column(Text, nullable=True)

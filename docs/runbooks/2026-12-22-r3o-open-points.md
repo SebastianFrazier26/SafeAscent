@@ -1,0 +1,67 @@
+# R3o: open points for the AAC points Google geocoded (2026-12-22)
+
+Owner ruling 2026-12-22: "If open source options EXIST then yes we should replace them. If they dont we'll fallback to using googles." Code: `backend/app/data/repair/open_points.py` (rule `r3o-v1`, owner picks `r3o-review-v1`), `backend/app/data/repair/nominatim.py`, migration `0014_accident_coord_source`. Nothing here has run against production or any Neon branch.
+
+Same conventions as `2026-11-15-prod-rollout.md` ("How to use this runbook"): main checkout, from `backend/`, helpers only from `scripts/runbook_helpers.sh`, `TARGET_HOST` always explicit, STOP means STOP. Every `--apply` below is an owner-session step.
+
+## What the rule does
+
+- **Which points.** AAC rows whose snapshot point (`internal.accidents_raw`) has 5+ decimals in either coordinate, minus rows whose point is exactly their snapshot route link's MP location point (MP points carry 5 decimals; the script never geocoded linked rows). A row is decided only while its live point is still the snapshot point, or one r3o placed; an owner decision (`r3-review-*`, `r3o-review-*`) or any later move (an R3 summit move, an R3 null, a hand edit) leaves it alone.
+- **Order.** (1) the route link's catalog area point, same state; (2) a confident name match, GNIS summit then MP area, same state (exact folded name key, every feature with that key within 2 km of each other, and within 25 km of the Google point); (3) the cached Nominatim answer to the query the Google script sent, first in-state non-settlement result within 25 km; (4) otherwise the Google point stays, `coord_source = 'google_fallback'`. Rows with any candidate from (2) or (3) also go to the owner's review export.
+- **Writes.** A move writes `latlon`, `geocode_precision` (`crag` for an own catalog point, else `area`), `geocode_method` (`open_route_catalog`, `open_gnis_summit`, `open_mp_area`, `open_nominatim`) and `coord_source`, each audited in `internal.accident_revisions`. A fallback writes `coord_source` only. R3 now skips any row whose point r3o moved (`skipped.open_point`), so a later `r3` run never puts a Google point back.
+
+## Local dry run (2026-12-22, throwaway postgis/postgis:16-3.4)
+
+Built from `~/Developer/safeascent-private/backups/pre-2a/accidents.dump` (4,790 rows), the GNIS national file (68,710 summits), the cached MP tables of 2026-11-23 (`facts_refresh/cache/mp_locations.csv`, 61,017 areas; `mp_routes.csv`, 168,055 routes), `mp_catalog refresh`, then `r3 --apply`. Missing locally, so production will differ: the legacy `routes`/`mountains` data and therefore R10's legacy links (only `accidents.mp_route_id` links count here), every R11 row, every owner decision, the D3 link and state work, and any MP reload after 2026-11-23.
+
+| | rows |
+|---|---|
+| AAC snapshot points with 5+ decimals | 2,565 |
+| of which exactly their linked MP location point (not Google) | 1,003 |
+| Google points | 1,562 |
+| skipped: moved by R3 (summit) / nulled by R3 | 3 / 1 |
+| decided | 1,558 |
+| catalog | 0 (no unlinked Google row has a live link here; prod may, through R10) |
+| GNIS summit | 324 (184 within 1 km of Google's point, 91 within 5 km, 49 within 25 km) |
+| MP area | 448 (107 / 134 / 207) |
+| Nominatim | not run; 451 rows would ask it (324 distinct queries, about 6 minutes) |
+| google_fallback, no state (blank state field) | 335 |
+| without Nominatim: owner review / google_fallback with no candidate | 277 / 174 |
+
+Training effect (same database after `r4` and `r2r1`, `app.ml.incidents.place`): before r3o 1,342 cell / 845 state / 532 dropped of 2,719 clean rows. After r3o with `GOOGLE_FALLBACK_POINTS = "use"`: 1,526 / 661 / 532 (moved rows now carry a trusted `area` label). 673 clean rows are `google_fallback` (131 cell, 270 state, 272 dropped). `"drop_point"`: 1,395 / 792 / 532. `"drop_row"`: 2,046 rows, 1,395 / 391 / 260.
+
+## Steps (owner session)
+
+**1. Migrate, then grants.** Rehearse on a branch first. `0014_accident_coord_source` adds `accidents.coord_source` (checked against the five sources) and appends it to `accidents_clean`/`accidents_clean_daily`. Forward-only (rollback is a pre-0014 snapshot branch). Then `grants_phase2.sql` (grants `UPDATE (coord_source)` to `ingest` once the column exists) and `verify_roles_phase2.sql`. If `0014_multi_fatal_severity`/`0015_story_death_tags` merged first, this migration must be re-pointed and its view rebuilt on their column list before it runs (see its docstring).
+
+**2. Dry run.** `ING r3o` reports `outcomes`, `coord_source`, `skipped`, `distance_from_google` and `nominatim_pending_queries`. Save it (`save_once`).
+
+**3. Nominatim queries (read-only).** `ING r3o-queries` writes the uncached queries (place text and state only) to `data/geocode_cache/nominatim_queries.json` (gitignored).
+
+**4. Nominatim fetch (no database).** Dry run first, then the live batch, from the Mac:
+
+```bash
+( cd <repo-root>/backend || exit 1
+  uv run python -m app.data.repair.nominatim fetch
+  uv run python -m app.data.repair.nominatim fetch --live --contact "<project contact URL>" )
+```
+
+`--contact` must be a project http(s) URL (it refuses an email address); it goes in the User-Agent. One request every 1.1 s; a 403 or 429 stops the run; a failed query is not cached and is asked again next run. Answers land in `data/geocode_cache/nominatim.json` with the ODbL attribution.
+
+**5. Dry run again, then the review export.** `ING r3o` should now show `nominatim_pending_queries: 0`. `ING r3o-review-export --out ../data/review/r3o_review.csv`: per row the place text, state, Google point and the candidates (`gnis:…`, `mp:…`, `osm:…`, with name, state, point and distance). No narrative, no person names. **OWNER-REVIEW**: `pick` = the candidate the record names, or `google_fallback`; delete undecided rows.
+
+**6. Import, then apply.** `ING r3o-review-import --review-file … ` (dry run), then with `--apply`; then `ING r3o --apply`. Either order works: an owner pick (or a `google_fallback` answer) is recorded under `r3o-review-v1` and r3o never decides that row again. `r3o --apply` refuses while any Nominatim query is uncached; `--without-nominatim` overrides that (those rows stay `google_fallback`).
+
+**7. Training switch (OWNER decision).** `app/ml/dataset.py` `GOOGLE_FALLBACK_POINTS`: `"use"` (default, today's behaviour), `"drop_point"` (ignore the Google point: a linked row still places by its link, an unlinked one at state level) or `"drop_row"` (leave the incident out). Counts both ways are above; rerun them on the branch.
+
+## Purging the old Google values (plan only, not executed)
+
+Where Google-derived coordinates live after r3o, and what removing them takes. Each line is a separate owner decision; none is done by r3o.
+
+1. **`public.accidents.latitude/longitude/coordinates`** of `google_fallback` rows. Kept by design (owner ruling). To purge: null them (an audited repair step, rule version of its own); `accidents.tz` and the incident's `grid_bucket_series` registration were derived from the point and go with it.
+2. **`internal.accidents_raw.latitude/longitude`** (the frozen pre-repair snapshot, every Google point). R3, R3o and R10 decide from it, so it cannot simply be nulled: replace each Google point with its open replacement, or null it, in one owner-run SQL transaction recorded in `source_ingest_log`, then bump `R3_VERSION` and rerun `r3` (the snapshot changed). `ingest` has no UPDATE on it; this is a `migrator` or owner step.
+3. **`internal.accident_revisions.old_value`/`new_value` where `field = 'latlon'`**: R3's moves and nulls (old values), R3's `snapshot_point` restores (new values) and r3o's own moves (old values) all hold Google points as text. To purge: overwrite those values with `'redacted'`, keeping the rows (the idempotency key and the audit trail of who changed what stay). Revisions are append-only by convention; this needs an owner ruling and a `migrator` session.
+4. **Neon history**: point-in-time restore history and every snapshot branch made before the purge (the pre-2a, `pre-p3-*`, `mpc-2-rehearsal`, `r5v4-rehearsal` branches and any other). Purge by letting the restore window lapse and deleting the old branches once nothing depends on them.
+5. **Local files**: `~/Developer/safeascent-private/backups/pre-2a/accidents.dump` (and the `mp_ticks`/`weather` dumps beside it if they carry accident points), any old `data/processed_aac_accidents.csv` or `*.geocode_progress.json` in a clone or backup, review exports under `data/review/` that carry points (`r3_spot_check.csv`/`.geojson`, `r3a_moves.csv`, `r3_ambiguous.csv`, `p2a2_*`), and `SafeAscent-pre-rewrite-2026-09-27.bundle` if its history carried those files. Delete or re-export without points.
+6. **Derived data**: `model.route_scores` and registry versions trained with Google points; R5's incident groups and R10 candidate distances were computed from them. Retraining after step 1 (or with `"drop_point"`/`"drop_row"`) replaces the model; the rest stays derived facts, not coordinates.
+7. **Display (open question for the owner)**: `GET /api/v1/accidents` (`backend/app/api/v1/accidents.py`, schema `app/schemas/accident.py`) returns each accident's `latitude`/`longitude`, `google_fallback` rows included, and the frontend map is Mapbox. Showing Google-derived points on a non-Google map is the other use Google's terms bar, so the API should stop returning (or blur to state level) `google_fallback` points; not changed here.

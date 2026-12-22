@@ -1,0 +1,522 @@
+import argparse
+import asyncio
+import csv
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+from alembic import command
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from app.data.repair import nominatim, review
+from app.data.repair import open_points as op
+from app.data.repair.__main__ import STEPS, build_parser
+from app.data.repair.framework import REPAIRABLE_FIELDS
+from app.data.repair.geocode import run_r3
+from app.ml.dataset import apply_google_fallback
+from app.ml.incidents import IncidentRow
+from tests.pgtest import fetch, migrated_db, requires_pg, run_sql, sa_url
+from tests.test_migrations import _alembic_cfg
+
+SUMMIT = op.Feature("gnis", "gnis:10", "Fixture Summit", "CO", 40.5, -105.5)
+WALL = op.Feature("mp_area", "mp:900000120", "Fixture Wall", "CO", 39.6, -105.9)
+TWIN_A = op.Feature("gnis", "gnis:11", "Twin Knob", "CO", 39.0, -106.0)
+TWIN_B = op.Feature("gnis", "gnis:12", "Twin Knob", "CO", 38.0, -107.0)
+GNIS = op.NameIndex([(op.open_key(f.name), f) for f in (SUMMIT, TWIN_A, TWIN_B)])
+MP = op.NameIndex([(op.open_key(WALL.name), WALL)])
+
+
+def _row(mountain=None, location=None, state="CO", google=(40.51, -105.51), catalog=None, raw_state=None):
+    return op.OpenRow(1, state, raw_state or state, mountain, location, google, catalog)
+
+
+def _osm(name, lat, lon, kind="peak", category="natural", state="CO", osm_id=1):
+    return {"osm_type": "node", "osm_id": osm_id, "lat": lat, "lon": lon, "name": name, "category": category,
+            "type": kind, "state": state}
+
+
+@pytest.mark.parametrize("lat,lon,google", [
+    (40.0150712, -105.2705456, True),  # Google's 7 decimals
+    (40.01507, -105.2705, True),
+    (40.0151, -105.2705, False),  # hand-placed, 4 decimals
+    (40.0, -105.0, False),
+    (None, -105.27054, False),
+])
+def test_google_like_counts_decimals_on_either_coordinate(lat, lon, google):
+    assert op.google_like(lat, lon) is google
+
+
+def test_name_keys_take_whole_fields_then_parts_and_skip_the_state_and_short_keys():
+    row = _row("Mt. Fixture Summit", "Fixture Wall, Colorado (Big Area)", raw_state="Colorado")
+    assert op.name_keys(row) == ["fixture summit", "fixture wall colorado big area", "fixture wall", "big area"]
+
+
+def test_catalog_point_wins_over_a_name_match():
+    cat = op.CatalogPoint(900000110, "CO", 40.2, -105.3, "own")
+    d = op.decide(_row("Fixture Summit", catalog=cat), (GNIS, MP), {})
+    assert (d.outcome, d.point, d.precision) == ("catalog", (40.2, -105.3), "crag")
+    inherited = op.decide(_row("Fixture Summit", catalog=op.CatalogPoint(9, "CO", 40.2, -105.3, "inherited")), (GNIS, MP), {})
+    assert inherited.precision == "area"
+
+
+def test_a_catalog_point_in_another_state_is_not_used():
+    cat = op.CatalogPoint(900000110, "UT", 40.2, -105.3, "own")
+    d = op.decide(_row("Fixture Summit", catalog=cat), (GNIS, MP), {})
+    assert (d.outcome, d.point) == ("gnis", (40.5, -105.5))
+
+
+def test_gnis_is_tried_before_mp_and_mountain_before_location():
+    both = op.NameIndex([(op.open_key("Fixture Summit"), op.Feature("mp_area", "mp:900000999", "Fixture Summit", "CO", 40.5, -105.5))])
+    assert op.decide(_row("Fixture Summit"), (GNIS, both), {}).outcome == "gnis"
+    d = op.decide(_row("Fixture Wall", "Fixture Summit", google=(39.61, -105.91)), (GNIS, MP), {})
+    assert (d.outcome, d.point) == ("mp_area", (39.6, -105.9))
+
+
+def test_a_far_unique_match_is_a_review_candidate_not_a_move():
+    d = op.decide(_row("Fixture Summit", google=(37.0, -108.0)), (GNIS, MP), {"Fixture Summit, CO": []})
+    assert d.outcome == "review" and d.point is None
+    assert [c.ref for c in d.candidates] == ["gnis:10"] and d.candidates[0].km > 300
+
+
+def test_a_name_of_several_separate_places_is_ambiguous_even_near_one():
+    d = op.decide(_row("Twin Knob", google=(39.01, -106.01)), (GNIS, MP), {"Twin Knob, CO": []})
+    assert d.outcome == "review"
+    assert [c.ref for c in d.candidates] == ["gnis:11", "gnis:12"]
+    assert d.candidates[0].note == "2 with this name"
+
+
+def test_features_within_two_km_are_one_place():
+    close = op.Feature("gnis", "gnis:13", "Twin Knob", "CO", 39.01, -106.0)
+    index = op.NameIndex([(op.open_key(f.name), f) for f in (TWIN_A, close)])
+    assert op.decide(_row("Twin Knob", google=(39.0, -106.01)), (index,), {}).outcome == "gnis"
+
+
+def test_a_later_confident_key_beats_an_earlier_ambiguous_one():
+    d = op.decide(_row("Twin Knob", "Fixture Summit"), (GNIS, MP), {})
+    assert (d.outcome, d.reason) == ("gnis", "gnis:10")
+
+
+def test_nominatim_answers_rows_without_a_name_match():
+    cache = {"Nowhere Gulch, CO": [_osm("Nowhere Gulch", 40.52, -105.5)]}
+    d = op.decide(_row(location="Nowhere Gulch"), (GNIS, MP), cache)
+    assert (d.outcome, d.point, d.reason) == ("nominatim", (40.52, -105.5), "osm:n1")
+
+
+@pytest.mark.parametrize("result", [
+    _osm("Nowhere", 40.52, -105.5, kind="town", category="place"),
+    _osm("Nowhere", 40.52, -105.5, kind="administrative", category="boundary"),
+    _osm("Nowhere", 38.0, -108.0),  # in state but far from Google's point
+], ids=["settlement", "admin-area", "far"])
+def test_nominatim_settlements_and_far_results_go_to_review(result):
+    d = op.decide(_row(location="Nowhere"), (GNIS, MP), {"Nowhere, CO": [result]})
+    assert d.outcome == "review" and d.candidates[0].ref == "osm:n1"
+
+
+def test_nominatim_results_in_another_state_are_ignored():
+    d = op.decide(_row(location="Nowhere"), (GNIS, MP), {"Nowhere, CO": [_osm("Nowhere", 40.52, -105.5, state="UT")]})
+    assert (d.outcome, d.candidates) == ("google_fallback", ())
+
+
+def test_an_uncached_query_is_pending_and_without_nominatim_falls_back():
+    assert op.decide(_row(location="Nowhere"), (GNIS, MP), {}).outcome == "nominatim_pending"
+    d = op.decide(_row(location="Nowhere"), (GNIS, MP), None)
+    assert (d.outcome, d.coord_source) == ("google_fallback", "google_fallback")
+
+
+def test_a_row_with_no_state_keeps_its_google_point():
+    d = op.decide(_row("Fixture Summit", state=None, raw_state=""), (GNIS, MP), {})
+    assert (d.outcome, d.reason) == ("google_fallback", "no_state")
+
+
+@pytest.mark.parametrize("live,history,why", [
+    ((40.51, -105.51), [], None),
+    ((40.51, -105.51), [("latlon", "r3-review-pick-v1")], "owner_decided"),
+    ((40.5, -105.5), [("coord_source", "r3o-review-v1")], "owner_decided"),
+    ((40.5, -105.5), [("latlon", "r3-v7")], "point_moved"),
+    ((40.5, -105.5), [], "point_moved"),
+    ((40.5, -105.5), [("latlon", "r3-v7"), ("latlon", "r3o-v1")], None),
+    (None, [("latlon", "r3-v7")], "point_removed"),
+])
+def test_skip_reason_protects_owner_decisions_and_moved_points(live, history, why):
+    assert op.skip_reason((40.51, -105.51), live, history) == why
+
+
+def test_changes_label_a_move_and_only_label_a_fallback():
+    move = op.changes_for(op.Decision(1, "gnis", (40.5, -105.5), "area", 1.0))
+    assert [(c.field, c.new_value, c.method) for c in move] == [
+        ("latlon", (40.5, -105.5), "open_gnis_summit"), ("geocode_precision", "area", "open_gnis_summit"),
+        ("geocode_method", "open_gnis_summit", "open_gnis_summit"), ("coord_source", "gnis", "open_gnis_summit"),
+    ]
+    keep = op.changes_for(op.Decision(1, "review"))
+    assert [(c.field, c.new_value) for c in keep] == [("coord_source", "google_fallback")]
+    assert "coord_source" in REPAIRABLE_FIELDS
+
+
+def test_mp_area_index_keeps_only_areas_with_their_own_point_below_the_state_root():
+    rows = [
+        (900000100, "Colorado", None, 39.0, -105.5),
+        (900000110, "Fixture Crag", 900000100, 40.2, -105.3),
+        (900000111, "Fixture Copy", 900000110, 40.2, -105.3),  # inherited point
+        (900000112, "Fixture Blank", 900000110, None, None),
+        (900000113, "B. Fixture Slab 12/3/4", 900000110, 40.25, -105.35),
+    ]
+    index = op.mp_area_index(rows)
+    assert [f.ref for f in index.lookup("fixture crag", "CO")] == ["mp:900000110"]
+    assert index.lookup("colorado", "CO") == index.lookup("fixture copy", "CO") == []
+    assert index.lookup("fixture blank", "CO") == []
+    assert [f.ref for f in index.lookup("fixture slab", "CO")] == ["mp:900000113"]
+
+
+def test_gnis_index_carries_the_reviewed_alias():
+    index = op.gnis_index([(1414314, "Mount McKinley", "AK", 63.069, -151.007)])
+    assert [f.ref for f in index.lookup("denali", "AK")] == ["gnis:1414314"]
+
+
+def test_the_cli_registers_the_r3o_steps():
+    assert {"r3o", "r3o-queries", "r3o-review-export", "r3o-review-import"} <= set(STEPS)
+    args = build_parser().parse_args(["r3o", "--without-nominatim", "--nominatim-cache", "x.json"])
+    assert (args.without_nominatim, args.nominatim_cache, args.apply) == (True, "x.json", False)
+
+
+def test_the_rule_version_is_not_one_r3_reads_as_its_own():
+    assert not op.R3O_VERSION.startswith("r3-") and op.R3O_REVIEW_VERSION.startswith("r3o-review-")
+
+
+# Nominatim client: never the network in tests.
+
+def test_user_agent_names_the_app_and_refuses_an_email():
+    assert nominatim.user_agent("https://example.org/project").startswith("SafeAscent-open-points/")
+    for bad in ("someone@example.org", "mailto:someone@example.org", "example.org", "https://x@example.org"):
+        with pytest.raises(SystemExit):
+            nominatim.user_agent(bad)
+
+
+def test_query_mirrors_the_google_script():
+    assert nominatim.query_for("Fixture Gulch", "Fixture Summit", "Colorado") == "Fixture Gulch, Colorado"
+    assert nominatim.query_for(None, "Fixture Summit", "CO") == "Fixture Summit, CO"
+    assert nominatim.query_for("Fixture Gulch", None, "") is None
+
+
+class _Clock:
+    def __init__(self):
+        self.now, self.slept = 100.0, []
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, s):
+        self.slept.append(round(s, 3))
+        self.now += s
+
+
+def _getter(answers):
+    calls = []
+
+    def get(url, params, headers):
+        calls.append((url, dict(params), dict(headers)))
+        return answers.pop(0)
+    return get, calls
+
+
+RAW = [{"osm_type": "node", "osm_id": 7, "lat": "40.52", "lon": "-105.5", "name": "Nowhere Gulch", "category": "natural",
+        "type": "peak", "address": {"state": "Colorado", "ISO3166-2-lvl4": "US-CO"}, "extratags": {"x": "y"}}]
+
+
+def test_fetcher_waits_between_calls_and_sends_the_policy_params():
+    clock = _Clock()
+    get, calls = _getter([(200, RAW), (200, [])])
+    f = nominatim.Fetcher("https://example.org/project", get, clock, clock.sleep)
+    assert f.search("Nowhere Gulch, CO") == [{"osm_type": "node", "osm_id": 7, "lat": 40.52, "lon": -105.5,
+                                              "name": "Nowhere Gulch", "category": "natural", "type": "peak", "state": "CO"}]
+    clock.now += 0.3
+    f.search("Other, CO")
+    assert clock.slept == [round(nominatim.MIN_INTERVAL_S - 0.3, 3)]
+    url, params, headers = calls[0]
+    assert url == nominatim.NOMINATIM_URL and params["q"] == "Nowhere Gulch, CO" and params["countrycodes"] == "us"
+    assert headers["User-Agent"].endswith("(+https://example.org/project)")
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_fetcher_stops_when_nominatim_says_so(status):
+    get, _ = _getter([(status, None)])
+    with pytest.raises(SystemExit, match=str(status)):
+        nominatim.Fetcher("https://example.org/p", get, sleep=lambda s: None).search("q")
+
+
+def test_run_fetch_dry_run_counts_and_live_run_caches_with_attribution(tmp_path):
+    cache = tmp_path / "nominatim.json"
+    queries = ["A, CO", "B, CO", "A, CO"]
+    dry = nominatim.run_fetch(queries, cache_path=cache)
+    assert (dry["mode"], dry["queries"], dry["to_fetch"], dry["estimated_seconds"]) == ("dry_run", 2, 2, 2)
+    assert not cache.exists()
+    get, calls = _getter([(200, RAW), (500, None)])
+    clock = _Clock()
+    live = nominatim.run_fetch(queries, cache_path=cache, fetcher=nominatim.Fetcher("https://example.org/p", get, clock, clock.sleep))
+    assert (live["fetched"], live["failed"]) == (1, 1)
+    body = json.loads(cache.read_text())
+    assert body["licence"] == "ODbL-1.0" and "OpenStreetMap" in body["attribution"]
+    assert set(nominatim.load_cache(cache)) == {"A, CO"}
+    # The failed query is not cached, so the next run asks only for it.
+    assert nominatim.run_fetch(queries, cache_path=cache)["to_fetch"] == 1
+
+
+def test_load_cache_refuses_a_file_without_the_licence_record(tmp_path):
+    bad = tmp_path / "c.json"
+    bad.write_text(json.dumps({"entries": {}}))
+    with pytest.raises(SystemExit, match="ODbL"):
+        nominatim.load_cache(bad)
+
+
+def test_the_cache_directory_is_gitignored():
+    ignore = (Path(__file__).resolve().parents[2] / ".gitignore").read_text()
+    assert "data/geocode_cache/" in ignore.splitlines()
+
+
+# Training switch.
+
+def _inc(i, lat=40.0):
+    return IncidentRow(i, None, "day", 2010, 2010, "CO", "area", lat, -105.0, None, None, None, None, None, None, None)
+
+
+def test_google_fallback_policy_keeps_drops_the_point_or_drops_the_row():
+    rows = [(_inc(1), None), (_inc(2), "google_fallback"), (_inc(3), "gnis")]
+    assert [(r.accident_id, r.lat) for r in apply_google_fallback(rows, "use")] == [(1, 40.0), (2, 40.0), (3, 40.0)]
+    assert [(r.accident_id, r.lat) for r in apply_google_fallback(rows, "drop_point")] == [(1, 40.0), (2, None), (3, 40.0)]
+    assert [r.accident_id for r in apply_google_fallback(rows, "drop_row")] == [1, 3]
+
+
+def test_migration_0014_sources_match_the_rule():
+    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0014_accident_coord_source.py"
+    spec = importlib.util.spec_from_file_location("m0014", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.COORD_SOURCES == op.COORD_SOURCES
+    assert len(module.revision) <= 32
+
+
+# Postgres.
+
+SEED = """
+INSERT INTO gnis_summits (gnis_id, name, name_key, state_code, lat, lon) VALUES
+  (10, 'Fixture Summit', 'fixture summit', 'CO', 40.5, -105.5),
+  (11, 'Twin Knob', 'twin knob', 'CO', 39.0, -106.0),
+  (12, 'Twin Knob', 'twin knob', 'CO', 38.0, -107.0);
+INSERT INTO mp_locations (mp_id, name, parent_id, latitude, longitude) VALUES
+  (900000100, 'Colorado', NULL, NULL, NULL),
+  (900000110, 'Fixture Crag', 900000100, 40.2, -105.3),
+  (900000120, 'Fixture Wall', 900000100, 39.6, -105.9),
+  (900000130, 'Fixture Slab', 900000100, 39.12345, -105.54321);
+INSERT INTO mp_routes (mp_route_id, name, location_id, type) VALUES
+  (900000001, 'Fixture Line', 900000110, 'Trad'), (900000003, 'Fixture Slab Line', 900000130, 'Trad');
+INSERT INTO canonical_areas (area_id, parent_id, path, depth, tree_status, state_code, lat, lon, coord_precision,
+  coord_source_id, point_key, catalog_version) VALUES
+  (900000100, NULL, '900000100', 1, 'us', 'CO', NULL, NULL, 'none', NULL, NULL, 'v'),
+  (900000110, 900000100, '900000100.900000110', 2, 'us', 'CO', 40.2, -105.3, 'own', 900000110, '40.20000:-105.30000', 'v');
+INSERT INTO canonical_routes (route_id, area_id, type_group, is_boulder, disciplines, type_rule_version, scorable,
+  unscorable_reason, facts_sha256, catalog_version) VALUES
+  (900000001, 900000110, 'trad', false, '{trad}', 'rt-mp-v3', true, NULL, 'x', 'v');
+INSERT INTO accidents (accident_id, source, source_id, mountain, location, state, latitude, longitude, mp_route_id, description) VALUES
+  (1, 'AAC', 'a1', NULL, 'Fixture Crag', 'CO', 40.2123456, -105.3123456, 900000001, 'narrative'),
+  (2, 'AAC', 'a2', 'Fixture Summit', NULL, 'Colorado', 40.5100001, -105.5100001, NULL, NULL),
+  (3, 'AAC', 'a3', 'Fixture Wall', NULL, 'CO', 39.6100001, -105.9100001, NULL, NULL),
+  (4, 'AAC', 'a4', 'Fixture Summit', NULL, 'CO', 37.0000001, -108.0000001, NULL, NULL),
+  (5, 'AAC', 'a5', 'Twin Knob', NULL, 'CO', 39.0100001, -106.0100001, NULL, NULL),
+  (6, 'AAC', 'a6', NULL, 'Nowhere Gulch', 'CO', 40.5300001, -105.5300001, NULL, NULL),
+  (7, 'AAC', 'a7', NULL, 'Nowhere Town', 'CO', 40.5300001, -105.5300001, NULL, NULL),
+  (8, 'AAC', 'a8', 'Unmatched Thing', NULL, 'CO', 39.5000001, -105.0000001, NULL, NULL),
+  (9, 'AAC', 'a9', 'Fixture Summit', NULL, NULL, 40.5100001, -105.5100001, NULL, NULL),
+  (10, 'AAC', 'a10', 'Fixture Summit', NULL, 'CO', 40.5123, -105.5123, NULL, NULL),
+  (11, 'AAC', 'a11', NULL, 'Fixture Slab', 'CO', 39.12345, -105.54321, 900000003, NULL),
+  (12, 'AAC', 'a12', 'Fixture Summit', NULL, 'CO', 40.6100001, -105.6100001, NULL, NULL),
+  (13, 'AAC', 'a13', 'Fixture Summit', NULL, 'CO', 40.6100001, -105.6100001, NULL, NULL),
+  (14, 'avalanche.org', NULL, 'Fixture Summit', NULL, 'CO', 40.5100001, -105.5100001, NULL, NULL);
+INSERT INTO internal.accidents_raw (accident_id, source, source_id, mountain, state, latitude, longitude, mp_route_id)
+  SELECT accident_id, source, source_id, mountain, state, latitude, longitude, mp_route_id FROM accidents;
+INSERT INTO internal.accident_revisions (accident_id, field, old_value, new_value, method, rule_version, run_id) VALUES
+  (12, 'latlon', '40.610000,-105.610000', '40.610000,-105.610000', 'owner_summit', 'r3-review-pick-v1', gen_random_uuid());
+-- A later hand placement, after the snapshot.
+UPDATE accidents SET latitude = 40.5, longitude = -105.5 WHERE accident_id = 13;
+"""
+CACHE = {
+    "Fixture Summit, CO": [], "Twin Knob, CO": [], "Unmatched Thing, CO": [],
+    "Nowhere Gulch, CO": [_osm("Nowhere Gulch", 40.52, -105.5, osm_id=7)],
+    "Nowhere Town, CO": [_osm("Nowhere Town", 40.52, -105.5, kind="town", category="place", osm_id=8)],
+}
+
+
+def _write_cache(path, entries):
+    nominatim._save(path, {q: {"fetched_at": "2026-12-22T00:00:00+00:00", "results": r} for q, r in entries.items()})
+
+
+def _args(cache, **kw):
+    base = {"apply": False, "without_nominatim": False, "nominatim_cache": str(cache), "out": None, "overwrite": False}
+    return argparse.Namespace(**(base | kw))
+
+
+async def _rows(conn, sql):
+    return [tuple(r) for r in await conn.execute(text(sql))]
+
+
+@requires_pg
+def test_r3o_dry_run_apply_rerun_and_r3_leaves_open_points_alone(tmp_path):
+    cache = tmp_path / "nominatim.json"
+    _write_cache(cache, CACHE)
+
+    async def scenario(url):
+        engine = create_async_engine(url)
+        try:
+            async with engine.begin() as conn:
+                dry = await op.run_r3o(conn, _args(cache))
+            assert dry["mode"] == "dry_run"
+            assert dry["outcomes"] == {"catalog": 1, "gnis": 1, "google_fallback": 2, "mp_area": 1, "nominatim": 1, "review": 3}
+            assert dry["skipped"] == {"owner_decided": 1, "point_moved": 1}
+            assert (dry["google_points"], dry["mp_location_points_not_google"]) == (11, 1)
+            async with engine.connect() as conn:
+                assert await _rows(conn, "SELECT count(*) FROM accidents WHERE coord_source IS NOT NULL") == [(0,)]
+                assert await _rows(conn, "SELECT count(*) FROM internal.accident_revisions") == [(1,)]
+            async with engine.begin() as conn:
+                first = await op.run_r3o(conn, _args(cache, apply=True))
+            async with engine.begin() as conn:
+                again = await op.run_r3o(conn, _args(cache, apply=True))
+            assert first["applied"] == first["proposed_total"] == 4 * 4 + 5
+            assert (again["applied"], again["already_recorded"]) == (0, first["applied"])
+            async with engine.connect() as conn:
+                got = await _rows(conn, "SELECT accident_id, latitude, longitude, geocode_precision, geocode_method, coord_source "
+                                        "FROM accidents ORDER BY accident_id")
+                audit = await _rows(conn, "SELECT accident_id, old_value, new_value FROM internal.accident_revisions "
+                                          "WHERE field = 'latlon' AND rule_version = 'r3o-v1' ORDER BY accident_id")
+                clean = await _rows(conn, "SELECT column_name::text FROM information_schema.columns "
+                                          "WHERE table_name = 'accidents_clean' ORDER BY ordinal_position DESC LIMIT 1")
+            assert got == [
+                (1, 40.2, -105.3, "crag", "open_route_catalog", "catalog"),
+                (2, 40.5, -105.5, "area", "open_gnis_summit", "gnis"),
+                (3, 39.6, -105.9, "area", "open_mp_area", "mp_area"),
+                (4, 37.0000001, -108.0000001, None, None, "google_fallback"),
+                (5, 39.0100001, -106.0100001, None, None, "google_fallback"),
+                (6, 40.52, -105.5, "area", "open_nominatim", "nominatim"),
+                (7, 40.5300001, -105.5300001, None, None, "google_fallback"),
+                (8, 39.5000001, -105.0000001, None, None, "google_fallback"),
+                (9, 40.5100001, -105.5100001, None, None, "google_fallback"),
+                (10, 40.5123, -105.5123, None, None, None),
+                (11, 39.12345, -105.54321, None, None, None),
+                (12, 40.6100001, -105.6100001, None, None, None),
+                (13, 40.5, -105.5, None, None, None),
+                (14, 40.5100001, -105.5100001, None, None, None),
+            ]
+            assert audit[0] == (1, "40.212346,-105.312346", "40.200000,-105.300000")
+            assert clean == [("coord_source",)]
+            async with engine.connect() as conn:
+                r3 = await run_r3(conn, argparse.Namespace(apply=False))
+            assert r3["skipped"]["open_point"] == 4
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=SEED) as name:
+        asyncio.run(scenario(sa_url(name)))
+
+
+@requires_pg
+def test_r3o_apply_refuses_while_nominatim_queries_are_uncached(tmp_path):
+    async def scenario(url):
+        engine = create_async_engine(url)
+        try:
+            async with engine.begin() as conn:
+                dry = await op.run_r3o(conn, _args(tmp_path / "none.json"))
+                assert (dry["outcomes"]["nominatim_pending"], dry["nominatim_pending_queries"]) == (5, 5)
+                with pytest.raises(SystemExit, match="not cached"):
+                    await op.run_r3o(conn, _args(tmp_path / "none.json", apply=True))
+                out = tmp_path / "q.json"
+                with pytest.raises(ValueError, match="gitignored"):
+                    await op.run_r3o_queries(conn, _args(tmp_path / "none.json", out=str(out)))
+                without = await op.run_r3o(conn, _args(tmp_path / "none.json", without_nominatim=True))
+                assert "nominatim_pending" not in without["outcomes"]
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=SEED) as name:
+        asyncio.run(scenario(sa_url(name)))
+
+
+@requires_pg
+def test_r3o_queries_writes_only_the_uncached_queries(tmp_path, monkeypatch):
+    monkeypatch.setattr(nominatim, "CACHE_DIR", tmp_path)
+    cache = tmp_path / "nominatim.json"
+    _write_cache(cache, {"Twin Knob, CO": []})
+
+    async def scenario(url):
+        engine = create_async_engine(url)
+        try:
+            async with engine.connect() as conn:
+                out = tmp_path / "queries.json"
+                got = await op.run_r3o_queries(conn, _args(cache, out=str(out)))
+                assert got["queries"] == 4
+                assert json.loads(out.read_text()) == ["Fixture Summit, CO", "Nowhere Gulch, CO", "Nowhere Town, CO", "Unmatched Thing, CO"]
+                with pytest.raises(FileExistsError):
+                    await op.run_r3o_queries(conn, _args(cache, out=str(out)))
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=SEED) as name:
+        asyncio.run(scenario(sa_url(name)))
+
+
+@requires_pg
+def test_owner_review_round_trip_freezes_the_row_against_r3o(tmp_path, monkeypatch):
+    monkeypatch.setattr(review, "REVIEW_DIR", tmp_path)
+    cache = tmp_path / "nominatim.json"
+    _write_cache(cache, CACHE)
+
+    async def scenario(url):
+        engine = create_async_engine(url)
+        try:
+            async with engine.begin() as conn:
+                await op.run_r3o(conn, _args(cache, apply=True))
+                exported = await op.run_r3o_review_export(conn, _args(cache))
+            path = Path(exported["path"])
+            with path.open(newline="") as fh:
+                rows = list(csv.DictReader(fh))
+            assert [r["accident_id"] for r in rows] == ["4", "5", "7"]
+            assert "description" not in rows[0] and "gnis:11 | Twin Knob | CO" in rows[1]["candidates"]
+            picks = tmp_path / "picks.csv"
+            with picks.open("w", newline="") as fh:
+                w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+                w.writeheader()
+                w.writerow(rows[1] | {"pick": "gnis:11"})
+                w.writerow(rows[2] | {"pick": "google_fallback"})
+            bad = tmp_path / "bad.csv"
+            with bad.open("w", newline="") as fh:
+                w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+                w.writeheader()
+                w.writerow(rows[1] | {"pick": "gnis:10"})
+            async with engine.begin() as conn:
+                with pytest.raises(ValueError):
+                    await op.run_r3o_review_import(conn, _args(cache, review_file=str(bad), apply=False))
+                dry = await op.run_r3o_review_import(conn, _args(cache, review_file=str(picks), apply=False))
+                assert dry["mode"] == "dry_run"
+                done = await op.run_r3o_review_import(conn, _args(cache, review_file=str(picks), apply=True))
+                assert (done["applied"], done["unchanged"], done["kept_google"]) == (4, 1, 1)
+            async with engine.begin() as conn:
+                rerun = await op.run_r3o(conn, _args(cache, apply=True))
+                assert rerun["skipped"]["owner_decided"] == 3
+                got = await _rows(conn, "SELECT accident_id, latitude, longitude, geocode_method, coord_source FROM accidents "
+                                        "WHERE accident_id IN (5, 7) ORDER BY 1")
+            assert got == [(5, 39.0, -106.0, "owner_open_pick", "gnis"), (7, 40.5300001, -105.5300001, None, "google_fallback")]
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=SEED) as name:
+        asyncio.run(scenario(sa_url(name)))
+
+
+@requires_pg
+def test_0014_adds_the_checked_column_and_is_forward_only():
+    with migrated_db() as name:
+        with pytest.raises(Exception, match="coord_source_check"):
+            run_sql(name, "INSERT INTO accidents (accident_id, source, coord_source) VALUES (1, 'AAC', 'google')")
+        assert fetch(name, "SELECT column_name::text FROM information_schema.columns WHERE table_name = "
+                           "'accidents_clean_daily' ORDER BY ordinal_position DESC LIMIT 1") == [("coord_source",)]
+        with pytest.raises(NotImplementedError, match="forward-only"):
+            command.downgrade(_alembic_cfg(name), "0013_drop_legacy_weather")

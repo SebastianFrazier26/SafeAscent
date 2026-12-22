@@ -17,7 +17,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -34,7 +34,8 @@ PROFILE_PSEUDOCOUNT = 0.5
 INCIDENTS_SQL = """
 SELECT a.accident_id, a.date, a.date_precision, a.year_lo, a.year_hi, a.state, a.geocode_precision,
        a.latitude, a.longitude, a.inclusion_flag, l.method, l.route_id, l.area_id,
-       r.area_id AS route_area_id, r.type_group AS route_type_group, r.scorable AS route_scorable, a.year
+       r.area_id AS route_area_id, r.type_group AS route_type_group, r.scorable AS route_scorable, a.year,
+       a.coord_source
 FROM accidents_clean a
 LEFT JOIN accident_route_links l ON l.accident_id = a.accident_id
 LEFT JOIN canonical_routes r ON r.route_id = l.route_id
@@ -64,6 +65,26 @@ CROSS JOIN generate_series(1, 12) AS m(month)
 LEFT JOIN scoring_unit_features u ON u.unit_kind = 'route' AND u.unit_id = s.route_id AND u.month = m.month
 GROUP BY s.area_id, m.month
 """
+
+
+GoogleFallbackPolicy = Literal["use", "drop_point", "drop_row"]
+# Rows whose point is still Google's (coord_source 'google_fallback', rule r3o, 2026-12-22): Google's
+# terms bar training on its content. "use" keeps them as before; "drop_point" ignores the point (a
+# linked row still places by its link, an unlinked one at state level); "drop_row" leaves the
+# incident out. The owner picks; "use" until then, so nothing changes silently.
+GOOGLE_FALLBACK_POINTS: GoogleFallbackPolicy = "use"
+
+
+def apply_google_fallback(
+    rows: Sequence[tuple[IncidentRow, str | None]], policy: GoogleFallbackPolicy
+) -> list[IncidentRow]:
+    out = []
+    for row, source in rows:
+        if source != "google_fallback" or policy == "use":
+            out.append(row)
+        elif policy == "drop_point":
+            out.append(replace(row, lat=None, lon=None))
+    return out
 
 
 class MissingAreas(RuntimeError):
@@ -170,17 +191,22 @@ def _component(proxy: Mapping[str, Any], key: str) -> Mapping[str, Any] | None:
     return comp
 
 
-async def read_incidents(conn: AsyncConnection) -> list[IncidentRow]:
+async def read_incidents(
+    conn: AsyncConnection, google_fallback: GoogleFallbackPolicy = GOOGLE_FALLBACK_POINTS
+) -> list[IncidentRow]:
     rows = (await conn.execute(text(INCIDENTS_SQL))).all()
-    return [
-        IncidentRow(
-            accident_id=int(r[0]), date=r[1], date_precision=r[2], year_lo=_int(r[3]), year_hi=_int(r[4]),
-            state=r[5], geocode_precision=r[6], lat=_num(r[7]), lon=_num(r[8]), inclusion_flag=r[9],
-            link_method=r[10], link_route_id=_int(r[11]), link_area_id=_int(r[12]), route_area_id=_int(r[13]),
-            route_type_group=r[14], route_scorable=r[15], year=_int(r[16]),
+    return apply_google_fallback([
+        (
+            IncidentRow(
+                accident_id=int(r[0]), date=r[1], date_precision=r[2], year_lo=_int(r[3]), year_hi=_int(r[4]),
+                state=r[5], geocode_precision=r[6], lat=_num(r[7]), lon=_num(r[8]), inclusion_flag=r[9],
+                link_method=r[10], link_route_id=_int(r[11]), link_area_id=_int(r[12]), route_area_id=_int(r[13]),
+                route_type_group=r[14], route_scorable=r[15], year=_int(r[16]),
+            ),
+            r[17],
         )
         for r in rows
-    ]
+    ], google_fallback)
 
 
 async def read_areas(conn: AsyncConnection) -> list[AreaInfo]:

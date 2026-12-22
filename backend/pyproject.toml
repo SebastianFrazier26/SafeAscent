@@ -137,6 +137,8 @@ module = [
     "app.data.repair.held_links",
     "app.data.repair.state_backfill",
     "app.data.repair.r10_llm",
+    "app.data.repair.open_points",
+    "app.data.repair.nominatim",
     "app.pipelines.textsim",
     "app.pipelines.geo",
     "app.pipelines.gnis",

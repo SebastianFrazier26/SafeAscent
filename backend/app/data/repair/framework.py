@@ -26,6 +26,8 @@ REPAIRABLE_FIELDS = frozenset(
         "exp_rule_version",
         # R3 (r3-v5) clears a link whose point contradicts the row's state; no repair ever sets one.
         "mp_route_id",
+        # r3o (0014): which open source replaced a Google point, or google_fallback.
+        "coord_source",
     }
 )
 READABLE_COLUMNS = REPAIRABLE_FIELDS | {

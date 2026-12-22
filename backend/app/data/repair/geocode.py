@@ -596,6 +596,11 @@ def snapshot_fixes(
         if _owner_decided(past):
             skipped["owner_decided"] += 1
             continue
+        if any(field == LOCATION and version.startswith("r3o-") for field, version in past):
+            # r3o (2026-12-22) replaced a Google point with an open one; deciding from the snapshot
+            # would put the Google point back.
+            skipped["open_point"] += 1
+            continue
         if _labelled_elsewhere(precision, past):
             skipped["labelled_elsewhere"] += 1
             continue
