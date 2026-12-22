@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Stage D3: reviewed state backfill for held rows with no state (dry run only) - 2026-12-21
+
+- Owner ruling 2026-12-21: research where the no-state accidents are and backfill their state as the policy for them. `python -m app.data.repair.state_backfill --review-file ../data/review/<file>.csv [--accept-unreviewed-sure] [--out ../data/review/<file>.csv]` reads the reviewed backfill CSV (place text -> US state, or a foreign province/country, never forced into a US state; confidence `sure`/`likely`/`unknown`; `owner_decision` `agree`/`different`(+`owner_state`)/`leave_blank`), and re-runs the D3 held-link proposals in memory with those states (`d3-state-v1`). Every value must be one R3 already classifies (`us:XX` or `foreign:XX`), so an applied backfill could not stop `r3 --apply` at `r3-states`. A row that already has a state is never overwritten. Read-only, as `analyst` in a rolled-back READ ONLY transaction; there is no apply mode.
+- Rehearsal run (`mpc-2-rehearsal`, read-only): 140 held rows have no state (134 `no_state_unverified`, 5 `fallback_no_state`, 1 `state_level_route`). The agent's proposals put 131 in Canada and 8 in the US, 1 unknown (132 sure, 7 likely). With all proposed states: 134 confident leave-unlinked (131 outside the US), 3 confident links, 2 unsure; before, 135 confident leave-unlinked and 4 unsure.
+- Review fixes 2026-12-21: runs as `TARGET_HOST=<branch host> ANALYSTMOD app.data.repair.state_backfill …` through `held_links.read_only` and `held_links.analyst_engine` (refuses without an explicit, matching `TARGET_HOST`); Postgres-backed tests cover the dry run over the real loaders, the refusal to fill a row that has a state, and `_main`. Rerun read-only on `mpc-2-rehearsal` with the owner's answers: 140 filled, 135 confident leave-unlinked, 3 confident links, 2 unsure, 4 changed (as before).
+
 ### Stage D3: proposals for the 463 legacy links R3 holds - 2026-12-21
 
 - Owner ruling 2026-12-21: build a review step for the accidents R10 holds (`r3_unlinked`, `r3_unlinked_mismatch`), which no step saw. `python -m app.data.repair.held_links --out ../data/review/<file>.csv` proposes, per held accident, a catalog route or "leave unlinked", with a confidence and a one-line reason (rule `d3-held-v1`). It only proposes: it runs as the read-only `analyst` role inside a READ ONLY transaction that is rolled back, and writes nothing but the gitignored review CSV. Applying any proposal is a later, owner-present step.
