@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Open-Meteo key refusal stops the paid run - 2026-12-22
+
+- An archive answer of HTTP 400/401/403 whose reason names the API key or the plan (Open-Meteo's 403 "requires the API Professional or Enterprise plan", 400 "The supplied API key is invalid.") is now `OpenMeteoKeyRefused`. `era5_window run`/`topup` stops fill and normals after that first request (`stopped_key_refused`, exit 1, normals skipped) instead of spending the breaker's three requests; the message names `OPEN_METEO_API_KEY`, never its value.
+- Found on the C3 practice slice: the key the C3-1 line reads from Railway `backend` is the runtime key, which Open-Meteo accepts for forecasts but refuses for the archive. Per the 2026-10-11 ruling the Professional key is on no Railway service, so C3-1's key source needs to change (owner decision pending).
+
 ### Weather archive and yearly top-up - 2026-12-22
 
 - Owner ruling 2026-12-22: the weather history is a full archive bought once, then topped up one year a year, and nothing bought is deleted. Migration `0021_weather_archive` adds `internal.weather_archive` (one row per bucket, series zone and year, one `REAL[]` per daily variable). Normals buy only the runs of years neither the archive nor the stored ERA5 series hold, archive them, copy stored years in for free, and compute from the archive alone; the January top-up buys at most the year that entered the window.

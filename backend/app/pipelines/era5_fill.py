@@ -339,10 +339,11 @@ async def run(
     log status commit in one transaction; a failed or rejected chunk writes no conditions rows
     and blocks the rest of its group. `clock` stamps the spend (see pro_window.record_spend);
     None keeps the DB's own time. `breaker` stops the run after that many consecutive failed or
-    rejected chunks, so an upstream outage cannot spend the window on doomed requests."""
+    rejected chunks, so an upstream outage cannot spend the window on doomed requests. A refused key
+    stops the run after its first request whatever `breaker` says."""
     engine = engine_factory()
     done = failed = rejected = blocked = consecutive = pending_lag_edge = edge_trimmed = 0
-    stopped = tripped = closed = False
+    stopped = tripped = closed = key_refused = False
     failed_groups: set[str] = set()
     try:
         async with window_lock(engine):
@@ -397,6 +398,9 @@ async def run(
                         failed += 1
                     else:
                         rejected += 1
+                if fetched.key_refused:
+                    key_refused = True
+                    break
                 if breaker is not None and consecutive >= breaker:
                     tripped = True
                     break
@@ -408,7 +412,7 @@ async def run(
             "failed": failed,
             "rejected": rejected,
             "blocked_after_failure": blocked, "stopped_for_budget": stopped, "stopped_after_failures": tripped,
-            "stopped_window_closed": closed}
+            "stopped_window_closed": closed, "stopped_key_refused": key_refused}
 
 
 class PruneRefused(Exception):
