@@ -4,16 +4,17 @@
  * Interactive Mapbox GL map displaying climbing routes and regional risk information.
  * Features: clickable route markers, safety scores, date-based filtering
  */
-import { lazy, Suspense, useState, useRef, useCallback, useEffect, useMemo } from 'react';
+import { lazy, Suspense, useId, useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { Map as MapGL, NavigationControl, ScaleControl, Source, Layer, Popup } from 'react-map-gl';
 import {
   Backdrop, Box, Paper, Typography, CircularProgress, Dialog, DialogTitle,
-  DialogContent, DialogActions, Button, Chip, Divider, ToggleButtonGroup, ToggleButton, useMediaQuery
+  DialogContent, DialogActions, Button, ButtonBase, Chip, Collapse, Divider, ToggleButtonGroup, ToggleButton, useMediaQuery
 } from '@mui/material';
 import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { addDays, startOfToday, format } from 'date-fns';
+import { ExpandLess, ExpandMore } from '@mui/icons-material';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import RiskLegend from './RiskLegend';
 import { useRouteSafety } from '../hooks/useRouteSafety';
@@ -105,8 +106,11 @@ export default function MapView({ selectedRouteForZoom }) {
 
   const [routesReloadKey, setRoutesReloadKey] = useState(0);
   const retryRoutes = useCallback(() => setRoutesReloadKey((k) => k + 1), []);
-  // Read once at mount: the legend's open state is the user's after that.
-  const legendStartsOpen = useMediaQuery((theme) => theme.breakpoints.up('md'), { noSsr: true });
+  // On a phone the map comes first: map options and the legend start collapsed. Read once
+  // for the legend, whose open state is the user's after mount.
+  const isPhone = useMediaQuery((theme) => theme.breakpoints.down('md'), { noSsr: true });
+  const [controlsOpen, setControlsOpen] = useState(false);
+  const controlsId = useId();
 
   // Map view mode: 'clusters' (navigation) or 'risk' (risk coverage overlay)
   const [mapViewMode, setMapViewMode] = useState('clusters');
@@ -517,110 +521,132 @@ export default function MapView({ selectedRouteForZoom }) {
             top: 16,
             left: 16,
             p: 1.25,  // More compact
-            zIndex: 1,
+            zIndex: 2,
             bgcolor: 'background.paper',
             borderRadius: 2,
             maxWidth: 240,
           }}
         >
-          <Typography variant="body2" fontWeight={600} gutterBottom sx={{ mb: 0.75, fontSize: '0.85rem' }}>
-            📅 Forecast Date
-          </Typography>
-          <DatePicker
-            value={selectedDate}
-            onChange={(newDate) => setSelectedDate(newDate)}
-            minDate={today}
-            maxDate={maxDate}
-            slotProps={{
-              textField: {
-                size: 'small',
-                helperText: '3-day forecast',
-                sx: {
-                  width: 210,
-                  '& .MuiInputBase-root': {
-                    fontSize: '0.875rem',
-                  },
-                  '& .MuiFormHelperText-root': {
-                    fontSize: '0.65rem',
-                    marginTop: '2px',
+          {isPhone && (
+            <ButtonBase
+              onClick={() => setControlsOpen((v) => !v)}
+              aria-expanded={controlsOpen}
+              aria-controls={controlsId}
+              sx={{ width: '100%', justifyContent: 'space-between', gap: 1, borderRadius: 1, px: 0.5, py: 0.25 }}
+            >
+              <Box sx={{ textAlign: 'left' }}>
+                <Typography variant="body2" component="span" fontWeight={600} sx={{ display: 'block', fontSize: '0.85rem' }}>
+                  Map options
+                </Typography>
+                <Typography variant="caption" component="span" color="text.secondary" sx={{ display: 'block' }}>
+                  {format(selectedDate, 'MMM d')} · {mapViewMode === 'clusters' ? 'Clusters' : 'Risk coverage'} · {seasonFilter === 'rock' ? 'Rock' : 'Ice'}
+                </Typography>
+              </Box>
+              {controlsOpen ? <ExpandLess fontSize="small" /> : <ExpandMore fontSize="small" />}
+            </ButtonBase>
+          )}
+          <Collapse in={!isPhone || controlsOpen} id={controlsId}>
+          <Box sx={{ pt: isPhone ? 1 : 0 }}>
+            <Typography variant="body2" fontWeight={600} gutterBottom sx={{ mb: 0.75, fontSize: '0.85rem' }}>
+              📅 Forecast Date
+            </Typography>
+            <DatePicker
+              value={selectedDate}
+              onChange={(newDate) => setSelectedDate(newDate)}
+              minDate={today}
+              maxDate={maxDate}
+              slotProps={{
+                textField: {
+                  size: 'small',
+                  helperText: '3-day forecast',
+                  sx: {
+                    width: 210,
+                    '& .MuiInputBase-root': {
+                      fontSize: '0.875rem',
+                    },
+                    '& .MuiFormHelperText-root': {
+                      fontSize: '0.65rem',
+                      marginTop: '2px',
+                    }
                   }
                 }
-              }
-            }}
-          />
+              }}
+            />
 
-          <Divider sx={{ my: 1.25 }} />
+            <Divider sx={{ my: 1.25 }} />
 
-          <Typography variant="body2" fontWeight={600} gutterBottom sx={{ mb: 0.75, fontSize: '0.85rem' }}>
-            🗺️ Map View
-          </Typography>
-          <ToggleButtonGroup
-            value={mapViewMode}
-            exclusive
-            onChange={(event, newMode) => {
-              if (newMode !== null) {
-                setMapViewMode(newMode);
-              }
-            }}
-            size="small"
-            fullWidth
-            sx={{
-              mb: 0.5,
-              '& .MuiToggleButton-root': {
-                fontSize: '0.75rem',
-                py: 0.5,
-              }
-            }}
-          >
-            <ToggleButton value="clusters">
-              Clusters
-            </ToggleButton>
-            <ToggleButton value="risk">
-              Risk Coverage
-            </ToggleButton>
-          </ToggleButtonGroup>
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontSize: '0.65rem', lineHeight: 1.25 }}>
-            {mapViewMode === 'clusters'
-              ? 'Cluster navigation mode'
-              : 'Regional risk overlay mode'}
-          </Typography>
+            <Typography variant="body2" fontWeight={600} gutterBottom sx={{ mb: 0.75, fontSize: '0.85rem' }}>
+              🗺️ Map View
+            </Typography>
+            <ToggleButtonGroup
+              value={mapViewMode}
+              exclusive
+              onChange={(event, newMode) => {
+                if (newMode !== null) {
+                  setMapViewMode(newMode);
+                }
+              }}
+              size="small"
+              fullWidth
+              sx={{
+                mb: 0.5,
+                '& .MuiToggleButton-root': {
+                  fontSize: '0.75rem',
+                  py: 0.5,
+                }
+              }}
+            >
+              <ToggleButton value="clusters">
+                Clusters
+              </ToggleButton>
+              <ToggleButton value="risk">
+                Risk Coverage
+              </ToggleButton>
+            </ToggleButtonGroup>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontSize: '0.65rem', lineHeight: 1.25 }}>
+              {mapViewMode === 'clusters'
+                ? 'Cluster navigation mode'
+                : 'Regional risk overlay mode'}
+            </Typography>
 
-          <Divider sx={{ my: 1.25 }} />
+            <Divider sx={{ my: 1.25 }} />
 
-          <Typography variant="body2" fontWeight={600} gutterBottom sx={{ mb: 0.75, fontSize: '0.85rem' }}>
-            🧗 Route Season
-          </Typography>
-          <ToggleButtonGroup
-            value={seasonFilter}
-            exclusive
-            onChange={(event, newFilter) => {
-              if (newFilter !== null) {
-                setSeasonFilter(newFilter);
-              }
-            }}
-            size="small"
-            fullWidth
-            sx={{
-              mb: 0.5,
-              '& .MuiToggleButton-root': {
-                fontSize: '0.8rem',
-                py: 0.5,
-                px: 2,
-              }
-            }}
-          >
-            <ToggleButton value="rock">
-              🪨 Rock
-            </ToggleButton>
-            <ToggleButton value="winter">
-              ❄️ Ice
-            </ToggleButton>
-          </ToggleButtonGroup>
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontSize: '0.65rem', lineHeight: 1.25 }}>
-            {seasonFilter === 'rock'
-              ? 'Rock routes (alpine, trad, sport, aid)'
-              : 'Ice & mixed routes'}
-          </Typography>
+            <Typography variant="body2" fontWeight={600} gutterBottom sx={{ mb: 0.75, fontSize: '0.85rem' }}>
+              🧗 Route Season
+            </Typography>
+            <ToggleButtonGroup
+              value={seasonFilter}
+              exclusive
+              onChange={(event, newFilter) => {
+                if (newFilter !== null) {
+                  setSeasonFilter(newFilter);
+                }
+              }}
+              size="small"
+              fullWidth
+              sx={{
+                mb: 0.5,
+                '& .MuiToggleButton-root': {
+                  fontSize: '0.8rem',
+                  py: 0.5,
+                  px: 2,
+                }
+              }}
+            >
+              <ToggleButton value="rock">
+                🪨 Rock
+              </ToggleButton>
+              <ToggleButton value="winter">
+                ❄️ Ice
+              </ToggleButton>
+            </ToggleButtonGroup>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontSize: '0.65rem', lineHeight: 1.25 }}>
+              {seasonFilter === 'rock'
+                ? 'Rock routes (alpine, trad, sport, aid)'
+                : 'Ice & mixed routes'}
+            </Typography>
+          </Box>
+          </Collapse>
         </Paper>
 
         {error && (
@@ -630,8 +656,9 @@ export default function MapView({ selectedRouteForZoom }) {
             sx={{
               position: 'absolute',
               top: 16,
-              left: '50%',
-              transform: 'translateX(-50%)',
+              left: { xs: 16, md: '50%' },
+              right: { xs: 16, md: 'auto' },
+              transform: { xs: 'none', md: 'translateX(-50%)' },
               zIndex: 2,
               px: 2,
               py: 1,
@@ -655,6 +682,7 @@ export default function MapView({ selectedRouteForZoom }) {
           <Paper
             elevation={2}
             sx={{
+              display: { xs: 'none', md: 'block' },
               position: 'absolute',
               top: 16,
               left: '50%',
@@ -676,7 +704,7 @@ export default function MapView({ selectedRouteForZoom }) {
           sx={{
             position: 'absolute',
             // Starts below the date/view panel so an open legend scrolls instead of covering it.
-            top: 340,
+            top: { xs: 80, md: 340 },
             bottom: 40,
             left: 16,
             right: { xs: 16, sm: 'auto' },
@@ -688,7 +716,7 @@ export default function MapView({ selectedRouteForZoom }) {
             '& > *': { pointerEvents: 'auto' },
           }}
         >
-          <RiskLegend defaultExpanded={legendStartsOpen} />
+          <RiskLegend defaultExpanded={!isPhone} />
           {loading && (
             <Paper role="status" elevation={3} sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 1, borderRadius: 2 }}>
               <CircularProgress size={16} thickness={5} aria-hidden />
