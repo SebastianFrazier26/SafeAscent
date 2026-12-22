@@ -93,6 +93,23 @@ OWNER_ACCEPTED_LINKS: dict[int, str] = {
     3082: "owner 2026-12-21 (card u3082): 'link the first one'",
     3888: "owner 2026-12-21 (card u3888): the Original Route of the Rainbow Wall is in Juniper Canyon",
 }
+# The owner's answers on the kept-links page (2026-12-21), by accident: "pass" applies the pass's pick,
+# whose name the applied row must still carry (the page showed it), "keep" leaves the current link.
+# "28 use the pass's pick"; keep k2777, k2783, k4574; k2396 "same as k3747" (both the Prow on
+# Washington Column).
+OWNER_KEPT_ANSWERS: dict[int, tuple[str, str | None]] = {
+    2396: ("pass", "Prow, The"), 2459: ("pass", "Southwest Couloir"), 2517: ("pass", "South Side (Hogsback)"),
+    2533: ("pass", "Southwest Couloir"), 2777: ("keep", None), 2783: ("keep", None), 2854: ("pass", "Jamcrack"),
+    2896: ("pass", "East Ridge"), 2991: ("pass", "North Chimney"), 3057: ("pass", "Cave Route, The"),
+    3220: ("pass", "South Face Route"), 3314: ("pass", "North Chimney"), 3317: ("pass", "Cave Route, The"),
+    3404: ("pass", "East Chimney"), 3491: ("pass", "Jamcrack"), 3647: ("pass", "honey comb haulbags"),
+    3747: ("pass", "Prow, The"), 3760: ("pass", "Dark Star"), 3764: ("pass", "North Ridge"),
+    3842: ("pass", "Little John, Left"), 3868: ("pass", "Standard Route"), 4158: ("pass", "East Buttress"),
+    4224: ("pass", "North Chimney"), 4275: ("pass", "Childs Play"), 4316: ("pass", "The Trough"),
+    4336: ("pass", "North Arete"), 4505: ("pass", "Little John, Right"), 4574: ("keep", None),
+    4720: ("pass", "East Face"), 4721: ("pass", "East Face"), 4749: ("pass", "East Ridge"),
+    4907: ("pass", "Bongo Fury AKA FZMB"),
+}
 
 
 def _stem(token: str) -> str:

@@ -24,8 +24,10 @@ REPAIRABLE_FIELDS = frozenset(
         "inclusion_flag", "incident_group_id", "is_canonical", "severity_scale", "excluded_reason",
         "source_url", "exp_years_climbing", "exp_stated_level", "exp_first_season", "guided",
         "exp_rule_version",
-        # R3 (r3-v5) clears a link whose point contradicts the row's state; no repair ever sets one.
+        # R3 (r3-v5) clears a link whose point contradicts the row's state; D3 (d3-kept-v1) moves an owner-reviewed one.
         "mp_route_id",
+        # D3 (d3-state-v1, owner 2026-12-21): the reviewed backfill fills a blank state, never replaces one.
+        "state",
     }
 )
 READABLE_COLUMNS = REPAIRABLE_FIELDS | {

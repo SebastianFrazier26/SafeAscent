@@ -241,6 +241,8 @@ GRANT SELECT, INSERT, DELETE ON internal.exposure_index TO ingest;
 -- A route is withdrawn by status, never deleted (accident links may name it), so no DELETE.
 \if :at_0015
 GRANT SELECT, INSERT, UPDATE ON public.supplemental_areas, public.supplemental_routes TO ingest;
+-- D3 d3-states (owner 2026-12-21): the reviewed backfill fills accidents.state where it is blank.
+GRANT UPDATE (state) ON public.accidents TO ingest;
 \endif
 
 RESET ROLE;
