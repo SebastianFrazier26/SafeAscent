@@ -17,7 +17,7 @@ class MpRoute(Base):
         Index("idx_mp_routes_location", "location_id"),
         Index("idx_mp_routes_name", "name"),
         Index("idx_mp_routes_type", "type"),
-        # 0015: the typeahead's ILIKE '%term%'.
+        # 0016: the typeahead's ILIKE '%term%'.
         Index("mp_routes_name_trgm", "name", postgresql_using="gin", postgresql_ops={"name": "gin_trgm_ops"}),
     )
 

@@ -271,7 +271,7 @@ def _owner_db(dbname: str) -> str:
         # PostGIS is not a trusted extension; on Neon it predates the owner's objects too.
         "CREATE EXTENSION postgis;"
         # Prod order: the owner runs db/owner/extensions_mp_catalog.sql before 0008 and
-        # db/owner/extensions_search.sql before 0015 (migrator cannot create extensions).
+        # db/owner/extensions_search.sql before 0016 (migrator cannot create extensions).
         "CREATE EXTENSION ltree;"
         "CREATE EXTENSION pg_trgm;",
     )

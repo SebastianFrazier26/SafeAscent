@@ -6,10 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Migration 0015: trigram indexes for the typeahead search - 2026-12-21
+### Migration 0016: trigram indexes for the typeahead search - 2026-12-21
 
-- `0015_search_trgm_indexes` adds GIN `gin_trgm_ops` indexes on `mp_routes.name` and `mp_locations.name`, so the search box's `ILIKE '%term%'` stops scanning every row. On 165,000 synthetic routes (emulated local PostGIS) an 8-row search went from 1,129 ms (seq scan) to 30 ms (bitmap index scan). Terms under three characters have no trigram and still scan.
-- Applied in the owner session, not by CI or an agent: first `backend/db/owner/extensions_search.sql` as the database owner (`CREATE EXTENSION IF NOT EXISTS pg_trgm`; `migrator` cannot create extensions, same as `ltree` before 0008), then `alembic upgrade` as `migrator`, rehearsed on a Neon branch first. The migration refuses with that instruction if the extension is missing. No new relations, so no grants change. Chained after `0014_multi_fatal_severity` (PR #53, carried by PR #54); merge after both.
+- `0016_search_trgm_indexes` adds GIN `gin_trgm_ops` indexes on `mp_routes.name` and `mp_locations.name`, so the search box's `ILIKE '%term%'` stops scanning every row. On 165,000 synthetic routes (emulated local PostGIS) an 8-row search went from 1,129 ms (seq scan) to 30 ms (bitmap index scan). Terms under three characters have no trigram and still scan.
+- Applied in the owner session, not by CI or an agent: first `backend/db/owner/extensions_search.sql` as the database owner (`CREATE EXTENSION IF NOT EXISTS pg_trgm`; `migrator` cannot create extensions, same as `ltree` before 0008), then `alembic upgrade` as `migrator`, rehearsed on a Neon branch first. The migration refuses with that instruction if the extension is missing. No new relations, so no grants change. Chained after `0015_story_death_tags` (`feat/multi-fatal-story-tags`, on #53); renumbered from 0015 on 2026-12-22 by the main session's migration numbering (0014 #53, 0015 story tags, 0016 this, 0017 map-hidden routes, 0018 reserved for daily scores). Merge after #53, #54 and the story-tags branch.
 
 ### Review fixes on #54 - 2026-12-22
 
