@@ -18,6 +18,7 @@ import { addDays, startOfToday, format } from 'date-fns';
 import { ExpandLess, ExpandMore } from '@mui/icons-material';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import RiskLegend from './RiskLegend';
+import ChunkErrorBoundary from './ChunkErrorBoundary';
 import { useRouteSafety } from '../hooks/useRouteSafety';
 import { routeSafetyProps } from '../utils/riskUtils';
 import {
@@ -36,7 +37,8 @@ const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN;
 // recharts and the modal are ~300 KB and only needed after a route click, so they leave the
 // entry chunk; the idle prefetch below usually has the chunk cached before that click.
 const loadRouteAnalyticsModal = () => import('./RouteAnalyticsModal');
-const RouteAnalyticsModal = lazy(loadRouteAnalyticsModal);
+// React.lazy caches a rejected import, so a retry needs a fresh lazy component.
+const lazyRouteAnalyticsModal = () => lazy(loadRouteAnalyticsModal);
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
 
@@ -80,6 +82,8 @@ export default function MapView({ selectedRouteForZoom }) {
   const [selectedRoute, setSelectedRoute] = useState(null);
   // Stays mounted after the first open so the Dialog keeps its close transition.
   const [analyticsMounted, setAnalyticsMounted] = useState(false);
+  const [RouteAnalyticsModal, setRouteAnalyticsModal] = useState(lazyRouteAnalyticsModal);
+  const retryAnalyticsChunk = useCallback(() => setRouteAnalyticsModal(lazyRouteAnalyticsModal), []);
   if (selectedRoute && !analyticsMounted) setAnalyticsMounted(true);
   const { state: safetyState, retry: retrySafety } = useRouteSafety(
     selectedRoute?.properties?.id ?? null,
@@ -151,7 +155,8 @@ export default function MapView({ selectedRouteForZoom }) {
   useEffect(() => {
     const idle = window.requestIdleCallback ?? ((cb) => window.setTimeout(cb, 2000));
     const cancel = window.cancelIdleCallback ?? window.clearTimeout;
-    const handle = idle(() => { loadRouteAnalyticsModal(); });
+    // A failed prefetch is harmless: the real load on click retries and has its own boundary.
+    const handle = idle(() => { loadRouteAnalyticsModal().catch(() => {}); });
     return () => cancel(handle);
   }, []);
 
@@ -734,22 +739,24 @@ export default function MapView({ selectedRouteForZoom }) {
       </Box>
 
       {analyticsMounted && (
-        <Suspense
-          fallback={
-            <Backdrop open sx={{ zIndex: (theme) => theme.zIndex.modal }}>
-              <CircularProgress color="inherit" aria-label="Loading route analytics" />
-            </Backdrop>
-          }
-        >
-          <RouteAnalyticsModal
-            open={!!selectedRoute}
-            onClose={() => setSelectedRoute(null)}
-            routeData={modalRouteData}
-            selectedDate={format(selectedDate, 'yyyy-MM-dd')}
-            safety={safetyState}
-            onRetrySafety={retrySafety}
-          />
-        </Suspense>
+        <ChunkErrorBoundary onRetry={retryAnalyticsChunk} onClose={() => setSelectedRoute(null)}>
+          <Suspense
+            fallback={
+              <Backdrop open sx={{ zIndex: (theme) => theme.zIndex.modal }}>
+                <CircularProgress color="inherit" aria-label="Loading route analytics" />
+              </Backdrop>
+            }
+          >
+            <RouteAnalyticsModal
+              open={!!selectedRoute}
+              onClose={() => setSelectedRoute(null)}
+              routeData={modalRouteData}
+              selectedDate={format(selectedDate, 'yyyy-MM-dd')}
+              safety={safetyState}
+              onRetrySafety={retrySafety}
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
       )}
     </LocalizationProvider>
   );

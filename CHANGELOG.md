@@ -22,11 +22,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `@sentry/react`, on only when the `VITE_SENTRY_DSN` build arg is set (`.env.example`, `frontend/Dockerfile`, `test_env_example_parity.py`). The SDK is a separate chunk (51 KB gzip) loaded after start-up, so a build without the DSN ships none of it and the entry chunk is unchanged.
 - No personal data (owner ruling 2026-12-22): every `dataCollection` category off (user, cookies, headers, bodies, query params), then `beforeSend`/`beforeBreadcrumb` drop `user`, request headers/cookies/body, every URL query string, and console breadcrumb text. No session replay; 5% performance traces; no trace headers on API calls (they would need a CORS preflight).
+- Performance transactions go through the same scrubber (`beforeSendTransaction`). `VITE_SENTRY_DSN` is declared with `preserve()` on the frontend service in `.railway/railway.ts` and passed as a build arg in `docker-compose.yml`; unset or empty, reporting stays off and the service builds as before.
 - `AppErrorBoundary`: a render error shows a reload screen instead of a blank page, and is reported.
 
 ### Frontend: map-first phone layout with a bottom sheet - 2026-12-22
 
 - Below the `md` breakpoint the map fills the screen and search sits in a bottom sheet (`components/BottomSheet.tsx`, no new dependency) with three heights: peek (the search field), half and full. Drag the handle, tap it to step up, or use the arrow keys; focus entering the sheet (Tab, or tapping the search field) opens it fully so the field clears the on-screen keyboard; Escape collapses it and returns focus to the handle. Picking a result drops it back to peek so the map can show the route.
+- A drag that pauses for more than 100 ms before release snaps by position, not as a fling; Escape already handled by the search popup does not also collapse the sheet.
 - The map stops where the collapsed sheet starts, so the Mapbox attribution and scale stay visible. Map options (date, view, season) and the legend start collapsed on phones, with a one-line summary; the route analytics dialog is full screen; the footer disclaimer moves into the sheet.
 - `App.jsx` -> `App.tsx`; height uses `100dvh` where supported. Desktop layout unchanged.
 
@@ -47,6 +49,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Frontend: lighter first load - 2026-12-22
 
 - The route analytics modal (with recharts) is lazy-loaded and prefetched when the browser is idle; the entry chunk drops from 1,306 KB (390 KB gzip) to 745 KB (227 KB gzip).
+- A failed modal chunk load (network drop, or an open tab asking for the previous deploy's file) shows a Try again / Reload page / Close prompt (`ChunkErrorBoundary`) instead of unmounting the app; the idle prefetch swallows its own failure.
 - `axios` replaced by a small `fetch` client in `services/api.ts` (same `get`/`post` shape, 30 s timeout, caller `AbortSignal` passed through, a 200 with an unparseable body is an error, never a score).
 - Roboto 300 dropped (no text uses it); `preconnect`/`dns-prefetch` to `api.mapbox.com`.
 - Local Lighthouse mobile (no Mapbox token, map canvas not drawn): performance 64 -> 69, FCP 4.8 -> 4.1 s, LCP 6.4 -> 5.7 s.
