@@ -630,6 +630,29 @@ def test_an_edge_chunk_stopping_far_before_the_lag_edge_is_rejected_and_counts_f
 
 
 @requires_pg
+def test_a_refused_key_stops_the_fill_after_one_request_whatever_the_breaker():
+    gaps = [Gap(B, TZ, date(2018, 1, 1), date(2018, 12, 31), "backward"),
+            Gap(B, TZ, date(2016, 1, 1), date(2016, 12, 31), "backward")]
+    sent: list[str] = []
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.params["start_date"])
+        return httpx.Response(403, json={"error": True,
+                                         "reason": "This API endpoint requires the API Professional or Enterprise plan"})
+
+    async def scenario(url: str):
+        return await _fill(url, refuse, gaps[0], batch=1, breaker=3, gaps=gaps)
+
+    with migrated_db(seed_sql=SERIES_SEED) as name:
+        result = asyncio.run(scenario(sa_url(name)))
+        log = asyncio.run(_log(sa_url(name)))
+    assert len(sent) == 1
+    assert (result["failed"], result["done"], result["stopped_key_refused"]) == (1, 0, True)
+    assert result["stopped_after_failures"] is False
+    assert [row[0] for row in log] == ["failed"]
+
+
+@requires_pg
 def test_a_mixed_edge_chunk_is_done_and_its_unpublished_bucket_keeps_its_span_and_stopgap_rows():
     from app.pipelines.grid import bucket_center
 

@@ -135,6 +135,8 @@ def test_a_key_only_in_the_env_file_is_refused(monkeypatch):
     ("normals", {"failed": 1, "rejected": 0}),
     ("normals", {"failed": 0, "rejected": 1}),
     ("fill", {"failed": 0, "rejected": 0, "stopped_after_failures": True}),
+    ("fill", {"failed": 1, "rejected": 0, "stopped_key_refused": True}),
+    ("normals", {"failed": 0, "rejected": 0, "stopped_key_refused": True}),
     ("prune", {"refused": "no incident series found"}),
     ("prune", {"deleted_rows": 0, "archive": {"years_refused": 1}}),
 ])

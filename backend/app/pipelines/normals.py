@@ -477,7 +477,7 @@ async def run(
     engine = engine_factory()
     derived = bought = failed = rejected = batches = consecutive = years_bought = 0
     billed_total = 0.0
-    stopped = tripped = closed = False
+    stopped = tripped = closed = key_refused = False
     try:
         async with window_lock(engine):
             async with engine.connect() as conn:
@@ -532,13 +532,16 @@ async def run(
                             failed += 1
                         else:
                             rejected += 1
+                    if fetched.key_refused:
+                        key_refused = True
+                        break
                     if breaker is not None and consecutive >= breaker:
                         tripped = True
                         break
                     if fetched.budget_exhausted:
                         stopped = True
                         break
-                if stopped or tripped or closed:
+                if stopped or tripped or closed or key_refused:
                     break
             ready = [p for p in plans if not unbought[p.grid_bucket]]
             for i in range(0, len(ready), batch):
@@ -552,4 +555,5 @@ async def run(
     return {"period": list(period), "due": len(due), "batches": batches, "derived_buckets": derived,
             "bought_buckets": bought, "done": derived + bought, "years_bought": years_bought, "failed": failed,
             "rejected": rejected, "units_billed": billed_total, "stopped_for_budget": stopped,
-            "stopped_after_failures": tripped, "stopped_window_closed": closed}
+            "stopped_after_failures": tripped, "stopped_window_closed": closed,
+            "stopped_key_refused": key_refused}

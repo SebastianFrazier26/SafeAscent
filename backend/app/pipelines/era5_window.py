@@ -345,7 +345,9 @@ async def run_window(
             fill = await era5_fill.run(engine_factory, client, chunks, today=today, budget=budget, window=window,
                                        clock=clock, breaker=FAILURE_BREAKER)
             result["fill"] = fill
-            if fill["stopped_after_failures"]:
+            if fill["stopped_key_refused"]:
+                result["normals"] = {"skipped": "fill stopped: the archive refused the key"}
+            elif fill["stopped_after_failures"]:
                 result["normals"] = {"skipped": "fill stopped after consecutive failures"}
             else:
                 result["normals"] = await normals.run(engine_factory, client, due, today=today, batch=batch,
@@ -358,12 +360,14 @@ async def run_window(
 
 
 def exit_status(result: dict[str, object]) -> int:
-    """1 when any chunk or batch failed or was rejected, a breaker stopped the window, the window
-    closed mid-run, the prune refused, or an old year could not be verified in the archive (it was kept)."""
+    """1 when any chunk or batch failed or was rejected, a breaker stopped the window, the archive
+    refused the key, the window closed mid-run, the prune refused, or an old year could not be verified in
+    the archive (it was kept)."""
     for part in ("fill", "normals"):
         value = result.get(part)
         if isinstance(value, dict) and (value.get("failed") or value.get("rejected")
-                                        or value.get("stopped_after_failures") or value.get("stopped_window_closed")):
+                                        or value.get("stopped_after_failures") or value.get("stopped_window_closed")
+                                        or value.get("stopped_key_refused")):
             return 1
     pruned = result.get("prune")
     if isinstance(pruned, dict) and ("refused" in pruned or (isinstance(pruned.get("archive"), dict)
