@@ -47,6 +47,7 @@ STEPS: dict[str, Step] = {
     "r10-import": legacy_links.run_r10_import,
     "d3-states": d3_apply.run_d3_states,
     "d3-links": d3_apply.run_d3_links,
+    "d3-state-fix": d3_apply.run_d3_state_fix,
 }
 
 

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### D3: owner-ruled corrections of wrong recorded states - 2026-12-22
+
+- New owner-present step `d3-state-fix` (`app.data.repair.d3_apply`, dry run by default, as `ingest`): replaces a recorded state the owner ruled wrong where the place is known (owner 2026-12-22: "correct wrong recorded states where the place is known"), rule `d3-state-fix-v1`, method `agent_correction`, audited in `internal.accident_revisions` with the old value. Each CSV row names the state it replaces; a row whose state changed since review is quarantined and the apply refuses. First use: Mount Tammany (2) to New Jersey, Twin Arches and Rainbow Falls to Tennessee. Runbook: the corrections run before the r3o agent-point imports (#73), which refuse a point whose state differs from the recorded one.
+
 ### R3 r3-v8: backfilled foreign places leave the model's data; one session order - 2026-12-22
 
 - Found by the death-tags work: `d3-states` wrote the 140 reviewed states (132 Canadian) but nothing set `country`, so the Canadian rows stayed in `accidents_clean` against the owner's ruling ("record canadian accidents but leave out for now"). r3 reads the frozen snapshot, where those states are blank, so re-running r3 alone changed nothing. r3-v8 reads the `d3-state-v1` value for a blank snapshot state (never over a stated one); a new rule version because every field's revision is keyed by it. The r3 dry run now lists `would_change`/`would_change_ids` (`framework.pending`, read-only), so the runbook gates on exactly which rows change.

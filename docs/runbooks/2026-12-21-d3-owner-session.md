@@ -92,6 +92,20 @@ Expected: first file `proposed_total 140`, `by_region {foreign: 132, us: 8}`, no
 `applied 140`, rerun `proposed_total 0, already_set 140`; second file `applied 7`, `by_region {foreign: 7}`. Any
 `has_other_state`: STOP (the apply refuses). `accidents_clean` is still 3001: `country` is r3's to set (5b).
 
+**5a. Wrong recorded states (`d3-state-fix`, owner 2026-12-22).** Before the r3o agent-point imports (#73):
+those imports refuse a point whose state differs from the recorded one, so 2726, 4723, 3569 and 3618 import only
+after this step.
+
+```bash
+ING d3-state-fix --review-file $P/state_corrections_2026-12-22.csv            # dry run
+ING d3-state-fix --review-file $P/state_corrections_2026-12-22.csv --apply
+ING d3-state-fix --review-file $P/state_corrections_2026-12-22.csv            # rerun: proposed_total 0
+```
+
+`$P` is `~/Developer/safeascent-private/manual` (the file is private, never committed). Expected: `proposed_total 4`
+(`state=New Jersey` 2, `state=Tennessee` 2), nothing quarantined, apply `applied 4`, rerun `already_set 4`. Any
+`state_changed_since_review`: STOP (the apply refuses). Undo: the `d3-state-fix-v1` revisions hold each old value.
+
 **5b. r3 (r3-v8): the backfilled places get their country.** r3 reads the frozen snapshot, where these 147 states
 are blank; r3-v8 reads the `d3-state-v1` value for a blank snapshot state (never over a stated one), so a backfilled
 foreign place becomes `foreign_place` (country CA/MX, point cleared, as r3 treats every foreign row) and leaves
