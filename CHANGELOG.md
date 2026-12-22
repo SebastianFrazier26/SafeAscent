@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Frontend: lighter first load - 2026-12-22
 
 - The route analytics modal (with recharts) is lazy-loaded and prefetched when the browser is idle; the entry chunk drops from 1,306 KB (390 KB gzip) to 745 KB (227 KB gzip).
+- A failed modal chunk load (network drop, or an open tab asking for the previous deploy's file) shows a Try again / Reload page / Close prompt (`ChunkErrorBoundary`) instead of unmounting the app; the idle prefetch swallows its own failure.
 - `axios` replaced by a small `fetch` client in `services/api.ts` (same `get`/`post` shape, 30 s timeout, caller `AbortSignal` passed through, a 200 with an unparseable body is an error, never a score).
 - Roboto 300 dropped (no text uses it); `preconnect`/`dns-prefetch` to `api.mapbox.com`.
 - Local Lighthouse mobile (no Mapbox token, map canvas not drawn): performance 64 -> 69, FCP 4.8 -> 4.1 s, LCP 6.4 -> 5.7 s.
