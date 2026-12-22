@@ -90,9 +90,11 @@ VIEWS = ("accidents_clean", "accidents_clean_daily", "accident_conditions")
 # Every non-owner grant on the three views, as GRANT statements. Recreated views get only
 # migrator's default privileges (app, analyst); ingest's (grants_phase2.sql) and trainer's
 # (grants_phase3.sql) would be lost, so they are copied back rather than left to a manual rerun.
+# Column-level grants (attacl) are not copied: none exist on these views (grants_phase2/3.sql).
 SAVED_GRANTS = (
     "SELECT 'GRANT ' || a.privilege_type || ' ON public.' || quote_ident(c.relname) || ' TO ' || "
-    "CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(r.rolname) END "
+    "CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(r.rolname) END || "
+    "CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END "
     "FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee "
     "WHERE c.relnamespace = 'public'::regnamespace AND c.relname IN ({}) AND a.grantee <> c.relowner "
     "ORDER BY 1"
