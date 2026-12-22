@@ -196,16 +196,87 @@ and `test_cm_training_set_has_no_aac_placeholder_dates` (both already fail on `m
 failure: STOP. Run this also at the end of a session that stops after Step 5 (then compare with the branch's
 numbers at the same point, which were not recorded: report them, do not gate on them).
 
-### Step C3. The one weather run - C3 run sheet S1-S3, 4a-4g (needs #47, #49 on main; 4a needs prod at `0015`).
-**Not in this session: see B2-B4.**
+### Step C3. The one weather run, as the archive backfill (owner ruling 2026-12-22) - C3 run sheet S1-S3, 4a-4g.
+**Not in this session yet: see B2-B4 and B6.**
 
-Rehearsed only up to `plan` and `register` on `chain-rehearsal`: before register `total_units 1,733,720`,
-`unregistered_route_buckets 2` (~730 units); `register` `accident_tz_changed 20`, `border_rule_series 10`,
-`border_rule_accidents 1`, `route_series 4051`, `incident_series 269`, `series_total 4114`; after register
-`total_units 1,733,720` (fill 660,749, normals 1,072,971 over 4,111 buckets), `over_plan_stop false`, the same for
-window starts 2026-12-22 and 2027-01-10. About 1.73M of the 4.5M stop, inside the 5M-unit Professional month. No
-paid call has been made on any branch (no `era5w1_*` file exists anywhere).
+Owner ruling 2026-12-22: run the weather history now; it is a full archive bought once, then topped up one year a
+year, and nothing bought is deleted. Code: `feat/weather-archive` (spec
+`docs/superpowers/specs/2026-12-22-weather-archive-design.md`). Normals keep every year they use in
+`internal.weather_archive` (migration `0021`) and buy only the years neither the archive nor the stored ERA5 series
+hold; the prune keeps ERA5 rows. So a December window no longer has to be redone in January (B2 no longer applies
+once the archive code runs): January buys only the 90-day re-fetch, the new days, and at most the one new normals
+year per bucket the fill did not complete.
 
+**Prerequisites (each a STOP if missing):** `feat/weather-archive` merged with `0021` re-chained after the last
+revision on `main`; prod migrated to `0021` (`MIG current` prints it), then `grants_phase2.sql` +
+`verify_roles_phase2.sql` and `grants_phase3.sql` + `verify_roles_phase3.sql` all PASS; the C3 run sheet's S1 gate
+`owner_purchase_confirmed` and window start file exist.
+
+The blocks below replace 4b-4f's `run` lines; 4a, 4g and every gate of the C3 run sheet stay as written.
+
+<!-- c3-archive:dry -->
+```bash
+( cd <repo-root>/backend && . scripts/runbook_helpers.sh && export TARGET_HOST=production || exit 1
+  # PRODUCTION, read-only
+  W="$(cat ../data/review/era5w1_window_start.txt)" || exit 1
+  INGMOD app.pipelines.era5_window register >/dev/null || exit 1
+  save_once ../data/review/era5w1_topup_dry_prod.json INGMOD app.pipelines.era5_window topup --window-start "$W" \
+    --initial-window --dry-run --max-units 4500000 )
+```
+
+Expected (rehearsed on `archive-rehearsal`, reset from production 2026-12-22 15:57 UTC, before `register`, window
+2026-12-22): `fill_units 659,605`, `chunks 170`, `normals_buckets_due 4,100`, `normals_buckets_buying 3,831`,
+`normals_years_to_buy 26,817`, `normals_units 701,073`, `total_units 1,360,678`, `window_units_spent 0`,
+`fits_max_units true`. After `register` (9 more route buckets) expect about +2,600 units and 4,109 due buckets; the
+merged chain's register (`chain-rehearsal`) gave `series_total 4114`. **STOP** if `total_units` is above 1,400,000,
+`window_units_spent` is not 0, or `fits_max_units` is false.
+
+<!-- c3-archive:run -->
+```bash
+( cd <repo-root>/backend && . scripts/runbook_helpers.sh && export TARGET_HOST=production || exit 1
+  # PRODUCTION (paid)
+  W="$(cat ../data/review/era5w1_window_start.txt)" || exit 1
+  OPEN_METEO_API_KEY="$(railway variable list --service backend --json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("OPEN_METEO_API_KEY", ""))')" || exit 1
+  [ -n "${OPEN_METEO_API_KEY:-}" ] || { echo "refusing: OPEN_METEO_API_KEY missing" >&2; exit 1; }
+  export OPEN_METEO_API_KEY
+  bg_start ../data/review/logs/era5w1_topup_prod.log INGMOD app.pipelines.era5_window topup --window-start "$W" \
+    --initial-window --max-units 1500000 )
+```
+
+`--max-units 1500000` is the dry run's total plus about 10%; the window cap is cumulative, so a rerun after a stop
+continues inside it and buys nothing it already holds (idempotent: archived years and stored days are never bought
+again). Duration: one to two days wall time, in `bg_start` slices if the 10-minute tool limit applies.
+
+**Stop conditions (STOP: run nothing further on production, report):**
+
+- Any `source_ingest_log` problem containing `HTTP 403` or "requires the API Professional or Enterprise plan" (the
+  archive refused the key). Observed on the rehearsal: see below. Check after the first minute:
+  `ANALYST_PSQL -At -c "SELECT status, left(validation_report->>'problems', 200) FROM source_ingest_log WHERE source IN ('era5_fill', 'era5_normals') ORDER BY started_at DESC LIMIT 3"`.
+- The run's JSON has `fill.stopped_after_failures`, `normals.stopped_after_failures` or `stopped_window_closed` true,
+  or `fill.failed + fill.rejected + normals.failed + normals.rejected` above 0, or exit status 1.
+- `units_spent_window` above 1,500,000, or above the dry run's `total_units` by more than 5%.
+- After the run: `SELECT count(*) FROM internal.weather_archive` differs from 41,000 (4,100 buckets x 10 years; plus
+  10 per bucket `register` added) by more than 1%; or any due bucket is left `pending` while the run reported no
+  stop (`SELECT count(*) FROM cell_normals_status WHERE status = 'pending'` must be 0).
+- `cell_daily_conditions` lost ERA5 rows: `SELECT count(*) FROM cell_daily_conditions WHERE record_kind = 'era5'`
+  taken before a rerun must never go down.
+
+Expected after a complete run: `internal.weather_archive` about 41,000 rows (26,817 `bought`, about 14,200
+`derived`), about 276 MB (6,740 bytes/row measured); `normals.years_bought` 26,817 over the whole window;
+`units_spent_window` about 1,363,000. A rerun's dry run: `normals_units 0`, `normals_buckets_due 0`.
+
+**Rehearsal on `archive-rehearsal` (2026-12-22, ~16:05 UTC).** Prod copy at `0010`; `internal.weather_archive`
+created from `0021`'s offline SQL as migrator (alembic_version left at `0010`, as `0011-0013` cannot run on a prod
+copy: `public.weather` is non-empty with no `r6_verify` row, and schema `model` is absent), with ingest
+SELECT/INSERT/UPDATE and analyst SELECT granted by hand. A 4-bucket Denver slice (3 route series, 1 incident series)
+under an initial window: planned fill 1,281 units, normals 549 (21 years). **Every paid request was refused:
+`HTTP 403: This API endpoint requires the API Professional or Enterprise plan`** with the key read from Railway
+`backend` (C3-1 line). Logged spend on the branch: 2,635 units (2 fill chunks, 2 normals batches; the code books
+every sent attempt, a refused one included; Open-Meteo most likely did not bill a 403). Nothing was archived; the
+slice buckets stay pending. The archive write, recompute and top-up paths are covered by the DB tests on
+`feat/weather-archive`, not by a live paid call.
+
+## 4. Restore
 ## 4. Restore
 
 Primary, for any STOP after Step 2: restore `production` from `pre-d3`. This is the path every earlier stage named
@@ -249,9 +320,19 @@ r5-v4 reverse imports). They are not rehearsed end to end and are not used unatt
   from 2027-01-06 every bucket is due again (up to 1,070,100 more units in January) and on 1 January the prune drops
   the 2023 rows of 3,836 series. One run means a window start on or after 2027-01-10. The owner picks the start
   date (S1).
+  **Resolved by `feat/weather-archive` once merged (2026-12-22):** the archive keeps the 2016-2025 years and the prune
+  keeps ERA5 rows, so a December run is not redone in January; January buys only the new year where the fill left
+  it incomplete.
 - **B3. Plan tier and renewal date unverified.** Only the owner's Open-Meteo portal (S1), or the first paid call,
   shows that the key is Professional; the renewal date decides whether the window sits in one billing month (C3-2).
   The S3 branch slice would prove the tier (the archive refuses lower plans) for 20,000 units of allowance.
+- **B6. The archive rehearsal's paid calls were refused (2026-12-22).** The Open-Meteo key on Railway `backend`
+  got `HTTP 403 ... requires the API Professional or Enterprise plan` from the customer archive host. C3 cannot buy
+  until a key the archive accepts is on Railway (or exported in the block). Also: `0021` sits after `0013` today, and
+  `0011-0013` are Stages E2-G; for C3 to run before them, `0021` would have to be re-chained right after `0015`
+  (it needs only `0004`'s schema `internal` and `0007`'s tables), and `verify_roles_phase2.sql`'s
+  "presence matches alembic_version" check compares revision numbers, so it would need the same treatment as the
+  `0014`/`0015`-before-`0011` order.
 - **B4. C3 has owner gates an agent cannot pass alone:** `owner_purchase_confirmed` (S1), and C3-3's "no
   Open-Meteo usage alert email" before `owner_units_confirmed_branch` and `owner_units_confirmed_prod`.
 - **B5. PR state.** #70 is a draft on a stacked base; none of #53, #54, #69, #70 has a recorded independent review
@@ -263,4 +344,4 @@ r5-v4 reverse imports). They are not rehearsed end to end and are not used unatt
 - Merge queue (#69, #53, #54, #70, with CI): about 30-45 minutes.
 - Steps 1-5 (runnable today): about 40 minutes (the R5 apply about 15).
 - Steps 5b-10 (after B1 and a re-rehearsal of about 90 minutes): about 65 minutes (the r3 apply about 35).
-- C3 (after B2-B4): register minutes; paid slices multi-hour, one to two days of wall time.
+- C3 (after B3, B4, B6): register minutes; dry run minutes; paid run one to two days of wall time.
