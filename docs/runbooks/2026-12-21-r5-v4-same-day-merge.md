@@ -14,6 +14,10 @@ The story file (`data/review/story_merge_2026-12-21.csv`, gitignored; owner ruli
 
 The unscored file (`data/review/r5_unscored_owner_merge_2026-12-22.csv`, gitignored; owner ruling 2026-12-22, "Let the import take my merge for these four, and merge them") joins those four through the new step `r5-owner-merge`, which takes owner merges only for pairs R5 does not score, between rows R5 owns, each with a reason, recorded as owner decisions under `r5-v4-unscored`. Twelve rows: 4009 to 1435/1436 (Yellowstone NP, May 2010 / 2010-05-25, two deaths), 1102 to 1508/1509 (Ranger Peak, Grand Teton NP, 2012-03-07, two deaths), 4358 to 1601–1606 (Liberty Ridge, May 2014 / 2014-05-28, six deaths; the group 961 already joins), 4679 to 1874/1875 (El Capitan, Yosemite, June 2018 / 2018-06-02, two deaths). It runs after the three `r5-import` files and their dry-run gate (P3b below), so that gate still compares production with the rehearsed branch. Read-only dry run on `r5v4-rehearsal` (2026-12-22, as `analyst`, the branch already holding the three files' merges): 12 pairs imported, groups 46 -> 46 (each record joins an existing group), 4 more rows non-canonical (4009, 4358, 4679 and 1508), 3 leave `accidents_clean` (4009, 4358, 4679), 0 review pairs. The Grand Teton 2012 group's head moves from NPS 1508 to the avalanche.org record 1102 (day date, exact point); neither is a row `accidents_clean` keeps. The multi-fatal count (0014) does not change: the three climbing groups are already counted from their park-service rows.
 
+The same-accident file (`data/review/r5_same_accident_2026-12-22.csv`, gitignored; owner, death-tags sheet 2026-12-22: "1097 and 4159: they're the same accident", "4892, 4893 and 4894: they're the same accident") replaces four owner `distinct` answers (r5-v3) with `merge`. R5 scores these pairs, so they go through `r5-import --overwrite`, in P3b after the unscored file. Read-only dry run on `r5v4-rehearsal`: `"imported": 4`, overwritten `1097-4159`, `4892-4893`, `4892-4894`, `4893-4894` (`distinct->merge`), no contradiction (the owner's other `distinct` answers on these ids, against 4114, 4835 and 4836, stay apart). Simulated with the unscored file: groups 46 -> 48, canonical 4854 -> 4847, `accidents_clean` 3007 -> 3001 (4009, 4358, 4679, 4159, 4893, 4894 leave), 0 review pairs.
+
+Order after this runbook (owner, 2026-12-22): P3b runs before migration 0014 and before the story-record death tags (0015, `mf-tags-import`): until 4009 and 4358 join their park-service groups, their tags would count those accidents twice (simulated: 55 multi-fatal accidents instead of 52).
+
 Practice-copy dry run (2026-12-21, `mpc-2-rehearsal`, read-only as `analyst`): 29 same-day groups (26 pairs, two threes, one six), 64 rows, exactly the 35 pairs of the pairs page and nothing else. With the 35 answers all `merge` and the Teewinot file: 46 groups (17 today), 0 review pairs, and 12 more rows leave `accidents_clean` (11 from the rule, 1 from Teewinot).
 
 Run this before Stage C3's register/plan: `localday register` reads `accidents_clean`, so a merge after the window was bought leaves series for rows that are no longer canonical.
@@ -119,7 +123,7 @@ Time with the owner: about 30 minutes (P1–P3b a few minutes, the P4 apply abou
   [ ! -e "$GATE_DIR" ] || { echo "$GATE_DIR exists: an earlier prod attempt; STOP, ask the owner" >&2; exit 1; }
   grep -q 'R5_BASE = "r5-v4"' app/data/repair/dedupe.py || { echo "checkout is not on r5-v4 code: STOP" >&2; exit 1; }
   R=../data/review
-  for f in r5v4_same_day.csv r5v4_same_day-FILLED.csv teton_merge_2026-12-21.csv story_merge_2026-12-21.csv r5_unscored_owner_merge_2026-12-22.csv r5v4_r5_dry_branch.json; do
+  for f in r5v4_same_day.csv r5v4_same_day-FILLED.csv teton_merge_2026-12-21.csv story_merge_2026-12-21.csv r5_unscored_owner_merge_2026-12-22.csv r5_same_accident_2026-12-22.csv r5v4_r5_dry_branch.json; do
     [ -f $R/$f ] || { echo "$R/$f missing: STOP" >&2; exit 1; }; done
   [ "$(tr -d '\r' < $R/r5v4_same_day-FILLED.csv | grep -c ',merge$')" = 35 ] || { echo "FILLED file does not hold 35 merges: STOP" >&2; exit 1; }
   save_once $R/r5v4_same_day_prod.json ING r5-same-day-export --out $R/r5v4_same_day_prod.csv >/dev/null || exit 1
@@ -156,7 +160,7 @@ Time with the owner: about 30 minutes (P1–P3b a few minutes, the P4 apply abou
 
 If `cmp` fails, prod changed since the branch was cut (2026-12-21 17:52 UTC): STOP. The imports are owner decisions only and nothing is merged yet; diff the two JSON files with the owner before anything else.
 
-**P3b. Import the unscored owner merges** (owner ruling 2026-12-22), after the `r5_dry` gate. Dry run, then apply. Expected: dry run `"imported": 12`, `"overwritten": []`; the apply the same; the R5 dry run after it `"review_pending": 0` and `"groups": 46`. A refusal (a pair now scored, a row R5 does not own, a contradiction): STOP, nothing was written.
+**P3b. Import the unscored owner merges, then the same-accident answers** (owner rulings 2026-12-22), after the `r5_dry` gate. Each dry run, then apply. Expected: `r5-owner-merge` `"imported": 12`, `"overwritten": []`; `r5-import` `"imported": 4` with the four `distinct->merge` pairs above; the R5 dry run after both `"review_pending": 0` and `"groups": 48`. A refusal (a pair now scored, a row R5 does not own, a contradiction): STOP, nothing was written.
 
 ```bash
 ( cd <repo-root>/backend && . scripts/runbook_helpers.sh && export TARGET_HOST=production GATE_DIR=../data/review/gates_r5v4_prod || exit 1
@@ -165,8 +169,11 @@ If `cmp` fails, prod changed since the branch was cut (2026-12-21 17:52 UTC): ST
   R=../data/review
   ING r5-owner-merge --review-file $R/r5_unscored_owner_merge_2026-12-22.csv || exit 1
   ING r5-owner-merge --review-file $R/r5_unscored_owner_merge_2026-12-22.csv --apply || exit 1
+  ING r5-import --review-file $R/r5_same_accident_2026-12-22.csv --overwrite || exit 1
+  ING r5-import --review-file $R/r5_same_accident_2026-12-22.csv --overwrite --apply || exit 1
   save_once $R/r5v4_r5_dry_prod_unscored.json ING r5 || exit 1
   grep -Eq '"review_pending": 0[,}]' $R/r5v4_r5_dry_prod_unscored.json || { echo "review_pending is not 0: STOP" >&2; exit 1; }
+  grep -Eq '"groups": 48[,}]' $R/r5v4_r5_dry_prod_unscored.json || { echo "groups is not 48: STOP" >&2; exit 1; }
   gate_pass unscored )
 ```
 
@@ -197,10 +204,10 @@ If `cmp` fails, prod changed since the branch was cut (2026-12-21 17:52 UTC): ST
   gate_pass verified_r5v4 )
 ```
 
-Expected: `4850|46` and `3004`: the branch's `4854|46` and `3007` less the four unscored records (P3b), of which three leave `accidents_clean`. Different numbers: STOP and compare with the branch and the P3b dry run before going on.
+Expected: `4847|48` and `3001`: the branch's `4854|46` and `3007` less P3b's seven rows (the four unscored records, 4159, 4893 and 4894), of which six leave `accidents_clean`; two new groups (Denali 2012, Mt. Baldy 2016). Different numbers: STOP and compare with the branch and the P3b dry run before going on.
 
 **P6. Clean up.** Delete `r5v4-rehearsal` (`br-patient-base-aje9da1a`) with the owner's OK. Keep `pre-r5v4` until the owner says otherwise. Keep the gates, logs and answer files.
 
 **Rollback.** Each import and the R5 apply is one transaction. Wrong groups after P4: STOP. Preferred: the owner restores `production` from `pre-r5v4` (the P2 snapshot, taken right before the first import), which undoes the imports and the apply together.
 
-Without a restore, undo in reverse import order. Re-importing only the 35 same-day pairs as `distinct` fails: the story merges (e.g. 961-1601, 961-1602) still join those rows through the story record, and `resolve_merges` refuses with "owner decisions contradict". So write `distinct` copies of the unscored file first (`r5-import --overwrite` takes them: once recorded they are owner pairs; give the copy a `score` column, e.g. `0.5`), then of the story file, then of the Teewinot file (its 4495 rows), then of the same-day file, `r5-import --overwrite --apply` each in that order, and re-run `r5 --apply`, which restores the rows that leave a group. Dry-run each import before applying it; any refusal: STOP, restore from `pre-r5v4` instead.
+Without a restore, undo in reverse import order. Re-importing only the 35 same-day pairs as `distinct` fails: the story merges (e.g. 961-1601, 961-1602) still join those rows through the story record, and `resolve_merges` refuses with "owner decisions contradict". So write `distinct` copies of the same-accident file first, then of the unscored file (`r5-import --overwrite` takes them: once recorded they are owner pairs; give the copy a `score` column, e.g. `0.5`), then of the story file, then of the Teewinot file (its 4495 rows), then of the same-day file, `r5-import --overwrite --apply` each in that order, and re-run `r5 --apply`, which restores the rows that leave a group. Dry-run each import before applying it; any refusal: STOP, restore from `pre-r5v4` instead.
