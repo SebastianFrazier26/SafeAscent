@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import userEvent from '@testing-library/user-event';
+import { act } from '@testing-library/react';
 import { render, screen } from '../test/utils';
 import BottomSheet, { type SheetSnap } from './BottomSheet';
 
@@ -53,5 +54,57 @@ describe('BottomSheet', () => {
     await userEvent.keyboard('{Escape}');
     expect(sheet()).toHaveAttribute('data-snap', 'peek');
     expect(handle()).toHaveFocus();
+  });
+});
+
+describe('BottomSheet drag', () => {
+  // jsdom lays nothing out, so the container and sheet heights are stubbed.
+  const setup = (initial: SheetSnap) => {
+    render(
+      <div style={{ position: 'relative' }} data-testid="container">
+        <Harness initial={initial} />
+      </div>,
+    );
+    Object.defineProperty(screen.getByTestId('container'), 'clientHeight', { value: 700 });
+    const sheetEl = sheet();
+    sheetEl.getBoundingClientRect = () => ({ height: initial === 'peek' ? 148 : 350 }) as DOMRect;
+  };
+  const pointer = (type: string, clientY: number, timeStamp: number) => {
+    const ev = new MouseEvent(type, { bubbles: true, clientY });
+    // React reads a 0 timeStamp as missing and substitutes Date.now(), so offset every stamp.
+    Object.defineProperty(ev, 'timeStamp', { value: 1000 + timeStamp });
+    Object.defineProperty(ev, 'pointerId', { value: 1 });
+    handle().dispatchEvent(ev);
+  };
+
+  it('snaps a slow drag to the nearest height', () => {
+    setup('peek');
+    act(() => {
+      pointer('pointerdown', 600, 0);
+      pointer('pointermove', 400, 400);
+      pointer('pointermove', 400, 800);
+      pointer('pointerup', 400, 1000);
+    });
+    expect(sheet()).toHaveAttribute('data-snap', 'half');
+  });
+
+  it('treats a quick flick as one step in its direction', () => {
+    setup('half');
+    act(() => {
+      pointer('pointerdown', 400, 0);
+      pointer('pointermove', 380, 10);
+      pointer('pointerup', 370, 20);
+    });
+    expect(sheet()).toHaveAttribute('data-snap', 'full');
+  });
+
+  it('ignores the speed of a drag that paused before release', () => {
+    setup('half');
+    act(() => {
+      pointer('pointerdown', 400, 0);
+      pointer('pointermove', 380, 10);
+      pointer('pointerup', 380, 500);
+    });
+    expect(sheet()).toHaveAttribute('data-snap', 'half');
   });
 });

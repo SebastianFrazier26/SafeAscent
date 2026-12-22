@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { Box, ButtonBase, Paper, Typography } from '@mui/material';
-import { DRAG_SLOP, HANDLE_HEIGHT, SNAPS, SNAP_LABEL, FULL_GAP, nearestSnap, visibleCss, type SheetSnap } from '../utils/sheetSnap';
+import { VELOCITY_STALE_MS, DRAG_SLOP, HANDLE_HEIGHT, SNAPS, SNAP_LABEL, FULL_GAP, nearestSnap, visibleCss, type SheetSnap } from '../utils/sheetSnap';
 
 export type { SheetSnap };
 
@@ -60,12 +60,14 @@ export default function BottomSheet({ snap, onSnapChange, title, peekHeight = 14
     drag.current = null;
     if (!d) return;
     const moved = Math.abs(e.clientY - d.startY);
+    // A finger that stopped before lifting is not a fling, however fast it moved earlier.
+    const velocity = e.timeStamp - d.lastT > VELOCITY_STALE_MS ? 0 : d.velocity;
     setDragVisible(null);
     // A tap is handled by onClick; only a real drag snaps here, and swallows the click after it.
     suppressClickAfterDrag.current = moved >= DRAG_SLOP;
     if (!suppressClickAfterDrag.current) return;
     const visible = d.startVisible - (e.clientY - d.startY);
-    onSnapChange(nearestSnap(visible, d.containerPx, peekHeight, d.velocity, snap));
+    onSnapChange(nearestSnap(visible, d.containerPx, peekHeight, velocity, snap));
   };
 
   const onClick = () => {
@@ -88,7 +90,8 @@ export default function BottomSheet({ snap, onSnapChange, title, peekHeight = 14
   };
 
   const onSheetKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Escape' && snap !== 'peek') {
+    // An open search popup handles its own Escape (and marks it handled) before the sheet does.
+    if (e.key === 'Escape' && !e.defaultPrevented && snap !== 'peek') {
       onSnapChange('peek');
       handleRef.current?.focus();
     }
