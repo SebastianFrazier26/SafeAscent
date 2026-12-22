@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Runbook Stage C3: run sheet and round-2 corrections; D3 preview - 2026-12-17
+
+- Readiness pass for Stage C3 (no paid call, no prod access). The rollout runbook gains corrections C3-8 to C3-14 and a C3 run sheet: Task 14's blocks with every correction applied (key from Railway into the block's shell, the `0010` revision gate, the D2 gate that now exists, a verify scoped to the stages on prod). `tests/test_runbook_c3_sheet.py` checks the paid blocks' guards and caps from the text and runs the 4a gate against stubbed helpers.
+- Budget re-read 2026-12-17 on the rehearsal branches: 1,725,600 units. Open for the owner: start the window now, or on or after 2027-01-10. A December window is followed by the January 2027 window (the normals period moves to 2017–2026 on 6 January and the 1 January prune drops 2023), about 2.83M units over two months against about 1.63M in one.
+- Found: Task 14's 4g runs every acceptance cell, so it fails on the cells of stages that have not run. Owner ruling 2026-12-20: 4g runs only the five files of the stages on prod (47 cells) and passes only when all pass (one owner-ruled skip); no later-stage exception.
+- C3-14 updated 2026-12-21: the border-zone rule is PR #49, narrowed after review to US records; with it merged before the window, 9 new buckets, about 3,285 more units (December) or 3,060 (from 10 January), read-only on `mpc-2-rehearsal`.
+- Review fixes 2026-12-21: C3-15 adds an owner-gated `era5_window register` on prod before Task 14's 4c (which stops on any unregistered bucket): a read-only preview prints the target host and saves the plan, the owner passes `owner_register_go`, the register block re-checks the host. C3-16 moves the branch slice to `mpc-2-rehearsal` (agent default, owner to confirm): with #49, register and plan read `canonical_areas`, which `p2a-4-rehearsal` (0007) lacks.
+- D3 preview (`r10` dry run on `mpc-2-rehearsal`): no links and no residue to list, 463 rows held by R3 with no review path in the plan, and `legacy_conflict` 509. Recorded under Stage D3 for owner review.
 ### Border points take the nearest US time zone - 2026-12-21
 
 - Owner ruling 2026-12-20 (s-border), replacing the quarantine of PR #38: a point inside the US boxes whose finder zone is missing (sea) or not a US zone takes the nearest US zone (`localday.BORDER_RULE`, `nearest-us-zone-v2`) when its record is American: a route under a US state root in the catalog (`canonical_areas.state_code`), an accident whose state field is a US state. Nearest is the first ring, in 1 km steps out to 100 km, on which any of 72 bearings lands in a US zone; several zones on that ring give the alphabetically first. A zone at a border can be an hour off; the owner accepted that over no weather.
