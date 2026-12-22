@@ -4,7 +4,7 @@ import { render, screen } from '../test/utils';
 import HowScoresWork from './HowScoresWork';
 import { BAND_COMPARISON, LEGEND_SWATCHES, getRiskDescription } from '../utils/riskUtils';
 
-// Owner ruling 2026-12-22: comparisons, never instructions; scores are per day, so no "monthly".
+// Owner ruling 2026-12-22: comparisons, never instructions. Time-neutral until daily scores ship.
 const ADVICE = /caution|reconsider|advise|postpon|recommend|avoid|should|dangerous conditions|\bsafe\b/i;
 
 describe('neutral risk wording', () => {
@@ -25,14 +25,14 @@ describe('neutral risk wording', () => {
 });
 
 describe('HowScoresWork', () => {
-  it('opens a dialog that explains the score without "monthly" and says it is not safety advice', async () => {
+  it('opens a time-neutral dialog that says the score is not safety advice', async () => {
     render(<HowScoresWork />);
     await userEvent.click(screen.getByRole('button', { name: 'How scores work' }));
     const dialog = screen.getByRole('dialog', { name: 'How scores work' });
     expect(dialog).toHaveTextContent(/relative, not absolute/);
     expect(dialog).toHaveTextContent(/not safety advice/);
     expect(dialog).toHaveTextContent(/Climbing is dangerous/);
-    expect(dialog.textContent).not.toMatch(/monthly/i);
+    expect(dialog.textContent).not.toMatch(/\b(day|days|daily|month|months|monthly)\b/i);
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
   });
 });

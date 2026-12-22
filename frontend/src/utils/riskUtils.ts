@@ -51,8 +51,8 @@ export const getRiskColor = (riskScore: number): string => RISK_BG_CLASS[getRisk
 // never says "safe" or "Low Risk".
 export const LOWEST_BAND_LABEL = 'Lower than typical for this type';
 
-// Owner ruling 2026-12-22: each band says how the route compares with similar routes for the
-// selected day, never what the climber should do.
+// Owner ruling 2026-12-22: each band says how the route compares with similar routes, never
+// what the climber should do.
 export const BAND_COMPARISON: Record<RiskLevel, string> = {
   low: LOWEST_BAND_LABEL,
   moderate: 'Around typical for this type',
