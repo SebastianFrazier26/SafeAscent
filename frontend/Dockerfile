@@ -15,8 +15,10 @@ RUN npm ci
 COPY . .
 ARG VITE_API_BASE_URL
 ARG VITE_MAPBOX_TOKEN
+ARG VITE_SENTRY_DSN
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 ENV VITE_MAPBOX_TOKEN=$VITE_MAPBOX_TOKEN
+ENV VITE_SENTRY_DSN=$VITE_SENTRY_DSN
 RUN npm run build
 
 # Pinned by digest; refresh the same way, substituting repository library/nginx and tag
