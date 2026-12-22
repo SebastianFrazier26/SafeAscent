@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### API: location breadcrumb in one query - 2026-12-21
+
+- `get_location_breadcrumb` (route detail) reads the whole `parent_id` chain with one recursive CTE instead of one query per level (up to 15). Same output: most general first, stopped at a state, at most 15 levels. A `parent_id` cycle is now walked once instead of repeating names up to the cap.
 ### Frontend: neutral relative-risk wording and "How scores work" - 2026-12-22
 
 - Owner ruling 2026-12-22: band text compares the route with similar routes and never tells the climber what to do. `BAND_COMPARISON` (riskUtils): "Lower than typical for this type" (unchanged), "Around typical", "Above typical", "Among the highest for this type"; legend bands are Lower/Middle/Higher/Highest with their ranges. Gone: "Exercise caution", "reconsider route", "strongly advise against", "Increased caution", "Consider postponing", "Not recommended".
