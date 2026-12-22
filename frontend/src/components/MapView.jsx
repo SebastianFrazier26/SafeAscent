@@ -723,10 +723,10 @@ export default function MapView({ selectedRouteForZoom }) {
       </Box>
 
       {analyticsMounted && (
-        <ChunkErrorBoundary onRetry={retryAnalyticsChunk} onClose={() => setSelectedRoute(null)}>
+        <ChunkErrorBoundary open={!!selectedRoute} onRetry={retryAnalyticsChunk} onClose={() => setSelectedRoute(null)}>
           <Suspense
             fallback={
-              <Backdrop open sx={{ zIndex: (theme) => theme.zIndex.modal }}>
+              <Backdrop open={!!selectedRoute} sx={{ zIndex: (theme) => theme.zIndex.modal }}>
                 <CircularProgress color="inherit" aria-label="Loading route analytics" />
               </Backdrop>
             }
