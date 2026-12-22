@@ -10,28 +10,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
 from app.config import settings
-from app.ratelimit import RateLimitMiddleware
-from app.api.v1 import predict, locations, mp_routes, admin
+from app.api.v1 import accidents, predict, locations, mp_routes, admin
 from app.celery_signals import WorkerHealth, read_worker_health
 from app.utils.cache import get_redis_client
-from app.observability import init_sentry
-
-init_sentry(settings.SENTRY_DSN, settings.ENVIRONMENT, settings.SENTRY_TRACES_SAMPLE_RATE)
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     description="Climbing safety forecast API with real-time weather and historical accident data",
     version="1.0.0",
     openapi_url=f"{settings.API_V1_PREFIX}/openapi.json",
-)
-
-# Added before CORS so it runs inside it: a 429 then carries the CORS headers, and the browser lets
-# the frontend read the status and Retry-After instead of reporting a network error.
-app.add_middleware(
-    RateLimitMiddleware,
-    api_prefix=settings.API_V1_PREFIX,
-    trusted_hops=settings.RATE_LIMIT_TRUSTED_PROXY_HOPS,
-    enabled=settings.RATE_LIMIT_ENABLED,
 )
 
 # CORS middleware for frontend
@@ -90,8 +77,8 @@ def worker_health(response: Response) -> WorkerHealth:
 app.include_router(locations.router, prefix=settings.API_V1_PREFIX, tags=["locations"])
 app.include_router(mp_routes.router, prefix=settings.API_V1_PREFIX, tags=["routes"])
 
-# Core endpoints. The bulk accident listing (/accidents, /accidents/{id}) is closed (owner ruling
-# 2026-12-22); a route's accidents are served only by /mp-routes/{id}/accidents.
+# Core endpoints
+app.include_router(accidents.router, prefix=settings.API_V1_PREFIX, tags=["accidents"])
 app.include_router(predict.router, prefix=settings.API_V1_PREFIX, tags=["predictions"])
 
 # Admin endpoints (queue/cache management) - not web-exposed unless explicitly enabled

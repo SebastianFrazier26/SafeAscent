@@ -16,8 +16,6 @@ engine = create_async_engine(
     pool_pre_ping=True,  # Check connection health before using
     pool_recycle=3600,  # Recycle connections after 1 hour
     connect_args=connect_args_for(settings.DATABASE_URL),
-    # Bound values (search terms, ids) stay out of exception text, so out of logs and Sentry.
-    hide_parameters=True,
 )
 
 # Session factory

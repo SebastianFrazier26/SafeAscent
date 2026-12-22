@@ -919,7 +919,6 @@ Prerequisites:
 - Step 3, `REVOKE migrator FROM CURRENT_USER`: last of all, after every grants run (K13). Re-grant it before any future migration.
 - Step 4: re-enable auto-deploy only once "Wait for CI" is on (DEPLOYMENT.md: not yet enabled). Enabling `main` branch protection is recommended at the same time.
 - Step 5, replaced: one clean scores heartbeat, and `/health/worker` 200 with `"expired_tasks_7d": {}`.
-- **Required, first API deploy (rate limits, 2026-12-22):** before `MAINTENANCE_MODE=false`, read the `X-Forwarded-For` the API actually receives (Railway HTTP logs, or one request with a temporary debug log) and count the proxy entries Railway appends to the right. Set `RATE_LIMIT_TRUSTED_PROXY_HOPS` on `backend` to that count (expected 1) and redeploy. At 0 behind the proxy every visitor shares one budget, and the API logs `X-Forwarded-For present but RATE_LIMIT_TRUSTED_PROXY_HOPS is 0` once per process; too high, a client chooses its own address. Do not relaunch until the warning is gone and two different clients get separate budgets.
 - Step 6: `MAINTENANCE_MODE=false` on `frontend`, redeploy, and check.
 - **AGENT:** Phase 3 Task 26 Step 4 (the CHANGELOG relaunch note) and Step 5 (renumber the Phase 4 plan's migrations to 0014–0016), as a docs PR.
 

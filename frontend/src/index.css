@@ -10,6 +10,11 @@
   outline: none;
 }
 
+/* Hide Mapbox logo (we have attribution elsewhere) */
+.mapboxgl-ctrl-logo {
+  display: none !important;
+}
+
 /* Marker pulse animation */
 @keyframes pulse-marker {
   0%, 100% {

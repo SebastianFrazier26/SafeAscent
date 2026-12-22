@@ -94,8 +94,8 @@ class TestLocationsEndpoint:
     """Tests for the /locations endpoint (MP climbing areas)"""
 
     def test_list_locations(self, test_client):
-        """Should return search results with the {total, data} wrapper"""
-        response = test_client.get("/api/v1/locations?search=ro")
+        """Should return list of locations with pagination wrapper"""
+        response = test_client.get("/api/v1/locations")
         assert response.status_code == 200
         data = response.json()
         # Response is wrapped with {total, data}
@@ -105,7 +105,7 @@ class TestLocationsEndpoint:
 
     def test_list_locations_with_limit(self, test_client):
         """Should respect limit parameter"""
-        response = test_client.get("/api/v1/locations?search=ro&limit=5")
+        response = test_client.get("/api/v1/locations?limit=5")
         assert response.status_code == 200
         data = response.json()
         assert len(data["data"]) <= 5
@@ -134,8 +134,8 @@ class TestMpRoutesEndpoint:
     """Tests for the /mp-routes endpoint (Mountain Project routes)"""
 
     def test_list_routes(self, test_client):
-        """Should return search results with the {total, data} wrapper"""
-        response = test_client.get("/api/v1/mp-routes?search=cr")
+        """Should return list of routes with pagination wrapper"""
+        response = test_client.get("/api/v1/mp-routes")
         assert response.status_code == 200
         data = response.json()
         # Response is wrapped with {total, data}
@@ -145,10 +145,18 @@ class TestMpRoutesEndpoint:
 
     def test_list_routes_with_limit(self, test_client):
         """Should respect limit parameter"""
-        response = test_client.get("/api/v1/mp-routes?search=cr&limit=5")
+        response = test_client.get("/api/v1/mp-routes?limit=5")
         assert response.status_code == 200
         data = response.json()
         assert len(data["data"]) <= 5
+
+    def test_list_routes_by_location(self, test_client):
+        """Should filter routes by location_id"""
+        response = test_client.get("/api/v1/mp-routes?location_id=1")
+        assert response.status_code == 200
+        data = response.json()
+        assert "data" in data
+        assert isinstance(data["data"], list)
 
     def test_list_routes_with_search(self, test_client):
         """Should filter routes by search term"""
@@ -189,6 +197,41 @@ class TestMpRoutesEndpoint:
 # ============================================================================
 # Accidents Endpoint Tests
 # ============================================================================
+
+
+@requires_database
+class TestAccidentsEndpoint:
+    """Tests for the /accidents endpoint"""
+
+    def test_list_accidents(self, test_client):
+        """Should return list of accidents with pagination wrapper"""
+        response = test_client.get("/api/v1/accidents")
+        assert response.status_code == 200
+        data = response.json()
+        # Response is wrapped with {total, data}
+        assert "total" in data
+        assert "data" in data
+        assert isinstance(data["data"], list)
+
+    def test_list_accidents_with_limit(self, test_client):
+        """Should respect limit parameter"""
+        response = test_client.get("/api/v1/accidents?limit=10")
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data["data"]) <= 10
+
+    def test_accidents_with_offset(self, test_client):
+        """Should support pagination with offset"""
+        response = test_client.get("/api/v1/accidents?limit=5&offset=5")
+        assert response.status_code == 200
+        data = response.json()
+        assert "data" in data
+        assert isinstance(data["data"], list)
+
+    def test_get_accident_not_found(self, test_client):
+        """Non-existent accident should return 404"""
+        response = test_client.get("/api/v1/accidents/99999999")
+        assert response.status_code == 404
 
 
 # ============================================================================

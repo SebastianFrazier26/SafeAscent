@@ -22,7 +22,6 @@ import {
   Button,
   Menu,
   MenuItem,
-  useMediaQuery,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import DownloadIcon from '@mui/icons-material/Download';
@@ -289,7 +288,6 @@ import { SCORE_UNAVAILABLE_MESSAGE } from '../services/api';
 import RiskScoreSummary from './RiskScoreSummary';
 import AscentsHeadline from './AscentsHeadline';
 import RiskSwatch from './RiskSwatch';
-import WeatherCredit from './WeatherCredit';
 import { readableTextOn } from '../utils/color';
 import {
   LOGGED_ASCENTS_NOTE,
@@ -490,7 +488,6 @@ const EMPTY_TAB_DATA = {
 
 export default function RouteAnalyticsModal({ open, onClose, routeData, selectedDate, safety, onRetrySafety }) {
   const [currentTab, setCurrentTab] = useState(1);  // Default to Route Details tab
-  const fullScreen = useMediaQuery((theme) => theme.breakpoints.down('md'));
   const [loading, setLoading] = useState({});
   const routeId = routeData?.route_id ?? null;
   const routeDateKey = routeId === null ? null : `${routeId}|${selectedDate}`;
@@ -754,9 +751,8 @@ export default function RouteAnalyticsModal({ open, onClose, routeData, selected
       onClose={onClose}
       maxWidth="xl"
       fullWidth
-      fullScreen={fullScreen}
       PaperProps={{
-        sx: fullScreen ? {} : {
+        sx: {
           height: '90vh',
           maxHeight: '90vh',
         },
@@ -877,7 +873,6 @@ export default function RouteAnalyticsModal({ open, onClose, routeData, selected
             routeData={routeData}
             routeDetails={data.routeDetails}
           />
-          <WeatherCredit />
         </TabPanel>
 
         {/* Tab 1: Route Characteristics */}
@@ -896,7 +891,6 @@ export default function RouteAnalyticsModal({ open, onClose, routeData, selected
             loading={loading.accidents}
             routeData={routeData}
           />
-          <WeatherCredit />
         </TabPanel>
 
         {/* Tab 3: Risk Score Breakdown */}
@@ -906,7 +900,6 @@ export default function RouteAnalyticsModal({ open, onClose, routeData, selected
             loading={loading.breakdown}
             routeData={routeData}
           />
-          <WeatherCredit />
         </TabPanel>
 
         {/* Tab 4: Risk Trends (Historical) */}
@@ -917,7 +910,6 @@ export default function RouteAnalyticsModal({ open, onClose, routeData, selected
             routeData={routeData}
             selectedDate={selectedDate}
           />
-          <WeatherCredit />
         </TabPanel>
 
         {/* Tab 5: Time of Day Analysis */}
@@ -928,7 +920,6 @@ export default function RouteAnalyticsModal({ open, onClose, routeData, selected
             routeData={routeData}
             selectedDate={selectedDate}
           />
-          <WeatherCredit />
         </TabPanel>
 
         {/* Tab 6: Ascent Analytics */}

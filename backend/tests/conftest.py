@@ -64,17 +64,6 @@ def _app_main_is_not_replaced():
     assert main.app is app, "a test replaced app.main.app without restoring it"
 
 
-@pytest.fixture(autouse=True)
-def _fresh_rate_limits():
-    """Every test starts with empty per-IP counts in memory: the suite's requests all come from one
-    client address, and CI's Redis would otherwise carry counts across tests."""
-    from app import ratelimit
-
-    ratelimit.set_store(ratelimit.MemoryStore())
-    yield
-    ratelimit.set_store(None)
-
-
 @pytest_asyncio.fixture(scope="function")
 async def async_client() -> AsyncGenerator[AsyncClient, None]:
     """
