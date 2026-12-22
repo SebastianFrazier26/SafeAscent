@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Third links page: owner answers, migration order, rehearsal again - 2026-12-22
+
+- Owner ruling 2026-12-21 (mig-order): the supplemental catalog migration is `0010s_supplemental_catalog`, chained straight after `0010` (production's head), and `0011_exposure_index` now follows it, so the added routes and their links reach production before the weather run. Grants/verify key its block `0010s`, compared as text ('0010' < '0010s' < '0011'), and accept an `NNNNs_` revision. `tests/test_migration_chain.py` pins one head and the order 0010 -> 0010s -> 0011 -> ... -> 0014.
+- Owner answers on the 19 items: five unconfirmed routes dropped with the accident kept on its crag (Ragged Mountain, Henley Forgotten Wall, Sunset Rock, Thatchtop Mountain) or a named place (Condor Crags); Central Buttress and Toto filed as area-only entries (the supplemental file now allows a row with blank `route_id`/`route_name`); Jaws II filed as Jaws; Northeast Ridge renamed Northeast Buttress; The Remnant is the Left Side (5.10b); Black Dike Traverse, Nice 5.9 Climb and Modern Times added; chk-sr073 and res-4747 both tied to the one added Grand Teton peak area, no route; res-2818 left with no route; k3220 keeps its link like k4574; the 66 newly confident links are applied with the rest. Place-only answers are `held_links_v2.OWNER_PLACE_ONLY`; `d3-links` checks linked areas exist and `--mp-only` holds back links to added areas too.
+- Rehearsal again on `chain-rehearsal` (reset to production): 463 held -> 319 links, 11 place-only, 132 deferred, 1 left; 28 kept moves; accident route links 746 -> 1076; 133 still held. Weather plan 1,733,720 units after register. Runbook rewritten as one session.
+
 ### D3 apply steps, owner answers on the kept links, second-source check, whole-chain rehearsal - 2026-12-22
 
 - Owner answers 2026-12-21 applied. Kept-links page: 28 cards take the pass's pick, k2777/k2783/k4574 keep their link, k2396 takes the same pick as k3747 (the Prow on Washington Column), as `held_links_v2.OWNER_KEPT_ANSWERS` (each pick pinned to the route name the owner saw). Horseman (card c4860): the real "Horseman" at the Trapps is an added route (sr112), and the loose-name rule is tighter: a name found only inside a longer route name ("Headless Horseman") is never a confident pick while a route of exactly the record's name is at or near the record's place, or filed with no crag.
