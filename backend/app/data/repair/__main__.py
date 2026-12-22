@@ -79,6 +79,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--points-file",
         help="r3o-review-import --reviewer agent: the agent's points (source, open_lat, open_lon) for rows left at google_fallback",
     )
+    parser.add_argument("--gnis-file", help="r3o-review-import --points-file: GNIS DomesticNames national file (zip or txt) to check gnis: refs")
+    parser.add_argument("--state-file", help="r3o-review-import --points-file: no-state research CSV (accident_id, proposed_state) for rows with no state")
     parser.add_argument("--nominatim-cache", help="r3o*: Nominatim cache file (default data/geocode_cache/nominatim.json)")
     return parser
 

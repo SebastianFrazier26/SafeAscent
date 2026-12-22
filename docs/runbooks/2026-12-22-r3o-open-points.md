@@ -44,7 +44,9 @@ Owner rulings 2026-12-22: keep Google points as the fallback; training `"use"`; 
 
 `r3o-review-import` now needs `--reviewer owner|agent`. The agent's picks file carries `reviewer=agent` on every row and imports only with `--reviewer agent`: rule version `r3o-agent-review-v1`, methods `agent_open_pick`/`agent_keep_google`, never an owner method. Those rows are frozen against `r3o` (`skipped.agent_decided`). Step 6's owner import adds `--reviewer owner`.
 
-A second agent review covered the 148 rows with no open candidate (`--reviewer agent --points-file <detail file>`: the file gives each picked point's source and coordinates, checked on import): 133 open points (68 GNIS, 50 MP area, 15 OSM), 4 keep Google, 11 left undecided. Practice-copy totals after both reviews and `r3o --apply`: gnis 592, mp_area 547, nominatim 39, google_fallback 380 (335 of them have no state).
+A second agent review covered the 148 rows with no open candidate (`--reviewer agent --points-file <detail file>`: the file gives each picked point's source and coordinates, checked on import): 133 open points (68 GNIS, 50 MP area, 15 OSM), 4 keep Google, 11 left undecided. Points are checked on import (`--gnis-file <GNIS DomesticNames national zip>`, `--state-file <no-state research CSV>`): the ref must exist in its source, the coordinates must match it within 0.1 km, and the point must lie in the record's state. Distance from the Google point is not checked. Refused points are reported and not imported. Rerun 2026-12-22: 4 refused, all cross-border (2726 and 4723: Mount Tammany is in NJ, records say PA; 3569: Twin Arches is in TN, record says KY; 3618: Rainbow Falls is in TN, record says NC). Each needs an owner call on the record's state. Practice-copy totals: gnis 588, mp_area 547, nominatim 39, google_fallback 384 (335 of them have no state).
+
+An owner import may overrule an agent-reviewed row: pass the row in an owner file (`reviewer=owner`) with any of its candidates or `google_fallback`. It is recorded under `r3o-review-v1` beside the agent's revisions; keeping Google restores the Google point.
 
 ## Owner decisions
 

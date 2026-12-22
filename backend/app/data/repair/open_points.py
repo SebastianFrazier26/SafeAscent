@@ -47,13 +47,13 @@ from typing import Any, Literal
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.data.repair import nominatim, review
+from app.data.repair import geocode, nominatim, review
 from app.data.repair.framework import LOCATION, Change, fetch_accidents, run_step
 from app.data.repair.geocode import GNIS_ALIASES, clean_mp_name, crag_norm, google_like
 from app.data.repair.sources import source_family
 from app.pipelines.area_tree import LocationRow, build_area_tree, root_state
 from app.pipelines.geo import haversine_km
-from app.pipelines.gnis import state_code
+from app.pipelines.gnis import open_gnis, state_code
 from app.pipelines.textsim import place_key
 from app.pipelines.validate import ValidationReport
 
@@ -248,6 +248,19 @@ def nominatim_match(row: OpenRow, results: Sequence[Mapping[str, Any]]) -> tuple
     return None, math.nan, candidates
 
 
+def all_candidates(
+    row: OpenRow, indexes: Sequence[NameIndex], cache: Mapping[str, Sequence[Mapping[str, Any]]] | None,
+) -> tuple[Candidate, ...]:
+    """Every open candidate a row has, confident or not: what an owner may pick when overruling an
+    agent's review of the row."""
+    _, _, found = name_match(row, indexes)
+    query = nominatim.query_for(row.location, row.mountain, row.raw_state)
+    if query is not None and cache is not None and query in cache:
+        found += nominatim_match(row, cache[query])[2]
+    ranked = sorted({c.ref: c for c in found}.values(), key=lambda c: (c.km, c.ref))
+    return tuple(ranked[:MAX_REVIEW_CANDIDATES])
+
+
 def decide(
     row: OpenRow, indexes: Sequence[NameIndex], cache: Mapping[str, Sequence[Mapping[str, Any]]] | None,
 ) -> Decision:
@@ -334,9 +347,12 @@ class Loaded:
     skipped: Counter[str] = field(default_factory=Counter)
     indexes: tuple[NameIndex, ...] = ()
     mp_location_points: int = 0
+    agent_decided: set[int] = field(default_factory=set)
 
 
-async def load(conn: AsyncConnection) -> Loaded:
+async def load(conn: AsyncConnection, *, include_agent_decided: bool = False) -> Loaded:
+    """`include_agent_decided` (owner imports only) keeps the rows an agent's review froze, so the
+    owner can overrule them; they are listed in `agent_decided`."""
     raw = (await conn.execute(text(RAW_SQL))).all()
     live = {
         int(str(r["accident_id"])): r
@@ -368,6 +384,9 @@ async def load(conn: AsyncConnection) -> Loaded:
         live_lat, live_lon = row["latitude"], row["longitude"]
         live_point = None if live_lat is None or live_lon is None else (float(str(live_lat)), float(str(live_lon)))
         why = skip_reason((float(lat), float(lon)), live_point, history.get(a, ()))
+        if why == "agent_decided" and include_agent_decided:
+            loaded.agent_decided.add(a)
+            why = None
         if why is not None:
             loaded.skipped[why] += 1
             continue
@@ -450,7 +469,7 @@ async def run_r3o_queries(conn: AsyncConnection, args: argparse.Namespace) -> di
     return {"queries": len(queries), "path": str(out), "estimated_seconds": round(len(queries) * nominatim.MIN_INTERVAL_S)}
 
 
-REVIEW_COLUMNS = ["accident_id", "source_id", "state", "mountain", "location", "google_lat", "google_lon", "reason", "candidates"]
+REVIEW_COLUMNS = ["accident_id", "source_id", "state", "mountain", "location", "google_lat", "google_lon", "reason", "candidates", "reviewer"]
 KEEP_GOOGLE = "google_fallback"
 
 
@@ -458,17 +477,26 @@ def _token(c: Candidate) -> str:
     return c.ref.lower()
 
 
-async def _review_pool(conn: AsyncConnection, args: argparse.Namespace) -> tuple[dict[int, OpenRow], dict[int, Decision]]:
-    loaded, decided = await decisions(conn, args)
+async def _review_pool(
+    conn: AsyncConnection, args: argparse.Namespace, *, owner: bool = False,
+) -> tuple[dict[int, OpenRow], dict[int, Decision], list[Decision]]:
+    """Rows pending review, every decision, and (owner only) the agent-reviewed rows the owner may
+    overrule, each as a review over all of its open candidates."""
+    loaded = await load(conn, include_agent_decided=owner)
+    cache = _cache(args)
+    decided = [decide(r, loaded.indexes, cache) for r in loaded.rows]
     if any(d.outcome == "nominatim_pending" for d in decided):
         raise SystemExit("Nominatim queries are not cached yet: fetch them first, or pass --without-nominatim")
     rows = {r.accident_id: r for r in loaded.rows}
-    return rows, {d.accident_id: d for d in decided if d.outcome == "review"}
+    pool = {d.accident_id: d for d in decided if d.outcome == "review" and d.accident_id not in loaded.agent_decided}
+    for a in loaded.agent_decided:
+        pool[a] = Decision(a, "review", reason="agent_decided", candidates=all_candidates(rows[a], loaded.indexes, cache))
+    return rows, pool, [d for d in decided if d.accident_id not in loaded.agent_decided]
 
 
 async def run_r3o_review_export(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, object]:
     """Place text, state, the Google point and the candidates only: never the narrative or anyone's name."""
-    rows, pool = await _review_pool(conn, args)
+    rows, pool, _ = await _review_pool(conn, args)
     source_ids = {
         int(str(r["accident_id"])): r["source_id"] for r in await fetch_accidents(conn, ["source_id"])
     }
@@ -482,7 +510,7 @@ async def run_r3o_review_export(conn: AsyncConnection, args: argparse.Namespace)
         out_rows.append({
             "accident_id": a, "source_id": source_ids.get(a), "state": r.raw_state, "mountain": r.mountain,
             "location": r.location, "google_lat": r.google[0], "google_lon": r.google[1], "reason": d.reason,
-            "candidates": listed,
+            "candidates": listed, "reviewer": "",
         })
     out = Path(args.out) if args.out else review.REVIEW_DIR / "r3o_review.csv"
     review._write(out, out_rows, REVIEW_COLUMNS, "pick", overwrite=args.overwrite)
@@ -490,7 +518,8 @@ async def run_r3o_review_export(conn: AsyncConnection, args: argparse.Namespace)
         "exported": len(out_rows), "path": str(out),
         "instructions": (
             "pick = the candidate token (gnis:…, mp:…, osm:…) that is the place the record names, "
-            f"or {KEEP_GOOGLE} to keep the Google point labelled; delete rows you did not decide"
+            f"or {KEEP_GOOGLE} to keep the Google point labelled; reviewer = owner (or agent) on every row; "
+            "delete rows you did not decide"
         ),
     }
 
@@ -549,22 +578,176 @@ def load_agent_points(path: Path) -> tuple[dict[int, Candidate], frozenset[int]]
 
 
 def file_reviewer(path: Path, declared: str | None) -> Reviewer:
-    """--reviewer is required, and a file's own `reviewer` column (an agent's picks carry one) must
-    agree on every row: an agent's file can never be imported as the owner's."""
+    """--reviewer is required, and so is the file's own `reviewer` column, filled with that same
+    reviewer on every row: an agent's file can never be imported as the owner's, nor a file that
+    does not say who decided it."""
     if declared not in REVIEWERS:
         raise ValueError("r3o-review-import needs --reviewer owner or --reviewer agent")
     with path.open(newline="", encoding="utf-8-sig") as fh:
-        rows = list(csv.DictReader(fh))
-    named = {(r.get("reviewer") or "").strip().lower() for r in rows if "reviewer" in r}
+        reader = csv.DictReader(fh)
+        if "reviewer" not in (reader.fieldnames or []):
+            raise ValueError(f"{path.name} has no reviewer column (owner or agent on every row)")
+        named = {(r.get("reviewer") or "").strip().lower() for r in reader}
     if named and named != {declared}:
         raise ValueError(f"{path.name} says reviewer {sorted(named)}, not {declared!r}")
     return "agent" if declared == "agent" else "owner"
 
 
+# A points file's coordinates are copied from its source, so they must match the source's own
+# point this closely; GNIS and MP carry 5-7 decimals, a metre or so.
+POINT_MATCH_KM = 0.1
+
+
+@dataclass(frozen=True)
+class SourcePoint:
+    state: str | None
+    lat: float
+    lon: float
+
+
+def gnis_points(lines: Iterable[str], wanted: Iterable[int]) -> dict[int, SourcePoint]:
+    """Every GNIS feature (any class, not only summits) whose id is in `wanted`, from the
+    DomesticNames national file."""
+    want = set(wanted)
+    out: dict[int, SourcePoint] = {}
+    reader = csv.DictReader((line.rstrip("\r\n") for line in lines), delimiter="|", quoting=csv.QUOTE_NONE)
+    for row in reader:
+        ref = (row.get("feature_id") or "").strip()
+        if not ref.isdecimal() or int(ref) not in want:
+            continue
+        try:
+            out[int(ref)] = SourcePoint(state_code(row.get("state_name")), float(row["prim_lat_dec"]), float(row["prim_long_dec"]))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def mp_points(rows: Iterable[Sequence[object]]) -> dict[int, SourcePoint]:
+    """Every MP area with a point (its own or inherited), with its state; from MP_LOCATIONS_SQL rows."""
+    rows = list(rows)
+    locations = [
+        LocationRow(int(str(i)), None if p is None else int(str(p)),
+                    None if la is None else float(str(la)), None if lo is None else float(str(lo)))
+        for i, _, p, la, lo in rows
+    ]
+    roots = {int(str(i)): root_state(str(n)) for i, n, p, _, _ in rows if p is None}
+    return {
+        area_id: SourcePoint(node.state_code, node.lat, node.lon)
+        for area_id, node in build_area_tree(locations, roots).items()
+        if node.lat is not None and node.lon is not None
+    }
+
+
+def osm_points(cache: Mapping[str, Sequence[Mapping[str, Any]]] | None) -> dict[str, SourcePoint]:
+    if not cache:
+        return {}
+    return {p.ref: SourcePoint(p.state, p.lat, p.lon) for results in cache.values() for p in nominatim.places(results)}
+
+
+def record_states(row_states: Mapping[int, str | None], state_file: Path | None) -> dict[int, str]:
+    """The record's state, else the state the no-state research proposed for it (proposed_state)."""
+    proposed: dict[int, str] = {}
+    if state_file is not None:
+        with state_file.open(newline="", encoding="utf-8-sig") as fh:
+            for r in csv.DictReader(fh):
+                code = state_code(r.get("proposed_state"))
+                if (r.get("accident_id") or "").strip().isdecimal() and code:
+                    proposed[int(r["accident_id"])] = code
+    out = {a: s for a, s in row_states.items() if s}
+    return {**proposed, **out}
+
+
+def check_agent_point(
+    c: Candidate, state: str | None, *, gnis: Mapping[int, SourcePoint], mp: Mapping[int, SourcePoint],
+    osm: Mapping[str, SourcePoint], nearby_states: frozenset[str] | None,
+) -> str | None:
+    """Why an agent's point is refused, or None. The point must be its source's own point (the ref
+    exists, the coordinates agree within POINT_MATCH_KM) and lie in the record's state. Distance from
+    the Google point is not checked: many Google points are hundreds of km wrong.
+    An OSM ref outside the Nominatim cache cannot be looked up; its state then comes from the GNIS
+    summits within geocode.POINT_STATE_KM of it (`nearby_states`), R3's test for a point's state."""
+    if state is None:
+        return "no_state"
+    prefix, _, ident = c.ref.partition(":")
+    source: SourcePoint | None
+    if prefix == "gnis":
+        source = gnis.get(int(ident)) if ident.isdecimal() else None
+    elif prefix == "mp":
+        source = mp.get(int(ident)) if ident.isdecimal() else None
+    else:
+        source = osm.get(c.ref)
+        if source is None:
+            if not nearby_states:
+                return "osm_unverified_state_unknown"
+            return None if state in nearby_states else "outside_state"
+    if source is None:
+        return "ref_not_found"
+    if haversine_km(source.lat, source.lon, c.lat, c.lon) > POINT_MATCH_KM:
+        return "coords_differ_from_source"
+    if source.state != state:
+        return "outside_state"
+    return None
+
+
+async def verify_agent_points(
+    conn: AsyncConnection, points: Mapping[int, Candidate], states: Mapping[int, str],
+    gnis_file: Path | None, cache: Mapping[str, Sequence[Mapping[str, Any]]] | None,
+) -> dict[int, str]:
+    """accident_id -> refusal reason, for every agent point that fails check_agent_point."""
+    gnis_ids = [int(c.ref[5:]) for c in points.values() if c.ref.startswith("gnis:")]
+    if gnis_ids and gnis_file is None:
+        raise ValueError("gnis: picks in a points file need --gnis-file (the GNIS DomesticNames national file)")
+    gnis = gnis_points(open_gnis(gnis_file), gnis_ids) if gnis_ids and gnis_file is not None else {}
+    mp = mp_points((await conn.execute(text(MP_LOCATIONS_SQL))).all())
+    osm = osm_points(cache)
+    unverified = {a: c for a, c in points.items() if c.ref.startswith("osm:") and c.ref not in osm}
+    nearby: dict[int, frozenset[str]] = {}
+    if unverified:
+        found = geocode.point_states([(c.lat, c.lon) for c in unverified.values()], await geocode._index(conn))
+        nearby = {a: found[(c.lat, c.lon)].states for a, c in unverified.items() if (c.lat, c.lon) in found}
+    refused: dict[int, str] = {}
+    for a, c in points.items():
+        why = check_agent_point(c, states.get(a), gnis=gnis, mp=mp, osm=osm, nearby_states=nearby.get(a))
+        if why is not None:
+            refused[a] = why
+    return refused
+
+
+AGENT_REVERT_FIELDS = ("geocode_precision", "geocode_method")
+
+
+async def _agent_old_values(conn: AsyncConnection, ids: Sequence[int]) -> dict[int, dict[str, str | None]]:
+    """The values an agent's review replaced, per row: what an owner keep-Google answer restores."""
+    out: dict[int, dict[str, str | None]] = defaultdict(dict)
+    result = await conn.execute(
+        text(
+            "SELECT accident_id, field, old_value FROM internal.accident_revisions "
+            "WHERE rule_version = :rv AND field = ANY(CAST(:f AS text[])) AND accident_id = ANY(CAST(:ids AS integer[]))"
+        ),
+        {"rv": R3O_AGENT_REVIEW_VERSION, "f": list(AGENT_REVERT_FIELDS), "ids": list(ids)},
+    )
+    for a, f, old in result.all():
+        out[int(a)][str(f)] = None if old is None else str(old)
+    return out
+
+
+def owner_keep_over_agent(
+    accident_id: int, google: Point, old: Mapping[str, str | None],
+) -> list[Change]:
+    """An owner's keep-Google answer on a row an agent moved: the Google (snapshot) point comes
+    back with the precision and method the agent's review replaced. The agent's revisions stay."""
+    _, _, keep_method = REVIEWERS["owner"]
+    out = [Change(accident_id, LOCATION, google, keep_method)]
+    out += [Change(accident_id, f, old[f], keep_method) for f in AGENT_REVERT_FIELDS if f in old]
+    out.append(Change(accident_id, "coord_source", KEEP_GOOGLE, keep_method))
+    return out
+
+
 async def run_r3o_review_import(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, object]:
     reviewer = file_reviewer(Path(args.review_file), getattr(args, "reviewer", None))
     rule_version, _, keep_method = REVIEWERS[reviewer]
-    rows, pool = await _review_pool(conn, args)
+    rows, pool, decided = await _review_pool(conn, args, owner=reviewer == "owner")
+    refused: dict[int, str] = {}
     points_file = getattr(args, "points_file", None)
     if points_file:
         if reviewer != "agent":
@@ -572,18 +755,25 @@ async def run_r3o_review_import(conn: AsyncConnection, args: argparse.Namespace)
         # The rows r3o left at google_fallback have no candidates to pick from; the agent's own
         # point becomes the row's one candidate, so the pick checks below apply unchanged.
         points, covered = load_agent_points(Path(points_file))
-        _, decided = await decisions(conn, args)
-        for d in decided:
-            if d.outcome != "google_fallback" or d.accident_id not in covered:
-                continue
-            c = points.get(d.accident_id)
-            extra = () if c is None else (replace(c, km=_km(rows[d.accident_id], c.lat, c.lon)),)
-            pool[d.accident_id] = replace(d, candidates=extra)
+        fallback = {d.accident_id: d for d in decided if d.outcome == "google_fallback" and d.accident_id in covered}
+        state_file = getattr(args, "state_file", None)
+        states = record_states({a: rows[a].state for a in fallback}, Path(state_file) if state_file else None)
+        gnis_file = getattr(args, "gnis_file", None)
+        mine = {a: points[a] for a in fallback if a in points}
+        refused = await verify_agent_points(conn, mine, states, Path(gnis_file) if gnis_file else None, _cache(args))
+        for a, d in fallback.items():
+            c = points.get(a)
+            extra = () if c is None else (replace(c, km=_km(rows[a], c.lat, c.lon)),)
+            pool[a] = replace(d, candidates=extra)
     allowed = frozenset({KEEP_GOOGLE} | {_token(c) for d in pool.values() for c in d.candidates})
     picks = review.read_decisions(Path(args.review_file), key="accident_id", decision_column="pick", allowed=allowed)
     stray = sorted(set(picks) - set(pool))
     if stray:
         raise ValueError(f"{len(stray)} accident id(s) not pending r3o review, e.g. {stray[:5]}")
+    # A refused point is reported, not imported: its row stays as r3o left it.
+    picks = {a: p for a, p in picks.items() if a not in refused or p == KEEP_GOOGLE}
+    overruled = sorted(a for a in picks if pool[a].reason == "agent_decided")
+    old_values = await _agent_old_values(conn, overruled) if overruled else {}
     report = ValidationReport("repair:r3o-review")
     changes: list[Change] = []
     for a, pick in sorted(picks.items()):
@@ -591,7 +781,10 @@ async def run_r3o_review_import(conn: AsyncConnection, args: argparse.Namespace)
             report.quarantine(str(a), KEEP_GOOGLE)
         else:
             report.accept()
-        changes += owner_pick_changes(pool[a], pick, reviewer)
+        if pick == KEEP_GOOGLE and a in overruled:
+            changes += owner_keep_over_agent(a, rows[a].google, old_values.get(a, {}))
+        else:
+            changes += owner_pick_changes(pool[a], pick, reviewer)
     summary = await run_step(
         conn, step="r3o-review", rule_version=rule_version, changes=changes, report=report, apply=args.apply
     )
@@ -607,4 +800,8 @@ async def run_r3o_review_import(conn: AsyncConnection, args: argparse.Namespace)
             ),
             {"v": KEEP_GOOGLE, "method": keep_method, "rv": rule_version, "run": summary["run_id"], "ids": kept},
         )
-    return summary | {"kept_google": len(kept), "reviewer": reviewer}
+    return summary | {
+        "kept_google": len(kept), "reviewer": reviewer, "overruled_agent": len(overruled),
+        "refused": dict(sorted(Counter(refused.values()).items())),
+        "refused_rows": {str(a): why for a, why in sorted(refused.items())},
+    }
