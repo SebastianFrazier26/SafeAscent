@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Frontend dependency advisories - 2026-12-22
+
+- `axios` 1.20.0 -> 1.21.1 (GHSA-6746-99mh-37fc; range now `^1.21.1`) and transitive `es-toolkit` 1.44.0 -> 1.54.0 via `recharts` (GHSA-mc5p-3gj7-h877). Lockfile only otherwise; clears the CI production audit.
+
 ### Severity: owner-reviewed death counts for story records (migration 0015) - 2026-12-22
 
 - Owner ruling 2026-12-22: "An agent reads the ~52 stories and tags those that clearly say two or more died." 0014 counts deaths from park-service records only; AAC and avalanche-centre records state them only in their text. Migration `0015_story_death_tags` adds `internal.story_death_tags` (`accident_id`, `deaths` >= 2, `decided_by` 'owner', `rule_version`) and `accidents_clean.death_count` becomes the larger of the park-service count and the largest tag in the accident's r5 group (the row's own tag outside a group). With no tags the views answer exactly as 0014. The downgrade refuses while any tag exists, then restores 0014's view in place.
