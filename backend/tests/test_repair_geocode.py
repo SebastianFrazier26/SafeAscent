@@ -1720,10 +1720,15 @@ def test_a_point_moved_by_another_rule_keeps_the_link_clear():
 
 
 @requires_pg
-def test_r3_reads_the_reviewed_d3_state_for_a_blank_snapshot_state():
+def test_r3_reads_the_reviewed_d3_state_for_a_blank_snapshot_state(monkeypatch):
     async def scenario(url: str) -> None:
         engine = create_async_engine(url)
         try:
+            current = geocode.R3_VERSION
+            monkeypatch.setattr(geocode, "R3_VERSION", "r3-v7")
+            async with engine.begin() as conn:
+                await run_r3(conn, argparse.Namespace(apply=True))
+            monkeypatch.setattr(geocode, "R3_VERSION", current)
             async with engine.begin() as conn:
                 # d3-states filled row 3's blank state (audited); the snapshot still holds the blank.
                 await conn.execute(text("UPDATE accidents SET state = 'Alberta' WHERE accident_id = 3"))
@@ -1731,6 +1736,10 @@ def test_r3_reads_the_reviewed_d3_state_for_a_blank_snapshot_state():
                     "INSERT INTO internal.accident_revisions (accident_id, field, old_value, new_value, method, "
                     "rule_version, run_id) VALUES (3, 'state', NULL, 'Alberta', 'owner_backfill', 'd3-state-v1', "
                     "gen_random_uuid()), (1, 'state', NULL, 'Alberta', 'owner_backfill', 'd3-state-v1', gen_random_uuid())"))
+                dry = await run_r3(conn, argparse.Namespace(apply=False))
+                # Only the backfilled row changes under the new version: the rest is as r3-v7 left it.
+                assert dry["would_change_ids"] == [3]
+                assert dry["would_change"] == {"country": 1, "geocode_method": 1, "geocode_precision": 1, "latlon": 1}
                 await run_r3(conn, argparse.Namespace(apply=True))
             async with engine.connect() as conn:
                 got = await _rows(conn, "SELECT accident_id, latitude, geocode_method, country FROM accidents "

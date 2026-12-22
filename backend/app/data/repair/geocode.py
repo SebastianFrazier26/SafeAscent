@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.data.repair import review
 from app.data.repair.checks import YES_NO, agreement, record_check, refuse_ineligible
-from app.data.repair.framework import LOCATION, Change, fetch_accidents, run_step
+from app.data.repair.framework import pending, LOCATION, Change, fetch_accidents, run_step
 from app.data.repair.sources import SourceFamily, source_family
 from app.pipelines.area_tree import LocationRow, build_area_tree, root_state
 from app.pipelines.geo import haversine_km
@@ -853,6 +853,12 @@ async def run_r3(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, o
         else:
             report.quarantine(str(fix.accident_id), fix.method)
     summary = await run_step(conn, step="r3", rule_version=R3_VERSION, changes=changes, report=report, apply=args.apply)
+    if not args.apply:
+        # `proposed` lists every labelled field; this is what an apply would actually write, by row, so a
+        # runbook can gate on exactly which accidents change.
+        would = await pending(conn, changes, rule_version=R3_VERSION)
+        summary |= {"would_change": dict(sorted(Counter(c.field for c in would).items())),
+                    "would_change_ids": sorted({c.accident_id for c in would})}
     # CLI output only. A missing alias feature means "Denali" rows silently stop resolving.
     missing = sorted(set(GNIS_ALIASES) - index.ids)
     return summary | {

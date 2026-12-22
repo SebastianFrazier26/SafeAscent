@@ -151,6 +151,31 @@ async def apply_changes(
     return result
 
 
+async def pending(conn: AsyncConnection, changes: Sequence[Change], *, rule_version: str) -> list[Change]:
+    """The changes an apply would write: not already recorded under rule_version and different from the
+    live row. Read-only, two queries, so a dry run can name exactly the rows it would touch."""
+    fields = sorted({c.field for c in changes if c.field != LOCATION} - {"accident_id"})
+    unknown = set(fields) - REPAIRABLE_FIELDS
+    if unknown:
+        raise ValueError(f"not repairable: {sorted(unknown)}")
+    cols = ", ".join(["accident_id", "latitude", "longitude", *fields])
+    live = {int(r.accident_id): r._mapping for r in (await conn.execute(text(f"SELECT {cols} FROM accidents"))).all()}
+    recorded = {(int(a), str(f)) for a, f in (await conn.execute(text(
+        "SELECT accident_id, field FROM internal.accident_revisions WHERE rule_version = :v"), {"v": rule_version})).all()}
+    out = []
+    for c in changes:
+        row = live.get(c.accident_id)
+        if row is None or (c.accident_id, c.field) in recorded:
+            continue
+        if c.field == LOCATION:
+            old: object = None if row["latitude"] is None and row["longitude"] is None else (row["latitude"], row["longitude"])
+        else:
+            old = row[c.field]
+        if old != c.new_value:
+            out.append(c)
+    return out
+
+
 def _proposal(change: Change) -> str:
     if change.field == LOCATION:
         return f"{LOCATION}={'null' if change.new_value is None else 'moved'}"
