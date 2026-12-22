@@ -1,38 +1,77 @@
-# Data licensing
+# Data licensing and attribution
 
-**This is a summary, not legal advice.** It documents the licensing terms SafeAscent believes apply to each data source as of the date below, pending review by the owner's lawyer.
+> **Draft — not legal advice; pending review.** Updated 2026-12-21. Items marked **Unconfirmed** have not been verified.
 
-The code in this repository is licensed under Apache-2.0 (see `LICENSE`). That license covers **code only**. Data follows the rules below.
+**Correction or takedown:** rights holders, and people described in accident records, can write to **[CONTACT EMAIL]** with the page, the content and the reason.
 
-## OpenBeta
+## What SafeAscent licenses
 
-OpenBeta climb and area data is published under **CC0 1.0** (public domain dedication). SafeAscent may store, display, and redistribute it. We credit OpenBeta as a courtesy, though CC0 does not require it.
+- **Code:** Apache-2.0 (see `LICENSE`). That license covers **code only**.
+- **Data:** SafeAscent grants **no license** to any third-party data, text, map or database shown on the site, returned by its API or held in its database, and claims no ownership of it. Each source's own terms apply. Being able to view or export something from the site is not permission to republish it.
+- **Scores:** risk scores are SafeAscent's own computed estimates, derived in part from third-party data. No open data license is granted for them; see the [Terms of Use](https://[SITE]/terms).
+- No accident, route or weather records are distributed with this repository.
 
-Verified 2026-09-28:
-- [OpenBeta/climbing-data README](https://github.com/OpenBeta/climbing-data/blob/main/README.md) — License section links to the repo's `LICENSE` file, "Creative Commons CC0".
-- [openbeta.io/about](https://openbeta.io/about) — "All climbing content (excluding photos) is available under the Creative Commons Public Domain license."
+## How data is served
 
-Note: OpenBeta's CC0 dedication covers climbing content; photos are explicitly excluded per openbeta.io/about. SafeAscent does not use OpenBeta photos.
+- Route details and accident reports are shown per route. A route's JSON export includes that route's details and the full text of its listed accident reports.
+- The API offers no bulk listing of accident reports or of the route catalog, and calls are rate-limited.
 
-## Mountain Project
+## Sources
 
-- **Ice and mixed route facts** (route name, grade, location as area name and coordinates, and route type) may be **displayed** in SafeAscent as facts. They are not bulk-redistributed: no exports, downloads, or public datasets.
-- **All other Mountain Project-derived data** (every `mp_*` table, including rock routes, descriptions, and tick aggregates) is **internal only**. It is never displayed, exported, sent to third parties, or committed to any repository.
-- No Mountain Project prose (descriptions, comments, beta) is ever displayed or committed.
-- Mountain Project data never appears in fixtures, tests, docs, screenshots, or commits.
-- This repository does not redistribute Mountain Project data and claims no license or right to it.
+### Mountain Project (route catalog)
 
-## Accident and weather sources
+- Operated by onX; see its [terms of use](https://www.onxmaps.com/tou). SafeAscent claims no license or right to Mountain Project data.
+- **Project rule (owner decision 2026-09-28):** route facts (name, grade, location, type), rock routes, and tick aggregates (ascent counts by season and month) may be displayed. No public datasets or bulk downloads.
+- No Mountain Project prose (descriptions, comments, beta) is displayed or committed.
+- Mountain Project data does not appear in fixtures, tests, docs, screenshots or commits.
+- Candidate route names, grades, types and area names may be sent to a third-party AI service to match accident reports to routes.
 
-Accident records (AAC, Avalanche.org/CAIC, NPS) and weather data (Open-Meteo) live in the production database. They are not committed to this repository. Each source's own terms govern reuse; nothing here grants rights to them.
+### American Alpine Club, *Accidents in North American Climbing*
 
-## USGS GNIS (reference data)
+- © American Alpine Club and, where applicable, report authors. See the AAC [terms of use](https://americanalpineclub.org/terms-of-use/).
+- SafeAscent uses facts from reports for analysis and shows report text as received, per route.
+- **Attribution:** American Alpine Club, *Accidents in North American Climbing*.
 
-SafeAscent loads US summit names and coordinates from the USGS Geographic Names Information System (GNIS) national file into `gnis_summits`, to check accident locations. GNIS is a US Government work, which we understand to be in the public domain. Not re-verified against the USGS site in this change (2026-10-01); to be confirmed in the owner's legal review.
+### Avalanche records (Colorado Avalanche Information Center, Avalanche.org)
 
-## User-submitted incident facts (future, Phase 4)
+- Rights belong to the publishing organisations. See CAIC's [terms](https://avalanche.state.co.us/terms-use) and [Avalanche.org](https://avalanche.org/).
+- **Attribution:** Colorado Avalanche Information Center, *US Avalanche Accident Reports*; Avalanche.org; the reporting avalanche center.
 
-Facts submitted by users about incidents are planned to be released under **CC0**. This section is forward-looking; the feature does not exist yet.
+### U.S. National Park Service
+
+- NPS-created material is [generally public domain](https://www.nps.gov/aboutus/disclaimer.htm). Some material on NPS sites belongs to others. NPS marks are not used.
+- **Attribution:** National Park Service.
+
+### Open-Meteo and Copernicus (weather)
+
+- API data is offered under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([licence page](https://open-meteo.com/en/licence), [terms](https://open-meteo.com/en/terms), read 2026-12-21).
+- **Credit,** next to displayed data: [Weather data by Open-Meteo.com](https://open-meteo.com/).
+- **Changes:** SafeAscent aggregates and summarises the data and applies its own rules to it.
+- **Copernicus Climate Change Service (C3S):** Contains modified Copernicus Climate Change Service information [YEAR]. Neither the European Commission nor ECMWF is responsible for any use made of it.
+
+### Mapbox and OpenStreetMap (map)
+
+- Map display is under Mapbox's [terms](https://www.mapbox.com/legal/tos). The map carries the Mapbox logo and [linked attribution](https://docs.mapbox.com/help/dive-deeper/attribution/): © Mapbox, © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, Improve this map.
+
+### USGS
+
+- GNIS summit names and coordinates, and 3DEP elevation: USGS-produced data is [in the U.S. public domain](https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits). **Credit:** U.S. Geological Survey.
+
+### Open-Elevation
+
+- Elevation lookups use [Open-Elevation](https://open-elevation.com/).
+
+### Geocoding
+
+- Accident coordinates come from source records and from geocoding, including GNIS and, for some earlier records, the Google Maps Geocoding API.
+
+### OpenBeta (not currently used)
+
+- Climb and area data is [CC0 1.0](https://github.com/OpenBeta/climbing-data) (verified 2026-09-28); photos are excluded. Mountain Project is the current route source (owner decision 2026-10-12).
+
+## User-submitted incident facts (future)
+
+Facts submitted by users about incidents are planned to be released under CC0. The feature does not exist yet.
 
 ## No scrapers
 
