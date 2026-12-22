@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Frontend: map-first phone layout with a bottom sheet - 2026-12-22
 
 - Below the `md` breakpoint the map fills the screen and search sits in a bottom sheet (`components/BottomSheet.tsx`, no new dependency) with three heights: peek (the search field), half and full. Drag the handle, tap it to step up, or use the arrow keys; focus entering the sheet (Tab, or tapping the search field) opens it fully so the field clears the on-screen keyboard; Escape collapses it and returns focus to the handle. Picking a result drops it back to peek so the map can show the route.
+- A drag that pauses for more than 100 ms before release snaps by position, not as a fling; Escape already handled by the search popup does not also collapse the sheet.
 - The map stops where the collapsed sheet starts, so the Mapbox attribution and scale stay visible. Map options (date, view, season) and the legend start collapsed on phones, with a one-line summary; the route analytics dialog is full screen; the footer disclaimer moves into the sheet.
 - `App.jsx` -> `App.tsx`; height uses `100dvh` where supported. Desktop layout unchanged.
 
