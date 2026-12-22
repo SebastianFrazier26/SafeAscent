@@ -6,11 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Map-hidden routes move from code into data (migration 0016) - 2026-12-21
+### Map-hidden routes move from code into data (migration 0017) - 2026-12-21
 
-- Owner request: "move into the data". The two route names the map queries (`/mp-routes/map`, `/mp-routes/map-with-safety`) excluded in code (bad coordinates) become rows in the new `public.map_hidden_routes` (`mp_route_id`, `reason`, `hidden_at`; migration `0016_map_hidden_routes`, chained after 0015). A table, not a column on `mp_routes`, so a catalog reload cannot drop a flag; no foreign key for the same reason. 0016 refuses to downgrade while any row exists.
-- Applied in the owner session: migrate, then `backend/db/owner/data_map_hidden_routes.sql` (idempotent; hides exactly the routes the old name filter hid), then deploy. Runbook `docs/runbooks/2026-12-21-0016-map-hidden-routes.md`. Deploying the code before the rows exist shows the two routes again.
-- Stacked on the 0015 branch (and so on PRs #53/#54). The compact-map PR moves both map queries into one helper; whichever merges second takes the other's filter (a one-line rebase).
+- Owner request: "move into the data". The two route names the map queries (`/mp-routes/map`, `/mp-routes/map-with-safety`) excluded in code (bad coordinates) become rows in the new `public.map_hidden_routes` (`mp_route_id`, `reason`, `hidden_at`; migration `0017_map_hidden_routes`, chained after 0016; renumbered from 0016 on 2026-12-22 by the main session's migration numbering). A table, not a column on `mp_routes`, so a catalog reload cannot drop a flag; no foreign key for the same reason. 0017 refuses to downgrade while any row exists.
+- Applied in the owner session: migrate, then `backend/db/owner/data_map_hidden_routes.sql` (idempotent; hides exactly the routes the old name filter hid), then deploy. Runbook `docs/runbooks/2026-12-21-0017-map-hidden-routes.md`. Deploying the code before the rows exist shows the two routes again.
+- Stacked on the 0016 branch (and so on #53, #54 and the 0015 story-tags branch). The compact-map PR moves both map queries into one helper; whichever merges second takes the other's filter (a one-line rebase).
 
 ### Severity: owner-reviewed death counts for story records (migration 0015) - 2026-12-22
 

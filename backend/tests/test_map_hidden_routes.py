@@ -1,4 +1,4 @@
-"""0016 (2026-12-21): the routes the map hides are rows in map_hidden_routes, not names in code."""
+"""0017 (2026-12-21): the routes the map hides are rows in map_hidden_routes, not names in code."""
 
 
 from pathlib import Path
@@ -45,11 +45,11 @@ def test_apply_step_hides_exactly_the_old_set(test_client, seeded_scores, path):
 
 
 @requires_pg
-def test_0016_refuses_to_downgrade_with_rows():
-    with migrated_db(revision="0016_map_hidden_routes") as name:
+def test_0017_refuses_to_downgrade_with_rows():
+    with migrated_db(revision="0017_map_hidden_routes") as name:
         run_sql(name, "INSERT INTO map_hidden_routes (mp_route_id, reason) VALUES (900000071, 'bad_coordinates')")
-        with pytest.raises(RuntimeError, match="refusing to downgrade 0016"):
-            command.downgrade(_alembic_cfg(name), "0015_search_trgm_indexes")
+        with pytest.raises(RuntimeError, match="refusing to downgrade 0017"):
+            command.downgrade(_alembic_cfg(name), "0016_search_trgm_indexes")
         run_sql(name, "DELETE FROM map_hidden_routes")
-        command.downgrade(_alembic_cfg(name), "0015_search_trgm_indexes")
+        command.downgrade(_alembic_cfg(name), "0016_search_trgm_indexes")
         assert fetch(name, "SELECT to_regclass('public.map_hidden_routes') IS NULL") == [(True,)]

@@ -1,6 +1,6 @@
--- Owner session, after migration 0016 and before deploying the code that reads map_hidden_routes
--- (runbook docs/runbooks/2026-12-21-0016-map-hidden-routes.md). Hides exactly the routes the map
--- queries excluded by name until 0016: every mp_routes row with either name, case-insensitive.
+-- Owner session, after migration 0017 and before deploying the code that reads map_hidden_routes
+-- (runbook docs/runbooks/2026-12-21-0017-map-hidden-routes.md). Hides exactly the routes the map
+-- queries excluded by name until 0017: every mp_routes row with either name, case-insensitive.
 -- Idempotent. Runs as migrator, which owns the table (app and analyst only read it).
 \set ON_ERROR_STOP on
 BEGIN;

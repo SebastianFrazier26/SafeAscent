@@ -45,7 +45,7 @@ from app.services.risk_bands import (
 
 router = APIRouter()
 
-# Routes the map leaves out (bad coordinates), as owner-written rows (migration 0016), not names in code.
+# Routes the map leaves out (bad coordinates), as owner-written rows (migration 0017), not names in code.
 _MAP_HIDDEN = table("map_hidden_routes", column("mp_route_id"))
 _NOT_HIDDEN = ~exists().where(_MAP_HIDDEN.c.mp_route_id == MpRoute.mp_route_id)
 logger = logging.getLogger(__name__)

@@ -4,14 +4,14 @@ Replaces the two route names hard-coded in the map queries. A table keyed by rou
 column on mp_routes: a catalog reload rewrites mp_routes rows and would drop a column flag, and a
 row here records why the route is hidden and when. No foreign key, for the same reason (a reload
 must not cascade into, or be blocked by, these rows). The rows are written in the owner session
-(docs/runbooks/2026-12-21-0016-map-hidden-routes.md), never by the API or a job.
+(docs/runbooks/2026-12-21-0017-map-hidden-routes.md), never by the API or a job.
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0016_map_hidden_routes"
-down_revision = "0015_search_trgm_indexes"
+revision = "0017_map_hidden_routes"
+down_revision = "0016_search_trgm_indexes"
 branch_labels = None
 depends_on = None
 
@@ -29,5 +29,5 @@ def upgrade() -> None:
 def downgrade() -> None:
     rows = op.get_bind().exec_driver_sql("SELECT count(*) FROM map_hidden_routes").scalar_one()
     if rows:
-        raise RuntimeError(f"refusing to downgrade 0016: map_hidden_routes has {rows} rows (owner decisions)")
+        raise RuntimeError(f"refusing to downgrade 0017: map_hidden_routes has {rows} rows (owner decisions)")
     op.drop_table("map_hidden_routes")
