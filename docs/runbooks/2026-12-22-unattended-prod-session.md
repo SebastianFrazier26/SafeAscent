@@ -32,6 +32,7 @@ evidence in `~/Developer/SafeAscent-linksv2/data/review/chain5/` (gitignored). S
   never printed.
 - Never print a secret or a connection string. Neon calls use `--no-secrets`. `TARGET_HOST` is always explicit.
 - The blocks run only in the session the owner talks to (the main session), never in a subagent.
+  **Superseded (owner, chat, 2026-12-22): "an agent should run everything so we dont degrade context."** The blocks run in a subagent.
 - **STOP** means: run nothing further on production, write down the block, the expected and the actual output, and
   report. Do not "fix and continue". The snapshot is the way back.
 - Out of scope for this session (not rehearsed, or after `0013` in the chain): 0011-0013 (Stages E2, F, G), #67
