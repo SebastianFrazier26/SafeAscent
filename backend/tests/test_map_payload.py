@@ -119,7 +119,7 @@ def test_compact_without_gzip_and_revalidation(test_client, seeded_scores):
     r = _get(test_client, JULY, **{"Accept-Encoding": "identity"})
     assert r.status_code == 200 and "content-encoding" not in r.headers
     assert r.json()["meta"]["model_version"] == seeded_scores.version
-    again = _get(test_client, JULY, **{"If-None-Match": r.headers["etag"]})
+    again = _get(test_client, JULY, **{"Accept-Encoding": "identity", "If-None-Match": r.headers["etag"]})
     assert again.status_code == 304 and again.headers["etag"] == r.headers["etag"] and again.content == b""
 
 
@@ -147,3 +147,49 @@ def test_compact_rejects_an_unknown_season(test_client):
 def test_full_payload_is_gzipped(test_client, seeded_scores):
     r = test_client.get(FULL, params=JULY, headers={"Accept-Encoding": "gzip"})
     assert r.status_code == 200 and r.headers["content-encoding"] == "gzip"
+
+
+def test_locks_go_with_their_entries():
+    now = [0.0]
+    cache = map_payload.PayloadCache(ttl=10, max_entries=1, clock=lambda: now[0])
+    k1 = map_payload.MapKey("v1", date(2026, 7, 4), "rock")
+    k2 = map_payload.MapKey("v1", date(2026, 7, 5), "rock")
+
+    async def ok():
+        return map_payload.pack(b"{}")
+
+    async def boom():
+        raise RuntimeError("db down")
+
+    async def go():
+        await cache.get_or_build(k1, ok)
+        await cache.get_or_build(k2, ok)  # evicts k1 (size bound)
+        assert set(cache._locks) == {k2}
+        with pytest.raises(RuntimeError):
+            await cache.get_or_build(k1, boom)
+        assert set(cache._locks) == {k2}  # a failed build leaves no lock behind
+        now[0] = 11
+        await cache.get_or_build(k1, ok)  # k2 expired and was evicted
+        assert set(cache._locks) == {k1}
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("offset", [-367, 367])
+def test_compact_refuses_dates_far_from_today(test_client, offset):
+    from datetime import timedelta
+
+    far = (date.today() + timedelta(days=offset)).isoformat()
+    assert _get(test_client, {"target_date": far}).status_code == 422
+
+
+def test_gzip_and_identity_have_their_own_etags(test_client, seeded_scores):
+    gz = _get(test_client, JULY, **{"Accept-Encoding": "gzip"})
+    plain = _get(test_client, JULY, **{"Accept-Encoding": "identity"})
+    assert gz.headers["etag"] != plain.headers["etag"] and gz.headers["etag"].endswith('-gz"')
+    assert _get(test_client, JULY, **{"Accept-Encoding": "gzip", "If-None-Match": gz.headers["etag"]}).status_code == 304
+    # A cached gzip validator never vouches for the identity bytes, nor the other way round.
+    assert _get(test_client, JULY, **{"Accept-Encoding": "identity",
+                                      "If-None-Match": gz.headers["etag"]}).status_code == 200
+    assert _get(test_client, JULY, **{"Accept-Encoding": "gzip",
+                                      "If-None-Match": plain.headers["etag"]}).status_code == 200
