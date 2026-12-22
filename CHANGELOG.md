@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### API: Sentry error tracking, no personal data - 2026-12-21
+
+- `sentry-sdk==3.1.0`, initialised in `app.main` only when `SENTRY_DSN` is set (owner approval 2026-12-22: free plan, backend and frontend, no personal data). The 3.x SDK replaces `send_default_pii` with `data_collection`; it is set to collect no user info, cookies, request headers, query parameters, bodies, SQL parameters or stack-frame variables, and `before_send` strips the request to method and path and drops `user` and frame variables in case an integration adds them anyway. `SENTRY_TRACES_SAMPLE_RATE` (default 0.05). New settings in `.env.example`; `DEPLOYMENT.md` says where the DSN goes. The celery worker is not instrumented yet.
+
 ### R5 rule r5-v4: same-day park-service records with no story merge automatically - 2026-12-21
 
 - Owner ruling 2026-12-21, reversing ruling (a) (r5-v3) for this case: "2 stortyless records on the same day in the same place with the same general tag merge automatically." `dedupe.nps_same_day_key`: both rows label-only NPS (`nps_label_only`), the same day-precision date, the same park (`normalize_text` of the mountain field, else location) and the same whole label (activity and cause, e.g. "Climbing - Fall"). Groups of any size merge into one (the 2014-05-28 Rainier six become one accident). A row with a blank park or label, or a date coarser than a day, never matches. Rows need not be exact duplicates. Label-only NPS pairs outside the rule keep r5-v3 (review, conservative default distinct).
