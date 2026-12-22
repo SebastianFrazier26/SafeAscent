@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### API: compact, gzipped, cacheable map payload - 2026-12-21
+
+- New `GET /api/v1/mp-routes/map-with-safety/compact` (same `target_date`/`season` query; `season` must be `rock` or `winter`). Same routes, meta and stored rows as `map-with-safety`, with only the fields the map draws: `mp_route_id`, `name`, `latitude`, `longitude`, `grade`, `type`, and `safety` as `{risk_score, color_code, data_status, confidence}` or null. `color_code` stays because the frontend's `routeSafetyProps` tells insufficient (gray) from unavailable by it. Each marker is held to `check_score_status`, as `SafetyScore` is. The frontend switches by changing the URL; `map-with-safety` is unchanged.
+- The body is built once per (active model version, the date the response represents, season), gzipped once and kept per process for 10 minutes (at most 8 entries); concurrent first loads wait for one build. A promotion changes the key at once. The key is the date, never its month, so it stays correct when scores become daily. Responses carry a strong `ETag` (hash of the body), `Cache-Control: public, max-age=300` and `Vary: Accept-Encoding`; `If-None-Match` gets a 304.
+- Review follow-ups (2026-12-22): the compact endpoint refuses a `target_date` more than 366 days from today (422), so the cache key space is bounded. A key's build lock goes once its entry expires or is evicted, or its build fails. The gzip and identity bodies carry their own strong ETags (the gzip one ends `-gz"`), and the rare identity body is inflated in the threadpool.
+- `GZipMiddleware` (level 6, responses of 1 KB or more) on every response; one that already carries `Content-Encoding` passes through.
+- `model_scores.stored_row_month(date)` is now the only place a date picks its stored row (every endpoint goes through it), so daily rows replace one function.
+- Measured on synthetic local data (117,858 rock routes, emulated PostGIS container): `map-with-safety` 57.6 MB, 6.8-12.9 s, not compressed before; 3.0 MB gzipped after (still ~9 s to build). Compact: 25.3 MB raw / 2.1 MB gzipped; 6.3 s on a cold build, 2-13 ms from the cache; 304 revalidation 2 ms.
 ### API: bulk listing closed, per-IP rate limits - 2026-12-21
 
 - Owner ruling 2026-12-22: "Close bulk listing; keep only what the pages need, with rate limits." Removed `GET /api/v1/accidents` (up to 1,000 records a page with full text), `GET /api/v1/accidents/{id}` and `GET /api/v1/locations/{mp_id}`; no page calls them (`frontend/src`, read 2026-12-21; `services/api.ts`'s `fetchNearbyAccidents` is defined but imported nowhere). A route's accidents stay on `/mp-routes/{id}/accidents`, full text unchanged (owner ruling).
