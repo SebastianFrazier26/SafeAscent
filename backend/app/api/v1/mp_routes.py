@@ -47,6 +47,22 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
+BREADCRUMB_MAX_DEPTH = 15
+# The whole parent chain in one round trip (it was one query per level). `seen` stops a parent_id
+# cycle, which the old loop walked round until the depth cap, repeating names.
+BREADCRUMB_SQL = text("""
+    WITH RECURSIVE chain AS (
+        SELECT mp_id, name, parent_id, 0 AS depth, ARRAY[mp_id] AS seen
+        FROM mp_locations WHERE mp_id = :location_id
+        UNION ALL
+        SELECT l.mp_id, l.name, l.parent_id, c.depth + 1, c.seen || l.mp_id
+        FROM chain c JOIN mp_locations l ON l.mp_id = c.parent_id
+        WHERE c.depth + 1 < :max_depth AND l.mp_id <> ALL(c.seen)
+    )
+    SELECT name, depth FROM chain ORDER BY depth
+""")
+
+
 async def get_location_breadcrumb(db: AsyncSession, location_id: int, exclude_states: bool = True) -> str:
     """
     Build a breadcrumb path for a location by traversing the parent_id chain.
@@ -77,29 +93,11 @@ async def get_location_breadcrumb(db: AsyncSession, location_id: int, exclude_st
     }
 
     path_parts = []
-    current_id = location_id
-    max_depth = 15  # Safety limit to prevent infinite loops
-
-    for _ in range(max_depth):
-        if current_id is None:
-            break
-
-        # Fetch location name and parent
-        query = select(MpLocation.name, MpLocation.parent_id).where(MpLocation.mp_id == current_id)
-        result = await db.execute(query)
-        row = result.one_or_none()
-
-        if not row:
-            break
-
-        name, parent_id = row
-
-        # Check if this is a state/country to exclude
+    rows = (await db.execute(BREADCRUMB_SQL, {"location_id": location_id, "max_depth": BREADCRUMB_MAX_DEPTH})).all()
+    for name, _depth in rows:
         if exclude_states and name.lower().strip() in STATE_NAMES:
             break
-
         path_parts.append(name)
-        current_id = parent_id
 
     # Reverse to get top-down order (most general → most specific)
     path_parts.reverse()
