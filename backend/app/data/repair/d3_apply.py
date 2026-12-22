@@ -223,7 +223,7 @@ async def run_d3_links(conn: AsyncConnection, args: argparse.Namespace) -> dict[
     if report.quarantined_total() and args.apply:
         raise ValueError("kept links changed since the kept file was written; refusing to apply")
     result = await run_step(conn, step="d3-links", rule_version=KEPT_VERSION, changes=changes, report=report,
-                            apply=bool(args.apply), metrics={"held_links": len(links), "kept_changes": len(kept)})
+                            apply=bool(args.apply))
     summary = result | {"held": dict(sorted(held_counts.items())), "kept": dict(sorted(kept_counts.items())),
                         "held_rows_in_file": len(held_rows), "held_now": len(held_now)}
     if not args.apply:

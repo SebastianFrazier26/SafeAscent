@@ -16,8 +16,8 @@ What it changes:
   state root, at the point its source gives. Rows marked `check=yes` load only with `--include-check`.
 - `mp_catalog refresh` never touches these ids, and its scorable-drop guard counts MP rows only.
 
-Not in this runbook: linking accidents to the added routes (`accident_legacy_links` takes `owner` links; the
-D3 apply step that writes them is not built yet), and Canadian routes (owner 2026-12-21: recorded, left out).
+Not in this runbook: linking accidents to the added routes (`d3-links`; the whole owner session, in order, is
+`docs/runbooks/2026-12-21-d3-owner-session.md`), and Canadian routes (owner 2026-12-21: recorded, left out).
 
 ## Blocks
 
