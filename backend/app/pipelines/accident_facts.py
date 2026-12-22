@@ -330,12 +330,24 @@ def _demote(report: ValidationReport, ref: str, reason: str) -> None:
     report.quarantine(ref, reason)
 
 
+# R3 ran before these rows existed, so its fallback points reach the loader through the labels it left.
+FALLBACK_POINTS_SQL = (
+    "SELECT latitude, longitude FROM accidents WHERE geocode_method IN ('fallback_state', 'fallback_no_state') "
+    "AND latitude IS NOT NULL AND longitude IS NOT NULL"
+)
+
+
+async def _fallback_points(conn: AsyncConnection) -> set[tuple[float, float]]:
+    return {(round(lat, 3), round(lon, 3)) for lat, lon in (await conn.execute(text(FALLBACK_POINTS_SQL))).all()}
+
+
 @dataclass(frozen=True)
 class Planned:
     row: FactRow
     source: str
     derived: Derived
     match: RouteMatch | None
+    precision: str
 
 
 async def _match_point(
@@ -365,8 +377,16 @@ async def plan_new(conn: AsyncConnection, rows: list[FactRow], *, report: Valida
     --dry-run runs exactly this."""
     existing, canonical = await _existing(conn)
     known = await _known_routes(conn, {r.mp_route_id for r in rows if r.mp_route_id is not None})
+    fallback = await _fallback_points(conn)
     planned: list[Planned] = []
     for row in rows:
+        precision = row.geocode_precision
+        if (
+            precision in TRUSTED_POINT_PRECISIONS and row.latitude is not None and row.longitude is not None
+            and (round(row.latitude, 3), round(row.longitude, 3)) in fallback
+        ):
+            # R3's order: a fallback point outranks the CSV's label (an NPS park centroid included).
+            precision = "region_fallback"
         derived = derive(row)
         if isinstance(derived, str):
             _demote(report, row.ref, derived)
@@ -379,14 +399,14 @@ async def plan_new(conn: AsyncConnection, rows: list[FactRow], *, report: Valida
             if row.mp_route_id not in known:
                 _demote(report, row.ref, "unknown_route")
                 continue
-            planned.append(Planned(row, source, derived, None))
+            planned.append(Planned(row, source, derived, None, precision))
             continue
         # A route link only matters for rows the clean views keep.
         if derived.activity_class not in CLIMBING_CLASSES:
-            planned.append(Planned(row, source, derived, None))
+            planned.append(Planned(row, source, derived, None, precision))
             continue
-        match = await _match_point(conn, row.latitude, row.longitude, row.geocode_precision, row.route)
-        planned.append(Planned(row, source, derived, match))
+        match = await _match_point(conn, row.latitude, row.longitude, precision, row.route)
+        planned.append(Planned(row, source, derived, match, precision))
     return planned
 
 
@@ -409,13 +429,13 @@ def _params(p: Planned) -> dict[str, object]:
     route_id = row.mp_route_id if row.mp_route_id is not None else (p.match.mp_route_id if p.match else None)
     # Same rule as localday.assign_accident_tz: only a trusted point gets a zone.
     zone = None
-    if row.geocode_precision in TRUSTED_POINT_PRECISIONS and row.latitude is not None and row.longitude is not None:
+    if p.precision in TRUSTED_POINT_PRECISIONS and row.latitude is not None and row.longitude is not None:
         zone = tz_for_point(row.latitude, row.longitude, us_record=us_state_record(row.state))
     return {
         "source": p.source, "source_id": row.source_id, "date": row.date, "year": float(row.date.year),
         "date_precision": row.date_precision, "state": row.state, "mountain": row.mountain, "route": row.route,
         "mp_route_id": route_id, "latitude": row.latitude, "longitude": row.longitude,
-        "geocode_precision": row.geocode_precision, "geocode_method": METHOD,
+        "geocode_precision": p.precision, "geocode_method": METHOD,
         # parse_facts quarantined every row that is not US by both its point and its state.
         "country": "US", "tz": zone, "activity": row.activity, "activity_class": p.derived.activity_class,
         "activity_rule_version": R4_VERSION, "inclusion_flag": p.derived.inclusion_flag,
