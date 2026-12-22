@@ -96,6 +96,12 @@ EPQS_POINTS_SQL = text(
 )
 
 
+def scorable_point_tz(lat: float, lon: float) -> str | None:
+    # POINTS_SQL holds only areas with a scorable route, and a scorable route sits under a US
+    # state root (not_us is an unscorable reason): every point is a US record for BORDER_RULE.
+    return tz_for_point(lat, lon, us_record=True)
+
+
 def _parse_key(key: str) -> tuple[float, float]:
     lat, lon = key.split(":")
     return float(lat), float(lon)
@@ -106,7 +112,7 @@ async def upsert_points(
     *,
     run_id: uuid.UUID,
     report: ValidationReport,
-    tz_lookup: Callable[[float, float], str | None] = tz_for_point,
+    tz_lookup: Callable[[float, float], str | None] = scorable_point_tz,
 ) -> int:
     keys = sorted(str(k) for (k,) in (await conn.execute(POINTS_SQL)).all())
     stored = {str(k): str(z) for k, z in (await conn.execute(STORED_TZ_SQL)).all()}
@@ -298,7 +304,7 @@ def _log_problems(step: str, result: dict[str, object]) -> list[str]:
 
 async def run_step(
     engine: AsyncEngine, step: str, *, limit: int = 5000, epqs_client: EpqsClient | None = None,
-    sampler: Sampler = sample_points, tz_lookup: Callable[[float, float], str | None] = tz_for_point,
+    sampler: Sampler = sample_points, tz_lookup: Callable[[float, float], str | None] = scorable_point_tz,
 ) -> dict[str, object]:
     """One logged step; the CLI and Task 12's catalog_cycle both call it. Network steps read in
     one short transaction, do their I/O with none open, then write and log in a second."""

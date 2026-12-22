@@ -36,7 +36,7 @@ from app.pipelines.db import ingest_engine
 from app.pipelines.geo import haversine_km_many
 from app.pipelines.gnis import STATE_CODES
 from app.pipelines.ingest_log import finish_run, sha256_rows, start_run, write_quarantine
-from app.pipelines.localday import tz_for_point
+from app.pipelines.localday import tz_for_point, us_state_record
 from app.pipelines.textsim import normalize_text
 from app.pipelines.validate import ValidationReport, coord_problem, date_problem
 
@@ -410,7 +410,7 @@ def _params(p: Planned) -> dict[str, object]:
     # Same rule as localday.assign_accident_tz: only a trusted point gets a zone.
     zone = None
     if row.geocode_precision in TRUSTED_POINT_PRECISIONS and row.latitude is not None and row.longitude is not None:
-        zone = tz_for_point(row.latitude, row.longitude)
+        zone = tz_for_point(row.latitude, row.longitude, us_record=us_state_record(row.state))
     return {
         "source": p.source, "source_id": row.source_id, "date": row.date, "year": float(row.date.year),
         "date_precision": row.date_precision, "state": row.state, "mountain": row.mountain, "route": row.route,

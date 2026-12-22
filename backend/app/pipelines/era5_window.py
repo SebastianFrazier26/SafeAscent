@@ -38,7 +38,13 @@ from app.pipelines.era5_fill import (
     series_gaps,
 )
 from app.pipelines.grid import grid_bucket_sql
-from app.pipelines.localday import INCIDENT_FROM_WHERE_SQL, ROUTE_POINTS_SQL, register_logged, registrable
+from app.pipelines.localday import (
+    INCIDENT_FROM_WHERE_SQL,
+    ROUTE_POINTS_SQL,
+    register_logged,
+    registrable,
+    us_state_record,
+)
 from app.pipelines.open_meteo import DAILY_VARS, ArchiveClient, cost_units
 from app.pipelines.pro_window import (
     PLAN_STOP_UNITS,
@@ -63,7 +69,7 @@ _TZ_CONDITION = "AND t.tz IS NOT NULL "
 if _TZ_CONDITION not in INCIDENT_FROM_WHERE_SQL:
     raise RuntimeError("localday's incident filter changed; update the unregistered-point estimate")
 _INCIDENT_POINTS_ANY_TZ_SQL = (
-    f"SELECT DISTINCT a.latitude, a.longitude {INCIDENT_FROM_WHERE_SQL.replace(_TZ_CONDITION, '')}"
+    f"SELECT DISTINCT a.latitude, a.longitude, a.state {INCIDENT_FROM_WHERE_SQL.replace(_TZ_CONDITION, '')}"
 )
 
 
@@ -173,16 +179,18 @@ async def _unregistered_buckets(conn: AsyncConnection) -> tuple[int, int]:
     route-only bucket, or a bucket that straddles a timezone, is undercounted."""
     grid = grid_bucket_sql("p.lat", "p.lon")
     rows = (await conn.execute(text(
-        f"WITH inc AS (SELECT DISTINCT p.lat, p.lon, {grid} AS b FROM ({_INCIDENT_POINTS_ANY_TZ_SQL}) p(lat, lon)), "
-        f"rte AS (SELECT DISTINCT p.lat, p.lon, {grid} AS b FROM ({ROUTE_POINTS_SQL}) p(lat, lon)), "
+        f"WITH inc AS (SELECT DISTINCT p.lat, p.lon, p.state, {grid} AS b "
+        f"FROM ({_INCIDENT_POINTS_ANY_TZ_SQL}) p(lat, lon, state)), "
+        f"rte AS (SELECT DISTINCT p.lat, p.lon, p.us_record, {grid} AS b FROM ({ROUTE_POINTS_SQL}) p(lat, lon, us_record)), "
         "reg AS (SELECT DISTINCT grid_bucket AS b FROM grid_bucket_series) "
-        "SELECT true AS incident, lat, lon, b FROM inc WHERE b NOT IN (SELECT b FROM reg) "
-        "UNION ALL SELECT false, lat, lon, b FROM rte WHERE b NOT IN (SELECT b FROM reg)"
+        "SELECT true AS incident, lat, lon, state, false, b FROM inc WHERE b NOT IN (SELECT b FROM reg) "
+        "UNION ALL SELECT false, lat, lon, NULL, us_record, b FROM rte WHERE b NOT IN (SELECT b FROM reg)"
     ))).all()
     incident: set[int] = set()
     route: set[int] = set()
-    for is_incident, lat, lon, bucket in rows:
-        if registrable(float(lat), float(lon)):
+    for is_incident, lat, lon, state, us_record, bucket in rows:
+        us = us_state_record(state) if is_incident else bool(us_record)
+        if registrable(float(lat), float(lon), us_record=us):
             (incident if is_incident else route).add(int(bucket))
     return len(incident), len(route - incident)
 
