@@ -256,7 +256,19 @@ def nested_conf_coverage(results: list[FoldResult], phi: float, *, d_star: float
             if c is not None and isinstance(w, float) and w > 0:
                 pooled[lvl].append((c, w))
     outer_cov = {lvl: (sum(c * w for c, w in v) / sum(w for _, w in v) if v else None) for lvl, v in pooled.items()}
-    return {"outer_coverage": outer_cov, "picks": picks}
+    outer_exp = {lvl: float(sum(w for _, w in v)) for lvl, v in pooled.items()}
+    # The promotion gate (promote.evaluate_gate, g4_nested_confidence) reads this verdict: a counted level
+    # whose honest, outer-fold coverage falls outside LEVEL_COVERAGE blocks promotion. A level under
+    # MIN_LEVEL_EXPECTED expected incidents is too thin to judge and is skipped, as in select_conf.
+    failures = [
+        f"{lvl}: outer-fold coverage {outer_cov[lvl]:.3f} outside {LEVEL_COVERAGE[0]}-{LEVEL_COVERAGE[1]} "
+        f"({outer_exp[lvl]:.0f} expected incidents)"
+        for lvl in ("high", "medium", "low")
+        if outer_cov[lvl] is not None and outer_exp[lvl] >= MIN_LEVEL_EXPECTED
+        and not LEVEL_COVERAGE[0] <= outer_cov[lvl] <= LEVEL_COVERAGE[1]]  # type: ignore[operator]
+    skipped = [lvl for lvl in ("high", "medium", "low") if outer_exp[lvl] < MIN_LEVEL_EXPECTED]
+    return {"outer_coverage": outer_cov, "outer_expected": outer_exp, "passed": not failures,
+            "failures": failures, "skipped_levels": skipped, "range": list(LEVEL_COVERAGE), "picks": picks}
 
 
 def _score(fold_data: list[FoldData], params: ModelParams,

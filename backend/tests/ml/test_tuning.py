@@ -338,3 +338,37 @@ def test_tune_records_nested_coverage(tuned31):
     nested = tuned31.report["conf_nested_cv"]
     assert set(nested["outer_coverage"]) == {"high", "medium", "low"} and nested["picks"]
     json.dumps(nested)  # it goes into the model card
+
+
+def _nested_with(monkeypatch, per_fold):
+    """nested_conf_coverage with each outer fold's per-level coverage and expected count fixed."""
+    folds = [fold_results_toy(calibrated=True, seed=s)[0][0] for s in range(len(per_fold))]
+    by_id = {id(f): v for f, v in zip(folds, per_fold)}
+    monkeypatch.setattr(tuning_mod, "select_conf", lambda results, phi, d_star=math.inf: None)
+    monkeypatch.setattr(tuning_mod, "level_coverage", lambda results, th: by_id[id(results[0])])
+    return tuning_mod.nested_conf_coverage(folds, 1.0)
+
+
+def _lv(high, medium, low, exp=40.0):
+    return {"high": high, "medium": medium, "low": low, "high_expected": exp, "medium_expected": exp,
+            "low_expected": exp}
+
+
+def test_nested_verdict_passes_inside_the_range(monkeypatch):
+    out = _nested_with(monkeypatch, [_lv(0.90, 0.91, 0.93), _lv(0.88, 0.92, 0.94)])
+    assert out["passed"] and out["failures"] == [] and out["skipped_levels"] == []
+    assert out["outer_coverage"]["high"] == pytest.approx(0.89)
+
+
+def test_nested_verdict_blocks_outside_the_range(monkeypatch):
+    out = _nested_with(monkeypatch, [_lv(0.70, 0.91, 0.93), _lv(0.74, 0.92, 0.99)])
+    assert not out["passed"]
+    assert any(f.startswith("high: outer-fold coverage 0.720") for f in out["failures"])
+    assert len(out["failures"]) == 1  # low pools to 0.96, inside the range
+
+
+def test_nested_verdict_skips_thin_levels(monkeypatch):
+    # High has only 2 x 5 = 10 expected incidents (< MIN_LEVEL_EXPECTED): too thin to judge, so skipped.
+    thin = {**_lv(0.50, 0.91, 0.93), "high_expected": 5.0}
+    out = _nested_with(monkeypatch, [thin, thin])
+    assert out["passed"] and out["skipped_levels"] == ["high"]

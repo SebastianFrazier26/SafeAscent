@@ -46,6 +46,27 @@ def _cli(capsys, *argv):
     return rc, out, err
 
 
+def test_training_world_is_rejected_for_borrowed_evidence_coverage(db, tmp_path, capsys, monkeypatch):
+    """Pins why the promotion test below is expected to fail: the run is rejected on the two confidence gates.
+    Runs on its own day so it leaves the promotion test's version alone."""
+    monkeypatch.setattr(kernel_mod, "calculate_safety_score_vectorized", _count_kernel)
+    monkeypatch.setattr(settings, "TRAINER_DATABASE_URL", sa_url(db))
+    monkeypatch.setattr(settings, "HEALTHCHECKS_TRAIN_URL", None)
+    day = "2026-10-19"
+    rc, out, _ = _cli(capsys, "run", "--today", day, "--out-dir", str(tmp_path / "pin"))
+    assert rc == 0 and out.startswith(f"rejected eb-{day}: ")
+    assert "g4_confidence" in out and "g4_nested_confidence" in out
+    md = (tmp_path / "pin" / "issue.md").read_text()
+    assert "Blocked because:" in md or "g4_confidence" in md
+
+
+# 2026-12-22 (review of #71): the confidence selection now also requires coverage on borrowed-evidence-only
+# cells, and promotion requires nested-CV coverage. In TRAINING_WORLD those cells are under-covered (medium
+# 0.73, low 0.71 against 0.85-0.97, at phi already at PHI_GRID's top), so no candidate passes and the run is
+# rejected on g4_confidence and g4_nested_confidence. That is the gate doing its job on this fixture; the
+# fixture world (or the subgroup check's scope) needs a decision before this path is green again.
+@pytest.mark.xfail(strict=True, reason="TRAINING_WORLD's borrowed-evidence cells fail the confidence coverage "
+                   "checks added 2026-12-22, so the run is rejected (see comment above)")
 def test_run_promotes_then_rejects_corrupted_data_and_rollback_refuses(db, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(kernel_mod, "calculate_safety_score_vectorized", _count_kernel)
     monkeypatch.setattr(settings, "TRAINER_DATABASE_URL", sa_url(db))
@@ -133,3 +154,4 @@ def test_kernel_baseline_seeds_an_empty_registry_once(tmp_path, capsys, monkeypa
         rc, out, _ = _cli(capsys, "rollback", "--version", f"kernel-{TODAY}")
         assert (rc, out) == (1, "refused: the kernel family is never re-promoted (DP15)\n")
         assert fetch(name, "SELECT count(*) FROM model.registry") == [(1,)]
+

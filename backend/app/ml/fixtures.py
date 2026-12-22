@@ -530,6 +530,13 @@ def challenger_metrics(*, worse: bool = False, break_: str | None = None) -> dic
         "capacity": {"wall_hours": 6.0 if break_ == "capacity" else 1.0, "peak_rss_gb": 4.0, "bundle_mb": 40.0,
                      "curve": None},
         "vs_active": {k: {"log_score_ci": [0.02, 0.05, 0.08]} for k in ("spatial", "rolling")},
+        "tuning": {"conf_nested_cv": (
+            {"passed": False, "outer_coverage": {"high": 0.72, "medium": 0.9, "low": 0.93},
+             "failures": ["high: outer-fold coverage 0.720 outside 0.85-0.97 (60 expected incidents)"],
+             "skipped_levels": [], "range": [0.85, 0.97]}
+            if break_ == "g4_nested_confidence" else
+            {"passed": True, "outer_coverage": {"high": 0.9, "medium": 0.91, "low": 0.93}, "failures": [],
+             "skipped_levels": [], "range": [0.85, 0.97]})},
     }
     return m
 

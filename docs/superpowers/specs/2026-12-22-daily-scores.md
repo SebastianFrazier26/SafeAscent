@@ -281,6 +281,11 @@ shows what contributes." The served `confidence` is the **lowest** of up to thre
      reported. `tuning.nested_conf_coverage` selects on all but one fold and measures per-level coverage on
      the left-out fold, pooled over folds. This outer coverage is recorded in the training report and model
      card (`tuning.conf_nested_cv`). The version's thresholds are still selected on all folds.
+   - **It gates promotion.** A counted level (≥ `MIN_LEVEL_EXPECTED` expected incidents) whose outer-fold
+     coverage is outside `LEVEL_COVERAGE` fails `g4_nested_confidence` in `promote.evaluate_gate`, so the
+     version is rejected. The reason ("high: outer-fold coverage 0.720 outside 0.85-0.97 …") is listed in full
+     under "Blocked because" in the training report and issue. Thinner levels are skipped and listed as
+     `skipped_levels`.
    - The old values (10, 5, 1) survive only as `fixtures.FIXTURE_GATES` for synthetic tests. A version trained
      before this keeps the gates stored in its thresholds.
 2. **Weather evidence** (daily scores whose CM came from fitted factors): `cm_hi / cm_lo`, judged against the
