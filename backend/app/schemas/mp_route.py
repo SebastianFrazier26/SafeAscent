@@ -236,3 +236,27 @@ class MpRouteMapWithSafetyResponse(BaseModel):
                 }
             }
         }
+
+
+class CompactSafety(BaseModel):
+    """The map's marker fields (map-with-safety/compact). Documents the wire shape; the payload is
+    built in app.services.map_payload under the same check_score_status contract."""
+    risk_score: Optional[float] = Field(ge=0.0, le=100.0)
+    color_code: SafetyColorCode
+    data_status: DataStatus
+    confidence: Optional[Literal["high", "medium", "low"]] = None
+
+
+class MpRouteCompact(BaseModel):
+    mp_route_id: int
+    name: str
+    latitude: float
+    longitude: float
+    grade: Optional[str] = None
+    type: Optional[str] = None
+    safety: Optional[CompactSafety] = None
+
+
+class MpRouteMapCompactResponse(BaseModel):
+    routes: list[MpRouteCompact]
+    meta: MpRouteMapWithSafetyMeta

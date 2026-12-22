@@ -888,3 +888,76 @@ async def run_r5_import(conn: AsyncConnection, args: argparse.Namespace) -> dict
         "mode": "apply" if args.apply else "dry_run", "imported": len(new), "unchanged": len(incoming) - len(new),
         "overwritten": overwritten, "reconfirmed": [f"{lo}-{hi}: {incoming[(lo, hi)][0]}" for lo, hi in reconfirmed],
     }
+
+
+# Owner ruling 2026-12-22: "Let the import take my merge for these four, and merge them". A separate
+# version keeps these owner merges findable apart from r5-import's, which only ever covers scored pairs.
+UNSCORED_MERGE_VERSION = f"{R5_BASE}-unscored"
+
+
+def read_unscored_merges(path: Path) -> dict[Pair, str]:
+    """{pair: reason}. Merges only, each with a reason: this path exists for pairs R5 never
+    compares (a month-dated story and the day-dated park-service records of the same accident),
+    so the file is the owner's explicit list and nothing else."""
+    merges: dict[Pair, str] = {}
+    with path.open(newline="", encoding="utf-8-sig") as fh:
+        for number, row in enumerate(csv.DictReader(fh), start=1):
+            value = (row.get("decision") or "").strip().lower()
+            if value != "merge":
+                raise ValueError(f"{path.name} row {number}: decision must be merge, got {value!r}")
+            raw = [(row.get(k) or "").strip() for k in ("low_id", "high_id")]
+            if not all(x.isdecimal() for x in raw) or int(raw[0]) >= int(raw[1]):
+                raise ValueError(f"{path.name} row {number}: low_id/high_id must be ids with low < high, got {raw}")
+            reason = (row.get("reason") or "").strip()
+            if not reason:
+                raise ValueError(f"{path.name} row {number}: reason is blank")
+            pair = (int(raw[0]), int(raw[1]))
+            if pair in merges:
+                raise ValueError(f"{path.name} row {number}: duplicate pair {pair}")
+            merges[pair] = reason
+    return merges
+
+
+async def run_r5_owner_merge(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, object]:
+    """Owner merges for pairs R5 does not score, recorded as owner decisions; the next r5 --apply
+    merges them like any other. A scored pair is refused (r5-import is its path), and so is a row
+    R5 does not own, since r5 could not mark it."""
+    if not args.review_file:
+        raise SystemExit("r5-owner-merge needs --review-file")
+    incoming = read_unscored_merges(Path(args.review_file))
+    plan = await _plan(conn)
+    ids = sorted({i for pair in incoming for i in pair})
+    existing = {
+        int(i) for (i,) in (await conn.execute(
+            text("SELECT accident_id FROM accidents WHERE accident_id = ANY(:ids)"), {"ids": ids})).all()
+    }
+    if missing := [i for i in ids if i not in existing]:
+        raise ValueError(f"accident id(s) not found: {missing}")
+    if not_owned := [i for i in ids if i not in plan.rows]:
+        raise ValueError(f"row(s) whose group R5 does not own (labelled elsewhere): {not_owned}")
+    if scored := sorted(p for p in incoming if p in plan.scored):
+        raise ValueError(f"{len(scored)} pair(s) are scored by R5, use r5-import for them, e.g. {scored[:5]}")
+    flipped = sorted(p for p in incoming if plan.owner.get(p) == "distinct")
+    if flipped and not args.overwrite:
+        raise ValueError(
+            f"{len(flipped)} pair(s) are owner 'distinct', e.g. {flipped[:5]}; pass --overwrite to replace them"
+        )
+    new = sorted(p for p in incoming if plan.owner.get(p) != "merge")
+    owner_after = {p: (d, "owner") for p, d in plan.owner.items()} | {p: ("merge", "owner") for p in new}
+    resolve_merges(plan.rows, owner_after)
+    if args.apply:
+        for lo, hi in new:
+            await conn.execute(text(
+                "INSERT INTO internal.duplicate_decisions (low_id, high_id, score, decision, decided_by, rule_version) "
+                "VALUES (:lo, :hi, :s, 'merge', 'owner', :v) ON CONFLICT (low_id, high_id) DO UPDATE SET "
+                "score = EXCLUDED.score, decision = EXCLUDED.decision, decided_by = 'owner', "
+                "rule_version = EXCLUDED.rule_version, run_id = NULL, decided_at = now()"),
+                {"lo": lo, "hi": hi, "s": pair_score(plan.rows[lo], plan.rows[hi]), "v": UNSCORED_MERGE_VERSION})
+    merges = sorted(p for p, (d, _) in owner_after.items() if d == "merge")
+    joined = sorted({i for p in incoming for i in p})
+    head_of = heads(plan.rows, merges)
+    return {
+        "mode": "apply" if args.apply else "dry_run", "imported": len(new), "unchanged": len(incoming) - len(new),
+        "overwritten": [f"{lo}-{hi}: distinct->merge" for lo, hi in flipped],
+        "heads": {str(i): head_of.get(i) for i in joined},
+    }
