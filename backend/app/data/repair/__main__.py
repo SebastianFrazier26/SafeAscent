@@ -38,6 +38,7 @@ STEPS: dict[str, Step] = {
     "r4-review-import": activity.run_r4_review_import,
     "r5": dedupe.run_r5,
     "r5-import": dedupe.run_r5_import,
+    "r5-owner-merge": dedupe.run_r5_owner_merge,
     "r5-same-day-export": dedupe.run_r5_same_day_export,
     "mf-tags-import": death_tags.run_mf_tags_import,
     "r12": experience.run_r12,
@@ -48,6 +49,7 @@ STEPS: dict[str, Step] = {
     "r10-import": legacy_links.run_r10_import,
     "d3-states": d3_apply.run_d3_states,
     "d3-links": d3_apply.run_d3_links,
+    "d3-state-fix": d3_apply.run_d3_state_fix,
 }
 
 
@@ -66,7 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--accept-unreviewed-sure", action="store_true",
                         help="d3-states: count 'sure' rows with no owner_decision as accepted")
     parser.add_argument(
-        "--overwrite", action="store_true", help="*-export (and r5 --apply): replace an existing file (it may hold filled decisions); r5-import / mf-tags-import: replace earlier owner decisions"
+        "--overwrite", action="store_true", help="*-export (and r5 --apply): replace an existing file (it may hold filled decisions); r5-import / r5-owner-merge / mf-tags-import: replace earlier owner decisions"
     )
     parser.add_argument(
         "--exclude", action="append", default=[], metavar="PATH",

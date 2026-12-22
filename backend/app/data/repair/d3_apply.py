@@ -88,6 +88,78 @@ async def run_d3_states(conn: AsyncConnection, args: argparse.Namespace) -> dict
     return result | {"states": len(states), "already_set": already, "by_region": dict(sorted(regions.items()))}
 
 
+FIX_VERSION = "d3-state-fix-v1"
+FIX_COLUMNS = ["accident_id", "old_state", "new_state", "place_text", "evidence", "decided_by"]
+
+
+@dataclass(frozen=True)
+class StateFix:
+    accident_id: int
+    old_state: str
+    new_state: str
+
+
+def read_state_fixes(path: Path) -> list[StateFix]:
+    """The owner-ruled corrections (2026-12-22: "correct wrong recorded states where the place is
+    known"). Each row names the state it replaces, so a state that moved since review is refused."""
+    with path.open(newline="", encoding="utf-8-sig") as fh:
+        reader = csv.DictReader(fh)
+        missing = set(FIX_COLUMNS) - set(reader.fieldnames or ())
+        if missing:
+            raise ValueError(f"{path.name}: missing columns {sorted(missing)}")
+        out: list[StateFix] = []
+        seen: set[int] = set()
+        for number, row in enumerate(reader, start=1):
+            where = f"{path.name} row {number}"
+            raw = (row["accident_id"] or "").strip()
+            if not raw.isdecimal():
+                raise ValueError(f"{where}: invalid accident_id {raw!r}")
+            aid = int(raw)
+            if aid in seen:
+                raise ValueError(f"{where}: duplicate accident_id {aid}")
+            seen.add(aid)
+            old, new = (row["old_state"] or "").strip(), (row["new_state"] or "").strip()
+            if not old:
+                raise ValueError(f"{where}: old_state is blank (blank states are d3-states' job)")
+            state_backfill._region(new, where)
+            if old == new:
+                raise ValueError(f"{where}: new_state equals old_state")
+            if not (row["evidence"] or "").strip() or not (row["decided_by"] or "").strip():
+                raise ValueError(f"{where}: evidence and decided_by are required")
+            out.append(StateFix(aid, old, new))
+    return out
+
+
+async def run_d3_state_fix(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, object]:
+    if not args.review_file:
+        raise SystemExit("d3-state-fix needs --review-file (the state corrections CSV)")
+    fixes = read_state_fixes(Path(args.review_file))
+    current = {int(a): s for a, s in (await conn.execute(text(
+        "SELECT accident_id, state FROM accidents WHERE accident_id = ANY(CAST(:ids AS integer[]))"),
+        {"ids": sorted(f.accident_id for f in fixes)})).all()}
+    missing = sorted({f.accident_id for f in fixes} - set(current))
+    if missing:
+        raise ValueError(f"accidents {missing[:10]} (of {len(missing)}) are not in this database")
+    report = ValidationReport(f"repair:{FIX_VERSION}")
+    changes: list[Change] = []
+    already = 0
+    for f in fixes:
+        have = (current[f.accident_id] or "").strip()
+        if have == f.new_state:
+            already += 1
+            report.accept()
+        elif have != f.old_state:
+            report.quarantine(str(f.accident_id), "state_changed_since_review")
+        else:
+            report.accept()
+            changes.append(Change(f.accident_id, "state", f.new_state, "agent_correction"))
+    if args.apply and report.quarantined_total():
+        raise ValueError(f"{report.quarantined_total()} rows no longer carry the reviewed old_state; refusing to apply")
+    result = await run_step(conn, step="d3-state-fix", rule_version=FIX_VERSION, changes=changes, report=report,
+                            apply=bool(args.apply))
+    return result | {"fixes": len(fixes), "already_set": already}
+
+
 @dataclass(frozen=True)
 class HeldLink:
     accident_id: int

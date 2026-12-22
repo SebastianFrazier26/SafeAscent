@@ -36,6 +36,7 @@ from app.pipelines.validate import ValidationReport, in_us
 # r3-v8 (2026-12-22): a blank snapshot state reads the owner-reviewed D3 backfill (d3-state-v1), so a
 # backfilled foreign place gets its country and leaves accidents_clean (owner: "record canadian
 # accidents but leave out for now"). A new version, because every field's revision is keyed by it.
+# Still r3-v8 after the 2026-12-22 "no links for left-out rows" change: r3-v8 had run on practice branches only.
 R3_VERSION = "r3-v8"
 # Owner decisions. Every r3-review-* revision freezes the row against later R3 runs.
 R3_REVIEW_VERSION = "r3-review-v1"
@@ -79,6 +80,7 @@ NO_STATE_UNVERIFIED = "no_state_unverified"
 # area no coordinates), so d2 is about R3's label: route_link/crag would vouch for a state centroid
 # to the plot check and every TRUSTED_POINT_PRECISIONS consumer. The link goes too.
 STATE_LEVEL_ROUTE = "state_level_route"
+FOREIGN_PLACE = "foreign_place"
 ALASKA_MIN_LAT = 55.0
 # The Aleutians and the western Alaska Peninsula lie south of 55N at these longitudes; the
 # 55N rule is for AK-labelled rows geocoded into the lower 48 or Hawaii. The latitude floor
@@ -484,7 +486,9 @@ def _decide(
     # The state field alone decides foreign, matched whole (N3); mountain text never does.
     foreign = None if state else foreign_state(row.state)
     if foreign is not None:
-        return GeoFix(row.accident_id, None, "unknown", "foreign_place", foreign)
+        # Owner, 2026-12-22: "'leave out' should mean no links too". A snapshot link is cleared (audited)
+        # and never restored; snapshot_fixes also clears a live link another rule wrote.
+        return GeoFix(row.accident_id, None, "unknown", FOREIGN_PLACE, foreign, row.mp_route_id is not None)
     lat, lon = row.lat, row.lon
     # Every stated row's point (r3-v5). The rule is about the point, so a route-linked or avalanche
     # row is no exception; PointState's border guard keeps a point near a state line.
@@ -588,7 +592,8 @@ def snapshot_fixes(
     is an R3 one. Owner-decided rows are skipped before that: an owner placement is labelled
     area/owner_summit or unknown/gnis_rejected, never route_link/crag, so a cleared link under it
     is consistent. `live_links` (live mp_route_id) limits the restore to rows whose link is still
-    NULL; without it the writer's unchanged check does that at apply."""
+    NULL; without it the writer's unchanged check does that at apply. A foreign row (left out of the
+    model) is never restored, and loses whatever link it has, snapshot or live."""
     fallback = find_fallback_points(list(raw.values()), index, mp_index)
     states = point_states(stated_points(raw.values()), index)
     fixes: list[GeoFix] = []
@@ -607,6 +612,8 @@ def snapshot_fixes(
             fix = GeoFix(accident_id, KEEP, "unknown", NOT_IN_SNAPSHOT, None)
         else:
             fix = geocode_fix(row, index, fallback, states, state_level_routes)
+            if fix.method == FOREIGN_PLACE and live_links is not None and live_links.get(accident_id) is not None:
+                fix = replace(fix, clear_route_link=True)
             if fix.location is KEEP and row.lat is not None and row.lon is not None and (lat, lon) != (row.lat, row.lon):
                 if any(field == LOCATION and not version.startswith("r3-") for field, version in past):
                     # An audited non-R3 rule placed the live point: keep it, but the decision
