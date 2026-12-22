@@ -857,6 +857,18 @@ STAGED_MUTATIONS: dict[str, list[tuple[str, str, str | None]]] = {
         ("ALTER TABLE internal.r10_unresolved DISABLE TRIGGER r10_unresolved_keep_decisions",
          "r10_unresolved keep-decisions trigger exists and is enabled",
          "ALTER TABLE internal.r10_unresolved ENABLE TRIGGER r10_unresolved_keep_decisions"),
+        # D3's state backfill (d3-states) is block 0010's.
+        ("REVOKE UPDATE (state) ON public.accidents FROM ingest",
+         "ingest accidents column privileges match the expected set: state", None),
+    ],
+    "0010s_supplemental_catalog": [
+        # Withdrawn by status, never deleted: no grants run revokes a stray DELETE, so the undo is explicit.
+        ("GRANT DELETE ON public.supplemental_routes TO ingest",
+         "ingest DELETE on public.supplemental_routes matches the expected set",
+         "REVOKE DELETE ON public.supplemental_routes FROM ingest"),
+        ("GRANT DELETE ON public.supplemental_areas TO ingest",
+         "ingest DELETE on public.supplemental_areas matches the expected set",
+         "REVOKE DELETE ON public.supplemental_areas FROM ingest"),
     ],
     "0011_exposure_index": [
         ("GRANT UPDATE ON internal.exposure_index TO ingest",

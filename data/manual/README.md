@@ -93,3 +93,19 @@ It sets `mp_route_id` only where it is still empty, and only on rows R11 loaded.
 recorded in `internal.accident_revisions` (field `mp_route_id`, method `facts_csv`). A legacy row
 from the frozen 0004 snapshot is quarantined `not_an_r11_row`. A row whose link is already set
 to a different id is quarantined `route_already_set`.
+
+# Supplemental routes (`supplemental_routes.csv`, committed)
+
+Routes the MP copy lacks at a usable place, researched from public sources (owner ruling 2026-12-21:
+merged into the main route list). Loaded by `app.pipelines.supplemental_catalog`; runbook
+`docs/runbooks/2026-12-21-supplemental-catalog.md`.
+
+- Never Mountain Project data, URLs or ids, and nothing from OpenBeta (it mirrors MP); the loader refuses
+  those hosts. Research uses route and peak names only; never accident text.
+- `route_id`/`area_id` at or above 8,000,000,000 (`app.catalog_ids`); stable once committed.
+- One or more `https://` public sources per row (`source_url`, space-separated); `researched_on` is the date
+  the facts were read. `coord_of` says what the point is (summit, crag, formation, a proxy).
+- `check=yes` marks a row whose route, grade or point rests on a search snippet, is ambiguous or missing:
+  it loads only with `--include-check`, and the D3 pass never links to it with confidence.
+- `aliases` lists other names the records use for the route (`;`-separated).
+- Withdraw a row by setting `status` to `withdrawn`; rows are never deleted.
