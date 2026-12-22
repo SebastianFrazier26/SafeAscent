@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0015_supplemental_catalog"
-down_revision = "0014_multi_fatal_severity"
+revision = "0010s_supplemental_catalog"
+down_revision = "0010_accident_route_links"
 branch_labels = None
 depends_on = None
 
@@ -104,11 +104,11 @@ def downgrade() -> None:
     for table, col in (("canonical_routes", "route_id"), ("canonical_areas", "area_id")):
         n = bind.exec_driver_sql(f"SELECT count(*) FROM {table} WHERE {col} >= {FLOOR}").scalar_one()
         if n:
-            raise RuntimeError(f"refusing to downgrade 0015: {table} holds {n} supplemental rows")
+            raise RuntimeError(f"refusing to downgrade 0010s: {table} holds {n} supplemental rows")
     for table in ("supplemental_routes", "supplemental_areas"):
         n = bind.exec_driver_sql(f"SELECT count(*) FROM {table}").scalar_one()
         if n:
-            raise RuntimeError(f"refusing to downgrade 0015: {table} has {n} rows")
+            raise RuntimeError(f"refusing to downgrade 0010s: {table} has {n} rows")
     op.drop_constraint("canonical_routes_reason_check", "canonical_routes", type_="check")
     op.create_check_constraint("canonical_routes_reason_check", "canonical_routes",
                                f"unscorable_reason IS NULL OR unscorable_reason IN {OLD_REASONS}")

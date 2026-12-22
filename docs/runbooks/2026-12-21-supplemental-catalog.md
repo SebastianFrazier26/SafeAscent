@@ -6,7 +6,7 @@ nothing here has been run on any database yet. Rehearse on a Neon branch first, 
 
 What it changes:
 
-- Migration `0015_supplemental_catalog`: tables `supplemental_areas` and `supplemental_routes` (names, aliases,
+- Migration `0010s_supplemental_catalog`: tables `supplemental_areas` and `supplemental_routes` (names, aliases,
   grade, public source, researched date, status); `canonical_areas`/`canonical_routes` gain generated columns
   `mp_location_id`/`mp_route_id`, `supplemental_area_id`/`supplemental_route_id` and `catalog_source`, which
   split each catalog id by range (ids at or above 8,000,000,000 are supplemental) and carry the foreign keys the
@@ -30,7 +30,7 @@ and note its id. It is the rollback point.
 **S1. Migrate and grant.**
 
 ```
-MIG upgrade 0015_supplemental_catalog
+MIG upgrade 0010s_supplemental_catalog
 ```
 
 Then, as the owner: `grants_phase2.sql`, `verify_roles_phase2.sql`, `grants_phase3.sql`,
@@ -74,5 +74,5 @@ Set its `status` to `withdrawn` in the CSV (reviewed commit), then S2 and S3. Th
 
 Before S4: as `migrator`, delete the supplemental rows (`DELETE FROM canonical_routes WHERE route_id >=
 8000000000; DELETE FROM canonical_areas WHERE area_id >= 8000000000; DELETE FROM supplemental_routes;
-DELETE FROM supplemental_areas;`), then `MIG downgrade 0014_multi_fatal_severity`, which refuses while any
+DELETE FROM supplemental_areas;`), then `MIG downgrade 0010_accident_route_links`, which refuses while any
 supplemental row remains. After S4 (feature rows exist) or on production: restore from the S0 snapshot branch.

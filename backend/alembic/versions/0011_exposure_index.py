@@ -8,7 +8,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "0011_exposure_index"
-down_revision = "0010_accident_route_links"
+down_revision = "0010s_supplemental_catalog"
 branch_labels = None
 depends_on = None
 

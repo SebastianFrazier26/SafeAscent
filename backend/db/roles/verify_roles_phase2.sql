@@ -37,7 +37,7 @@ INSERT INTO block_objects VALUES
   ('0010', 'internal.r10_unresolved', 'r'), ('0010', 'internal.r10_llm_calls', 'r'),
   ('0010', 'internal.r10_llm_gates', 'r'),
   ('0011', 'internal.exposure_index', 'r'),
-  ('0015', 'public.supplemental_areas', 'r'), ('0015', 'public.supplemental_routes', 'r');
+  ('0010s', 'public.supplemental_areas', 'r'), ('0010s', 'public.supplemental_routes', 'r');
 
 -- active: every relation of the block exists, so all of its expectations below apply.
 CREATE TEMP TABLE blocks AS
@@ -61,13 +61,13 @@ SELECT 'block ' || o.rev || ' relation exists with its expected kind: ' || o.tbl
 FROM block_objects o JOIN blocks b ON b.rev = o.rev
 WHERE b.present
 UNION ALL
-SELECT 'block list holds exactly 0004-0011 and 0015',
+SELECT 'block list holds exactly 0004-0010, 0010s and 0011',
        (SELECT array_agg(rev ORDER BY rev) FROM blocks)
-         = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0011', '0015'];
+         = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0010s', '0011'];
 
 -- An absent trailing block looks like an earlier revision, so the schema alone cannot tell "at 0010"
 -- from "0011 recorded but its table missing" (a bad stamp, a hand drop). alembic_version settles it:
--- exactly the blocks at or below the recorded revision must be present (revision ids start NNNN_).
+-- exactly the blocks at or below the recorded revision must be present (revision ids start NNNN_ or NNNNs_).
 -- migrator owns alembic_version; an owner holding SET but not INHERIT on migrator (Phase 1 relaunch
 -- step 3 and its re-grant) reads it only after SET ROLE, which is reset before any other check.
 SELECT has_table_privilege('public.alembic_version', 'SELECT') AS alembic_readable,
@@ -80,12 +80,13 @@ SELECT count(*) AS recorded_count, coalesce(min(version_num), '') AS recorded_ve
 RESET ROLE;
 
 INSERT INTO role_checks
-SELECT 'alembic_version holds exactly one NNNN_ revision',
-       :recorded_count = 1 AND :'recorded_version' ~ '^[0-9]{4}_'
+SELECT 'alembic_version holds exactly one NNNN_ (or NNNNs_) revision',
+       :recorded_count = 1 AND :'recorded_version' ~ '^[0-9]{4}s?_'
 UNION ALL
+-- Block keys compare as text: '0010' < '0010s' < '0011', the order the chain runs in (0010s, the
+-- supplemental catalog, sits between 0010 and 0011; owner ruling 2026-12-21).
 SELECT 'migration block ' || b.rev || ' presence matches alembic_version',
-       coalesce(b.present = (b.rev::int <= CASE WHEN :'recorded_version' ~ '^[0-9]{4}_'
-                                                THEN left(:'recorded_version', 4)::int END), false)
+       coalesce(b.present = (b.rev <= substring(:'recorded_version' from '^[0-9]{4}s?(?=_)')), false)
 FROM blocks b;
 
 INSERT INTO role_checks
@@ -195,7 +196,7 @@ INSERT INTO ingest_privs VALUES
   -- Exposure (0011): snapshots are cleared, reinserted and pruned, never updated.
   ('internal.exposure_index', 'SELECT'), ('internal.exposure_index', 'INSERT'),
   ('internal.exposure_index', 'DELETE'),
-  -- Supplemental catalog (0015): upserted, withdrawn by status, never deleted.
+  -- Supplemental catalog (0010s): upserted, withdrawn by status, never deleted.
   ('public.supplemental_areas', 'SELECT'), ('public.supplemental_areas', 'INSERT'),
   ('public.supplemental_areas', 'UPDATE'),
   ('public.supplemental_routes', 'SELECT'), ('public.supplemental_routes', 'INSERT'),

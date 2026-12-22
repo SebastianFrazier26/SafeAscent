@@ -6,7 +6,7 @@ from tests.pgtest import fetch, migrated_db, requires_pg, run_sql
 from tests.test_migrations import _alembic_cfg
 
 pytestmark = requires_pg
-TARGET = "0015_supplemental_catalog"
+TARGET = "0010s_supplemental_catalog"
 MP = """
 INSERT INTO mp_locations (mp_id, name, parent_id, latitude, longitude) VALUES (900000100, 'Alaska', NULL, NULL, NULL);
 INSERT INTO mp_routes (mp_route_id, name, location_id, type, grade) VALUES (900000001, 'Fixture Route', 900000100, 'Trad', '5.9');
@@ -33,7 +33,7 @@ ROUTE = ("INSERT INTO canonical_routes (route_id, area_id, type_group, is_boulde
          "scorable, unscorable_reason, facts_sha256, catalog_version) VALUES ")
 
 
-def test_0015_checks_clean_and_keeps_both_halves_pinned():
+def test_0010s_checks_clean_and_keeps_both_halves_pinned():
     with migrated_db(seed_sql=MP + SUPP) as name:
         command.check(_alembic_cfg(name))
         rows = fetch(name, "SELECT route_id, catalog_source, mp_route_id, supplemental_route_id FROM canonical_routes")
@@ -54,13 +54,13 @@ def test_0015_checks_clean_and_keeps_both_halves_pinned():
                       "WHERE route_id = 8000000001")
 
 
-def test_0015_downgrade_refuses_while_supplemental_rows_exist_and_restores_the_fks():
+def test_0010s_downgrade_refuses_while_supplemental_rows_exist_and_restores_the_fks():
     with migrated_db(TARGET, seed_sql=MP + SUPP) as name:
         with pytest.raises(RuntimeError, match="supplemental rows"):
-            command.downgrade(_alembic_cfg(name), "0014_multi_fatal_severity")
+            command.downgrade(_alembic_cfg(name), "0010_accident_route_links")
         run_sql(name, "DELETE FROM canonical_routes; DELETE FROM canonical_areas WHERE area_id >= 8000000000; "
                       "DELETE FROM supplemental_routes; DELETE FROM supplemental_areas")
-        command.downgrade(_alembic_cfg(name), "0014_multi_fatal_severity")
+        command.downgrade(_alembic_cfg(name), "0010_accident_route_links")
         assert fetch(name, "SELECT to_regclass('public.supplemental_routes')") == [(None,)]
         with pytest.raises(asyncpg.ForeignKeyViolationError):
             run_sql(name, ROUTE + "(900000999, 900000100, 'trad', false, '{trad}', 'rt-mp-v3', true, NULL, 'h', 'v')")
