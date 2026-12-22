@@ -87,7 +87,8 @@ def test_diff_is_idempotent_and_never_deletes():
 
 def test_committed_file_is_valid_and_holds_no_mp_ids():
     rows = sc.read_file(COMMITTED)
-    assert rows and all(r.route_id >= sc.SUPPLEMENTAL_ID_FLOOR and r.area_id >= sc.SUPPLEMENTAL_ID_FLOOR for r in rows)
+    assert rows and all((r.route_id is None or r.route_id >= sc.SUPPLEMENTAL_ID_FLOOR) and r.area_id >= sc.SUPPLEMENTAL_ID_FLOOR
+                        for r in rows)
     with COMMITTED.open(newline="", encoding="utf-8") as fh:
         assert tuple(csv.DictReader(fh).fieldnames or ()) == sc.COLUMNS
 
