@@ -1717,3 +1717,30 @@ def test_a_point_moved_by_another_rule_keeps_the_link_clear():
                                        {900000701: 900000750})
     assert (fixes[0].method, fixes[0].clear_route_link) == (geocode.MOVED_BY_OTHER_RULE, True)
     assert [(c.field, c.new_value) for c in changes if c.field == "mp_route_id"] == [("mp_route_id", None)]
+
+
+@requires_pg
+def test_r3_reads_the_reviewed_d3_state_for_a_blank_snapshot_state():
+    async def scenario(url: str) -> None:
+        engine = create_async_engine(url)
+        try:
+            async with engine.begin() as conn:
+                # d3-states filled row 3's blank state (audited); the snapshot still holds the blank.
+                await conn.execute(text("UPDATE accidents SET state = 'Alberta' WHERE accident_id = 3"))
+                await conn.execute(text(
+                    "INSERT INTO internal.accident_revisions (accident_id, field, old_value, new_value, method, "
+                    "rule_version, run_id) VALUES (3, 'state', NULL, 'Alberta', 'owner_backfill', 'd3-state-v1', "
+                    "gen_random_uuid()), (1, 'state', NULL, 'Alberta', 'owner_backfill', 'd3-state-v1', gen_random_uuid())"))
+                await run_r3(conn, argparse.Namespace(apply=True))
+            async with engine.connect() as conn:
+                got = await _rows(conn, "SELECT accident_id, latitude, geocode_method, country FROM accidents "
+                                        "WHERE accident_id IN (1, 3) ORDER BY 1")
+                clean = await _rows(conn, "SELECT count(*) FROM accidents_clean WHERE accident_id = 3")
+            # Row 1's snapshot state is set ('WA'), so a backfill revision never overrides it.
+            assert got == [(1, 46.853, "gnis_summit", "US"), (3, None, "foreign_place", "CA")]
+            assert clean == [(0,)]
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=GEO_SEED) as name:
+        asyncio.run(scenario(sa_url(name)))
