@@ -65,6 +65,8 @@ class Settings(BaseSettings):
 
     # P3 trainer role: the owner's Mac only (backend/.env.trainer), never a service and never a GitHub secret (F48).
     TRAINER_DATABASE_URL: str | None = None
+    # D3 held-link proposals read as the read-only analyst role (app.data.repair.held_links); owner's Mac only.
+    ANALYST_DATABASE_URL: str | None = None
     # P3: 35-day dead-man check for the monthly training run.
     HEALTHCHECKS_TRAIN_URL: str | None = None
     # P3: daily heartbeat of the stored-score job.
