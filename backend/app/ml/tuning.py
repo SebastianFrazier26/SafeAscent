@@ -150,7 +150,8 @@ def errors_ordered(errs: list[float]) -> bool:
     return all(a <= b + ERROR_ORDER_TOL for a, b in zip(errs, errs[1:]))
 
 
-def select_conf(results: list[FoldResult], phi: float, *, d_star: float = math.inf) -> ConfChoice | None:
+def select_conf(results: list[FoldResult], phi: float, *, d_star: float = math.inf,
+                borrowed_check: bool = True) -> ConfChoice | None:
     """Width cut-points (t_high, t_medium) from RATIO_GRID pairs and the evidence gate (n_high, n_geo, n_own)
     from their grids, jointly. Levels come from posterior.confidence_level on the cells that stay sufficient
     under d_star, exactly as shown. A candidate passes when every counted level's held-out coverage is in
@@ -178,7 +179,7 @@ def select_conf(results: list[FoldResult], phi: float, *, d_star: float = math.i
                     key_bytes = np.asarray(conf == "high", dtype=np.uint8).tobytes() + \
                         np.asarray(conf == "medium", dtype=np.uint8).tobytes()
                     if key_bytes not in seen:
-                        passed = _levels_pass(R, conf, keep, phi)
+                        passed = _levels_pass(R, conf, keep, phi, borrowed_check=borrowed_check)
                         hm = keep & ((conf == "high") | (conf == "medium"))
                         seen[key_bytes] = (passed, float(R.routes[hm].sum() / total_routes))
                     passed, share = seen[key_bytes]
@@ -192,11 +193,12 @@ def select_conf(results: list[FoldResult], phi: float, *, d_star: float = math.i
     return None if best is None else best[1]
 
 
-def _levels_pass(R: _Pooled, conf: NDArray[np.object_], keep: NDArray[np.bool_], phi: float) -> bool:
+def _levels_pass(R: _Pooled, conf: NDArray[np.object_], keep: NDArray[np.bool_], phi: float, *,
+                 borrowed_check: bool = True) -> bool:
     ok, errs = True, []
     # Borrowed-evidence-only cells (no own incident mass) are where a too-loose gate would show "high" on prior
     # strength alone; pooled coverage can hide them, so every counted level must also cover there.
-    borrowed = keep & (R.y_own <= 0)
+    borrowed = keep & (R.y_own <= 0) if borrowed_check else np.zeros_like(keep)
     for lvl in ("high", "medium", "low"):
         sel = keep & (conf == lvl)
         exp = float(R.mu[sel].sum())
@@ -230,6 +232,26 @@ def level_coverage(results: list[FoldResult], th: Thresholds) -> dict[str, float
         out[lvl] = (interval_coverage(R.obs[sel], R.shape[sel], R.rate[sel], R.scale[sel], th.phi)
                     if sel.any() else None)
         out[f"{lvl}_expected"] = float(R.mu[sel].sum())
+    return out
+
+
+def borrowed_coverage(results: list[FoldResult], th: Thresholds) -> dict[str, dict[str, float | int | None]]:
+    """Diagnostic for the training report: per confidence level under `th`, held-out coverage on the
+    borrowed-evidence-only cells (no own incident mass) and their expected incidents, so a C3 failure of the
+    borrowed check shows where."""
+    R = _cat(results)
+    insufficient = R.insufficient | insufficient_mask(R.geo_evidence, R.n_eff_feature, R.evidence_dist, th.d_star)
+    lo, _, hi = interval90(R.shape, R.rate, th.phi)
+    with np.errstate(divide="ignore", over="ignore"):
+        ratio = np.asarray(hi / lo, dtype=np.float64)
+    conf = confidence_level(ratio, insufficient, th, R.n_eff_geo, R.n_eff_feature, R.y_own)
+    borrowed = ~insufficient & (R.y_own <= 0)
+    out: dict[str, dict[str, float | int | None]] = {}
+    for lvl in ("high", "medium", "low"):
+        sel = borrowed & (conf == lvl)
+        out[lvl] = {"cells": int(sel.sum()), "expected": float(R.mu[sel].sum()),
+                    "coverage": (interval_coverage(R.obs[sel], R.shape[sel], R.rate[sel], R.scale[sel], th.phi)
+                                 if sel.any() else None)}
     return out
 
 
@@ -304,11 +326,16 @@ def tune(fold_data: list[FoldData]) -> TuneResult:
     conf = select_conf(res, phi, d_star=d_star)
     th = thresholds_from(d_star=d_star, conf=conf, phi=phi)
     nested = nested_conf_coverage(res, phi, d_star=d_star)
+    # With no selection, the diagnostic uses the candidate pooled coverage alone would have picked, so the
+    # report shows which borrowed-evidence levels failed.
+    diag_conf = conf if conf is not None else select_conf(res, phi, d_star=d_star, borrowed_check=False)
+    borrowed = {"thresholds": "selected" if conf is not None else ("pooled-only pick" if diag_conf else "none"),
+                **borrowed_coverage(res, thresholds_from(d_star=d_star, conf=diag_conf, phi=phi))}
     report = {"k_arch": k_best, "k_scores": {str(k): scored[k][0] for k in K_GRID}, "arch_weights": weights,
               "phi": phi, "phi_coverage": {str(f): c for f, c in cov.items()}, "d_star": d_star,
               "conf_high": th.conf_high, "conf_medium": th.conf_medium, "conf_selected": conf is not None,
               "n_high": th.n_high, "n_geo": th.n_geo, "n_own": th.n_own,
-              "conf_nested_cv": nested,
+              "conf_nested_cv": nested, "conf_borrowed_coverage": borrowed,
               "cv_log_score": best}
     return TuneResult(params, th, report)
 

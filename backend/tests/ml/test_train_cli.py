@@ -58,15 +58,20 @@ def test_training_world_is_rejected_for_borrowed_evidence_coverage(db, tmp_path,
     assert "g4_confidence" in out and "g4_nested_confidence" in out
     md = (tmp_path / "pin" / "issue.md").read_text()
     assert "Blocked because:" in md or "g4_confidence" in md
+    # The training report's diagnostic shows where: borrowed-evidence-only cells under-cover.
+    card = fetch(db, f"SELECT model_card FROM model.registry WHERE version = 'eb-{day}'")[0][0]
+    card = card if isinstance(card, dict) else json.loads(card)
+    diag = card["tuning"]["conf_borrowed_coverage"]
+    assert diag["thresholds"] == "pooled-only pick" and diag["medium"]["coverage"] < 0.85
 
 
-# 2026-12-22 (review of #71): the confidence selection now also requires coverage on borrowed-evidence-only
-# cells, and promotion requires nested-CV coverage. In TRAINING_WORLD those cells are under-covered (medium
-# 0.73, low 0.71 against 0.85-0.97, at phi already at PHI_GRID's top), so no candidate passes and the run is
-# rejected on g4_confidence and g4_nested_confidence. That is the gate doing its job on this fixture; the
-# fixture world (or the subgroup check's scope) needs a decision before this path is green again.
-@pytest.mark.xfail(strict=True, reason="TRAINING_WORLD's borrowed-evidence cells fail the confidence coverage "
-                   "checks added 2026-12-22, so the run is rejected (see comment above)")
+# 2026-12-22: not a fixture problem. The cells that fail the borrowed-evidence check are the spatially held-out
+# ones (whole states with no training incidents): their shown ranges cover 0.61 at phi 1 and 0.73 at phi 4
+# (rolling-fold cells with own evidence: 0.91). Re-drawing this world from the fitted model's own rates still
+# fails (borrowed medium 0.77), so the model's prior for an area with no evidence is too narrow. That needs a
+# model fix (the unseen-area prior variance), after which this test should promote again.
+@pytest.mark.xfail(strict=True, reason="the model under-covers routes in areas with no local evidence "
+                   "(spatial held-out coverage 0.61-0.73), so no confidence candidate passes; model fix pending")
 def test_run_promotes_then_rejects_corrupted_data_and_rollback_refuses(db, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(kernel_mod, "calculate_safety_score_vectorized", _count_kernel)
     monkeypatch.setattr(settings, "TRAINER_DATABASE_URL", sa_url(db))

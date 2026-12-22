@@ -266,7 +266,7 @@ def test_gate_selection_takes_the_largest_confident_share_then_the_stricter_gate
         return out
 
     monkeypatch.setattr(tuning_mod, "confidence_level", fake_levels)
-    monkeypatch.setattr(tuning_mod, "_levels_pass", lambda R, conf, keep, phi: True)
+    monkeypatch.setattr(tuning_mod, "_levels_pass", lambda R, conf, keep, phi, **kw: True)
     pick = select_conf(good, phi=1.0)
     # Every candidate rates all cells high or medium (equal share), so the strictest gate wins the tie,
     # and the smallest t_high pair is kept.
@@ -280,12 +280,12 @@ def test_gate_selection_takes_the_largest_confident_share_then_the_stricter_gate
         return out
 
     monkeypatch.setattr(tuning_mod, "confidence_level", fake_levels_share)
-    monkeypatch.setattr(tuning_mod, "_levels_pass", lambda R, conf, keep, phi: True)
+    monkeypatch.setattr(tuning_mod, "_levels_pass", lambda R, conf, keep, phi, **kw: True)
     assert select_conf(good, phi=1.0).n_high < 5
 
 
 def test_no_passing_gate_disables_both_levels(monkeypatch):
-    monkeypatch.setattr(tuning_mod, "_levels_pass", lambda R, conf, keep, phi: False)
+    monkeypatch.setattr(tuning_mod, "_levels_pass", lambda R, conf, keep, phi, **kw: False)
     assert select_conf(fold_results_toy(calibrated=True)[0], phi=1.0) is None
 
 
@@ -372,3 +372,19 @@ def test_nested_verdict_skips_thin_levels(monkeypatch):
     thin = {**_lv(0.50, 0.91, 0.93), "high_expected": 5.0}
     out = _nested_with(monkeypatch, [thin, thin])
     assert out["passed"] and out["skipped_levels"] == ["high"]
+
+
+def test_borrowed_coverage_diagnostic_reports_each_level():
+    good = fold_results_toy(calibrated=True)[0]
+    th = tuning_mod.thresholds_from(d_star=math.inf, conf=tuning_mod.ConfChoice(2.0, 6.0, 5.0, 2.0, 1.0), phi=1.0)
+    out = tuning_mod.borrowed_coverage(good, th)
+    assert set(out) == {"high", "medium", "low"}
+    assert sum(v["cells"] for v in out.values()) == int((~tuning_mod._cat(good).insufficient).sum())
+    for v in out.values():
+        assert v["coverage"] is None or 0.0 <= v["coverage"] <= 1.0
+
+
+def test_tune_reports_borrowed_coverage(tuned31):
+    diag = tuned31.report["conf_borrowed_coverage"]
+    assert diag["thresholds"] in ("selected", "pooled-only pick", "none") and set(diag) >= {"high", "medium", "low"}
+    json.dumps(diag)

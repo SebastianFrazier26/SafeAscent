@@ -286,6 +286,12 @@ shows what contributes." The served `confidence` is the **lowest** of up to thre
      version is rejected. The reason ("high: outer-fold coverage 0.720 outside 0.85-0.97 …") is listed in full
      under "Blocked because" in the training report and issue. Thinner levels are skipped and listed as
      `skipped_levels`.
+   - **Diagnostic:** `tuning.conf_borrowed_coverage` reports per-level coverage on borrowed-evidence-only cells
+     in every training report.
+   - **Finding (2026-12-22):** on the synthetic training world those cells are the spatially held-out states,
+     and they cover 0.61–0.73. That is still 0.77 when the world is re-drawn from the fitted model's own
+     rates, so the model's prior for an area with no local evidence is too narrow. That needs a model fix
+     before any version can promote; the borrowed check stays as it is.
    - The old values (10, 5, 1) survive only as `fixtures.FIXTURE_GATES` for synthetic tests. A version trained
      before this keeps the gates stored in its thresholds.
 2. **Weather evidence** (daily scores whose CM came from fitted factors): `cm_hi / cm_lo`, judged against the
