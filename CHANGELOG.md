@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### R3 r3-v8: backfilled foreign places leave the model's data; one session order - 2026-12-22
+
+- Found by the death-tags work: `d3-states` wrote the 140 reviewed states (132 Canadian) but nothing set `country`, so the Canadian rows stayed in `accidents_clean` against the owner's ruling ("record canadian accidents but leave out for now"). r3 reads the frozen snapshot, where those states are blank, so re-running r3 alone changed nothing. r3-v8 reads the `d3-state-v1` value for a blank snapshot state (never over a stated one); a new rule version because every field's revision is keyed by it. The r3 dry run now lists `would_change`/`would_change_ids` (`framework.pending`, read-only), so the runbook gates on exactly which rows change.
+- Rehearsal on `chain-rehearsal` (reset to production, with #69's P3b): `4847|48`, `accidents_clean` 3001 after the merges; 147 states (140 plus 7 from the non-US file); r3-v8 changed exactly those 147 (139 foreign: 138 CA, 1 MX; 8 US; 137 snapshot links restored), `accidents_clean` 2864; then 326 held rows -> 314 links, 11 place-only, 1 left; accident route links 1208. Weather plan unchanged at 1,733,720 units. Runbook: a session-order table; 0014 and #70's tags stay behind 0011-0013 (owner question in the runbook).
+
 ### Review fixes on #54 - 2026-12-22
 
 - The C3 run sheet's 4a gate (C3-4 and the sheet block) accepts only `0010s_supplemental_catalog`, so the weather window cannot start before the D3 owner session; the owner confirms the changed revision.
