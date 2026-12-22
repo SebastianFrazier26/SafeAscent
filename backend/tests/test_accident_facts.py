@@ -590,6 +590,28 @@ def test_writes_wait_for_the_load_lock_and_dry_run_does_not(tmp_path, monkeypatc
 
 
 @requires_pg
+@pytest.mark.parametrize("method,stored", [
+    ("fallback_state", ("region_fallback", None)), ("area_lookup", ("park_centroid", "America/Denver")),
+])
+def test_a_trusted_label_on_an_r3_fallback_point_is_stored_as_region_fallback(tmp_path, method, stored):
+    # Rows loaded after R3 must not stay trusted where R3 demoted every older row at the same point.
+    async def scenario(engine):
+        report = ValidationReport("t")
+        rows = parse_facts(_csv(tmp_path, _row(geocode_precision="park_centroid", latitude="40.2501",
+                                                 longitude="-105.6004")), today=TODAY, report=report)
+        async with engine.begin() as conn:
+            await conn.execute(text(
+                "INSERT INTO accidents (source, source_id, state, latitude, longitude, geocode_precision, geocode_method) "
+                "VALUES ('NPS', 'older', 'CO', 40.25, -105.6, 'region_fallback', :m)"), {"m": method})
+            await insert_new(conn, rows, report=report)
+            return tuple((await conn.execute(text(
+                "SELECT geocode_precision, tz FROM accidents WHERE source_id = 'ANAC-2025-001'"))).one())
+
+    with migrated_db() as name:
+        assert asyncio.run(_with_engine(sa_url(name), scenario)) == stored
+
+
+@requires_pg
 @pytest.mark.parametrize("precision,tz", [("crag", "America/Denver"), ("region_fallback", None)])
 def test_only_a_trusted_point_gets_a_timezone(tmp_path, precision, tz):
     # Same rule as localday.assign_accident_tz, so register never has to clear what insert set.

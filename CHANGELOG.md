@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Verify: the two long-standing acceptance failures - 2026-12-22
+
+- `test_cm_training_set_has_no_aac_placeholder_dates`: the 2 production rows (AAC 13201217279, 2024-08-15; 13201217642, 2025-11-15) are real dates, each stated in its article ("On August 15, ...", "On November 15, ..."). The check now names the offending `source_id`s and exempts only text-checked ids (`AAC_DAYS_STATED_IN_TEXT`).
+- `test_r3_no_trusted_rows_at_raw_fallback_points...`: 4 NPS facts-CSV rows (5101, 5102, 5108, 5109) loaded after R3 sit at the Yosemite fallback point (37.865, -119.538) as `park_centroid`, where R3 relabelled 85 older rows `region_fallback`. The facts loader now stores `region_fallback` (no zone, no route match) for a trusted label on a point R3 marked `fallback_state`/`fallback_no_state`. The 4 existing rows still need a data step (not run).
 ### Frontend dependency advisories - 2026-12-22
 
 - `axios` 1.20.0 -> 1.21.1 (GHSA-6746-99mh-37fc; range now `^1.21.1`) and transitive `es-toolkit` 1.44.0 -> 1.54.0 via `recharts` (GHSA-mc5p-3gj7-h877). Lockfile only otherwise; clears the CI production audit.
