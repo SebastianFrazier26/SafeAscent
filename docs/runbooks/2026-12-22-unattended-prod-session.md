@@ -17,9 +17,11 @@ Cited runbooks (on `main` once the PRs in section 1 are merged):
 - `docs/runbooks/2026-12-21-0014-multi-fatal.md` (P2-P3 for 0014, T2 for 0015)
 - `docs/runbooks/2026-11-15-prod-rollout.md`, "C3 run sheet" (S1-S3, 4a-4g)
 
-Every expected number below is from the rehearsal on Neon branch `chain-rehearsal` (`br-orange-resonance-ajuk7zqt`,
-reset from production 2026-12-22 04:22 UTC), code `rehearsal/chain-2026-12-21` at `e1d7726` (= #70 with #53 and #54
-inside it, plus #69), evidence in that worktree's `data/review/chain3_*` and `logs3/`.
+Every expected number below is from the re-rehearsal on Neon branch `chain5-rehearsal` (`br-rapid-hat-ajok6jzi`,
+created from production 2026-12-22 16:17 UTC), code `rehearsal/chain5-2026-12-22` at `0fe575b` (= `e1d7726`, i.e. #70
+with #53 and #54 inside it plus #69, with #54's `2ff333f` no-links rule and `00383a4` `d3-state-fix` cherry-picked),
+evidence in `~/Developer/SafeAscent-linksv2/data/review/chain5/` (gitignored). Steps 1-5 reproduced the earlier
+`chain-rehearsal` numbers exactly (the R5 dry run after P3b is byte-identical to `chain3_r5_dry.json`).
 
 ## 0. Ground rules for this session
 
@@ -50,19 +52,19 @@ they need renumbering before any of them merges. None of them is needed today.
 
 Merge order: #69, then #53, then #54, then #70 (each retargeted to `main` and hand-merged as main's tree plus only its
 own diff, per the stacked-PR rule). #69 and #70 both edit `backend/app/data/repair/__main__.py`; the conflict must be
-resolved exactly as on the rehearsal branch (`git show e1d7726:backend/app/data/repair/__main__.py`). `CHANGELOG.md`
+resolved exactly as on the rehearsal branch (`git show 0fe575b:backend/app/data/repair/__main__.py`). `CHANGELOG.md`
 and `CLAUDE.md` also conflict (text only).
 
 **Gate M (read-only, after the last merge, in the main checkout fast-forwarded to `origin/main`).**
 
 ```bash
 cd <repo-root> && git fetch -q origin && git checkout main && git merge --ff-only origin/main
-git diff --stat e1d7726 HEAD -- backend/app/data backend/app/pipelines backend/alembic backend/db backend/scripts
+git diff --stat 0fe575b HEAD -- backend/app/data backend/app/pipelines backend/alembic backend/db backend/scripts
 ( cd backend && uv run alembic heads )
 ```
 
-Expected: the `git diff` prints nothing (checked 2026-12-22 on a trial merge of main + #69 + #70: the only backend
-differences from `e1d7726` were `app/api/v1/mp_routes.py` and two tests, from #64 and main, which no block runs);
+Expected: the `git diff` prints nothing (`0fe575b` is a local branch of this repository; checked 2026-12-22 against
+`e1d7726` on a trial merge of main + #69 + #70: the only backend differences were `app/api/v1/mp_routes.py` and two tests, from #64 and main, which no block runs);
 `alembic heads` prints one head, `0013_drop_legacy_weather (head)`. Anything else: STOP.
 
 ## 2. Input files (gitignored; copy into `<repo-root>/data/review/` before block 1)
@@ -71,14 +73,20 @@ Already in the main checkout: `r5v4_same_day.csv`, `r5v4_same_day-FILLED.csv`, `
 `story_merge_2026-12-21.csv`, `r5_unscored_owner_merge_2026-12-22.csv`, `r5_same_accident_2026-12-22.csv`,
 `r5v4_r5_dry_branch.json`, `d3_state_backfill_proposals.csv`, `d3_state_backfill_nonus_2026-12-22.csv`,
 `d3_supplemental_links.csv`, `multi_fatal_story_tags_2026-12-22.csv`.
-Copy from the rehearsal worktree's `data/review/` (also in `~/Developer/SafeAscent-linksv2/data/review/`):
-`chain3_held.csv`, `chain3_kept.csv`, `chain3_r3_dry.json`, `chain3_r3_ids.txt`, `chain3_plan_*.json`.
+Copy the directory `~/Developer/SafeAscent-linksv2/data/review/chain5/` to `data/review/chain5/` (`held.csv`,
+`kept.csv`, `r3_dry.json`, `r3_ids.txt`, `backfilled_ids.txt`, `plan_pre.json`). The `chain3_*` files predate the
+no-links ruling; Step 8 compares against `chain5/`.
+Private, read in place as `$P=~/Developer/safeascent-private/manual`: `state_corrections_2026-12-22.csv` (Step 5a)
+and `no_state_research_2026-12-22.csv` (Step 5). **Before block 1, row 2464 of the no-state file must read
+`Puebla, Mexico` in `proposed_state`** (the value the non-US file writes in the same step); as the file stood on
+2026-12-22 it reads `Puebla` and `d3-states --apply` refuses the whole file (`has_other_state 1`, nothing written).
+The rehearsal used a copy with only that cell changed (B7).
 Must NOT exist yet: `gates_r5v4_prod/`, `gates_d3_prod/`, `gates_0014_prod/`, `gates_era5w1_prod/`.
 
 ## 3. Steps
 
 Every block runs from `<repo-root>/backend` with `. scripts/runbook_helpers.sh`, the libpq `bin` on `PATH`,
-`TARGET_HOST=production`, `R=../data/review`.
+`TARGET_HOST=production`, `R=../data/review`, `P=~/Developer/safeascent-private/manual`.
 
 ### Step 1. Preflight (read-only) - D3 runbook block 1
 
@@ -136,54 +144,76 @@ STOP on any other line. `grants_phase3.sql` is not run (it waits for 0012).
 ### Step 5. States - D3 runbook block 5 (needs #51 on main, #54 merged)
 
 ```bash
-ING d3-states --review-file $R/d3_state_backfill_proposals.csv            # dry run
-ING d3-states --review-file $R/d3_state_backfill_proposals.csv --apply
-ING d3-states --review-file $R/d3_state_backfill_proposals.csv            # rerun
-ING d3-states --review-file $R/d3_state_backfill_nonus_2026-12-22.csv
-ING d3-states --review-file $R/d3_state_backfill_nonus_2026-12-22.csv --apply
-ING d3-states --review-file $R/d3_state_backfill_nonus_2026-12-22.csv
+for f in $R/d3_state_backfill_proposals.csv $R/d3_state_backfill_nonus_2026-12-22.csv $P/no_state_research_2026-12-22.csv; do
+  ING d3-states --review-file $f || exit 1             # dry run
+  ING d3-states --review-file $f --apply || exit 1
+  ING d3-states --review-file $f || exit 1             # rerun
+done
 ```
 
 Expected: first file `proposed_total 140`, `by_region {foreign: 132, us: 8}`, nothing quarantined, `applied 140`,
 rerun `proposed_total 0, already_set 140`; second file `proposed_total 7`, `by_region {foreign: 7}`, `applied 7`,
-rerun `proposed_total 0`. `accidents_clean` still `3001`. STOP on any `has_other_state` or other count.
-(The D3 runbook's TODO about "nine vs seven" non-US rows is closed: 3094 and 3512 are in the 140-row file.)
+rerun `proposed_total 0`; third file `proposed_total 891`, `already_set 7`, `by_region {foreign: 335, us: 563}`,
+nothing quarantined, `applied 891`, rerun `proposed_total 0, already_set 898`. `accidents_clean` still `3001`. STOP
+on any `has_other_state` or other count. (The D3 runbook's TODO about "nine vs seven" non-US rows is closed: 3094
+and 3512 are in the 140-row file.)
 
-### Step 5b. r3 (r3-v8) - D3 runbook block 5b. **HELD: see blocker B1.**
+### Step 5a. Wrong recorded states - D3 runbook block 5a (`d3-state-fix`, #54)
 
-As rehearsed it restores 137 snapshot links (`route_link_restored`), 132 of them on Canadian rows. The owner ruled
-on 2026-12-22 that "leave out" means no links too. Running 5b as rehearsed would write those links; changing the rule
-first makes 5b unrehearsed. Do not run 5b or anything after it until B1 is resolved and re-rehearsed.
+```bash
+ING d3-state-fix --review-file $P/state_corrections_2026-12-22.csv            # dry run
+ING d3-state-fix --review-file $P/state_corrections_2026-12-22.csv --apply
+ING d3-state-fix --review-file $P/state_corrections_2026-12-22.csv            # rerun
+```
 
-Rehearsed expectation, for the re-rehearsal to compare against: dry run `would_change` `country 147, geocode_method
-146, geocode_precision 6, latlon 141, mp_route_id 137`, 147 ids, all in `d3_backfilled_ids_prod.txt`; apply
-`applied 577` (about 35 minutes); after it `4847|48`, `accidents_clean` `2864`.
+Expected: `proposed_total 4` (`state=New Jersey` 2, `state=Tennessee` 2), nothing quarantined, `applied 4`, rerun
+`proposed_total 0, already_set 4`; `accidents_clean` `3001`. STOP on any `state_changed_since_review`. (Rehearsed
+before the no-state file's apply; the two touch disjoint rows, 5a only stated ones.) After Steps 5 and 5a, 1038
+accidents carry a `d3-state-v1` revision.
 
-### Steps 6-7. Added routes and feature points - D3 runbook blocks 6-7 (needs #54). Held behind 5b (B1).
+### Step 5b. r3 (r3-v8) - D3 runbook block 5b (gate `len(got) == 671`)
 
-Rehearsed: `areas new 87, routes new 107, stored_not_in_file 0`, `file_sha256 296c0d61…` (other hash: STOP);
-second plan `unchanged 87/107`; `supplemental|107|107` beside `mp|168055|163364`; `points 23413`,
-`scorable_routes_no_tz 0`. These blocks touch only catalog tables, but the rehearsal ran them after 5b; running
-them before 5b is a different order and is not done unattended.
+Owner 2026-12-22, "'leave out' should mean no links too" (B1, resolved): a `foreign_place` row's snapshot link is
+never restored and any live link is cleared, audited. Expected: dry run `would_change` `country 671, geocode_method
+670, geocode_precision 202, latlon 464, mp_route_id 5`, 671 ids, all in `d3_backfilled_ids_prod.txt` (compare with
+`chain5/r3_ids.txt`: identical); `links_cleared` `{fallback_state_contradiction 197, foreign_place 132,
+state_level_route 129}`. Apply `applied 2012` (1663 s on the branch; `bg_wait` until 0). After: `4847|48`,
+`accidents_clean` `2564`; non-US rows `CA 464`, `MX 4`, `count(mp_route_id) 0` on both; `r3-v8` `mp_route_id`
+revisions: exactly 5, all `route_link_restored` (US); `accident_route_links` `751`. STOP on any other count.
 
-### Steps 8-9. Proposals and links - D3 runbook blocks 8-9 (needs #50 on main, #54). Held behind 5b (B1).
+For reference (the ruling's effect on the same 147 rows, `chain4-rehearsal`, before the no-state file): restored
+links 137 -> 5, apply `applied 577` -> `445`, `accidents_clean` 2864 either way.
 
-Rehearsed: `cmp chain3_held.csv d3_held_prod.csv` and `cmp chain3_kept.csv d3_kept_prod.csv` silent; 326 held
-(`link/high 314`, `leave_unlinked/high 11`, `leave_unlinked/low 1`); links dry run `proposed_total 28`; apply
-`applied 28`, `legacy_links_written 326`; rerun `applied 0`, `held_now 1`; `accident_route_links` `1208|1197|11`;
-`r10` `d3_decided 326`, `legacy_conflict 605`. These numbers depend on 5b's 137 restored links and will change
-once B1 is fixed.
+### Steps 6-7. Added routes and feature points - D3 runbook blocks 6-7 (needs #54), after 5b
 
-### Step 9b. `0014` multi-fatal severity - D3 runbook block 9b, 0014 runbook P2-P3 (needs #53). Held behind 5b.
+Rehearsed after 5b, the order this session uses: `areas new 87, routes new 107, stored_not_in_file 0`,
+`file_sha256 296c0d61…` (other hash: STOP); second plan `unchanged 87/107`; `supplemental|107|107` beside
+`mp|168055|163364`; `points 23413`, `scorable_routes_no_tz 0`. Running them before 5b is still not rehearsed.
 
-Rehearsed: `MIG current` `0014_multi_fatal_severity`; phase 2 and phase 3 verify scripts pass (phase 3 only if
-its objects exist; on prod at 0010s run only phase 2, as the D3 runbook says); `multi_fatal` `8`;
-`accidents_clean` `2864`.
+### Steps 8-9. Proposals and links - D3 runbook blocks 8-9 (needs #50 on main, #54)
 
-### Step 9c. `0015` story death tags - 0014 runbook T2 (needs #70). Held behind 5b.
+Rehearsed: `cmp chain5/held.csv d3_held_prod.csv` and `cmp chain5/kept.csv d3_kept_prod.csv` silent (a difference
+is a STOP); 458 held (`deferred_foreign/high 132`, `link/high 314`, `leave_unlinked/high 11`, `leave_unlinked/low 1`;
+the 326 non-deferred rows are identical to `chain3_held.csv`), `routes_to_add 0`, kept file 513 rows. Links dry run
+`held {link_mp 36, link_supplemental 278, area_only 11, left_held_deferred_foreign_high 132,
+left_held_leave_unlinked_low 1}`, `kept {pass_mp 27, pass_supplemental 1, keep 4}`, `proposed_total 28`; apply
+`applied 28`, `legacy_links_written 326`; rerun `applied 0, already_recorded 28`, `legacy_links_unchanged 326`,
+`held_linked_before 325`, `held_now 133`; `owner|d3-held-v2|325|314|11`, `owner|d3-kept-v1|1|1|0`;
+`accident_route_links` `1076|1065|11`; `r10` `d3_decided 326`, `r3_unlinked 35`, `r3_unlinked_mismatch 98`,
+`legacy_conflict 507`, `links {}`, `unresolved {}`. After: `accidents_clean` `2564`; the 468 non-US rows have no
+`mp_route_id` and no `accident_route_links` row (`468|0|0`).
+
+### Step 9b. `0014` multi-fatal severity - D3 runbook block 9b, 0014 runbook P2-P3 (needs #53)
+
+Rehearsed: `MIG current` `0014_multi_fatal_severity`; `ALL PHASE 2 ROLE CHECKS PASSED` (phase 3 only if its
+objects exist; on prod at 0010s run only phase 2, as the D3 runbook says); `multi_fatal` `8`; `accidents_clean`
+`2564`.
+
+### Step 9c. `0015` story death tags - 0014 runbook T2 (needs #70)
 
 Rehearsed: P3b check `12|4|3`; `MIG current` `0015_story_death_tags`; `ALL PHASE 2 ROLE CHECKS PASSED`;
-`mf-tags-import` `rows 97, tag 48, no 49, inserted 48, multi_fatal_before 8, multi_fatal_after 52`; final `52`.
+`mf-tags-import` dry run and apply `rows 97, tag 48, no 49, inserted 48, multi_fatal_before 8, multi_fatal_after 52`;
+final `52`; `accidents_clean` `2564`.
 
 ### Step 10. Acceptance (read-only) - D3 runbook block 10
 
@@ -191,7 +221,7 @@ Rehearsed: P3b check `12|4|3`; `MIG current` `0015_story_death_tags`; `ALL PHASE
 VERIFY tests/verify/test_phase2a_repair.py tests/verify/test_mp_catalog.py -q
 ```
 
-Rehearsed: 27 passed, 2 failed, exactly `test_r3_no_trusted_rows_at_raw_fallback_points_and_no_alaska_text_below_55n`
+Rehearsed (both rehearsals): 27 passed, 2 failed, exactly `test_r3_no_trusted_rows_at_raw_fallback_points_and_no_alaska_text_below_55n`
 and `test_cm_training_set_has_no_aac_placeholder_dates` (both already fail on `mpc-2-rehearsal`). Any other
 failure: STOP. Run this also at the end of a session that stops after Step 5 (then compare with the branch's
 numbers at the same point, which were not recorded: report them, do not gate on them).
@@ -277,7 +307,6 @@ slice buckets stay pending. The archive write, recompute and top-up paths are co
 `feat/weather-archive`, not by a live paid call.
 
 ## 4. Restore
-## 4. Restore
 
 Primary, for any STOP after Step 2: restore `production` from `pre-d3`. This is the path every earlier stage named
 ("Neon Console"); it has never been run on this project. Console: project `safeascent`, branch `production`,
@@ -298,7 +327,6 @@ r5-v4 reverse imports). They are not rehearsed end to end and are not used unatt
 
 ## 5. Not rehearsed (excluded until rehearsed)
 
-- 5b-9c and 10 under the 2026-12-22 "no links for left-out rows" ruling (B1).
 - Steps 6-7 before 5b (a different order from the rehearsal).
 - The C3 paid slices: S3's 20,000-unit branch slice (owner approved it on the newer practice copy, 2026-12-22) has
   not run, so 4d-4f have no rehearsal.
@@ -310,12 +338,10 @@ r5-v4 reverse imports). They are not rehearsed end to end and are not used unatt
 
 ## 6. Blockers
 
-- **B1. Left-out rows keep their restored links.** r3-v8 (5b) restores 137 snapshot links, 132 on Canadian rows
-  (plus 1 Mexican foreign row and 5 US rows among the 147 changed). Owner 2026-12-22: "'Leave out' should mean no
-  links too". Needs a decision on the fix (r3 stops restoring a link on a row it marks `foreign_place`, or a
-  separate audited clear after 5b), then the code, then a fresh rehearsal of 5b-10 on `chain-rehearsal` reset
-  from production, with new expected counts for 8-9. Reading to confirm: the 5 US restored links stay (those rows
-  are not left out).
+- **B1. Resolved 2026-12-22.** r3-v8 now leaves every `foreign_place` row unlinked (#54 `2ff333f`); 5b-10
+  re-rehearsed on `chain5-rehearsal` with the 898-row no-state file and `d3-state-fix` (counts in Steps 5-10).
+- **B7. No-state file row 2464.** `proposed_state` `Puebla` must become `Puebla, Mexico` before Step 5 (section 2);
+  otherwise Step 5's third apply refuses and the session stops there (nothing written by that apply).
 - **B2. C3 timing against "ONE weather run".** C3-10: a window started before 2027-01-06 buys the 2016-2025 normals;
   from 2027-01-06 every bucket is due again (up to 1,070,100 more units in January) and on 1 January the prune drops
   the 2023 rows of 3,836 series. One run means a window start on or after 2027-01-10. The owner picks the start
@@ -343,5 +369,5 @@ r5-v4 reverse imports). They are not rehearsed end to end and are not used unatt
 
 - Merge queue (#69, #53, #54, #70, with CI): about 30-45 minutes.
 - Steps 1-5 (runnable today): about 40 minutes (the R5 apply about 15).
-- Steps 5b-10 (after B1 and a re-rehearsal of about 90 minutes): about 65 minutes (the r3 apply about 35).
+- Steps 5a-10: about 60 minutes (the r3 apply about 28).
 - C3 (after B3, B4, B6): register minutes; dry run minutes; paid run one to two days of wall time.

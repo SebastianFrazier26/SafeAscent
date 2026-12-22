@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Runbook: no links for left-out rows re-rehearsed; states file, d3-state-fix - 2026-12-22
+
+- Unattended session runbook: B1 resolved (#54 `2ff333f`, owner "'leave out' should mean no links too"); Steps 5-10 re-rehearsed on `chain5-rehearsal` at `0fe575b` with the 898-row no-state file (Step 5) and `d3-state-fix` (new Step 5a), and the new expected counts recorded (r3 671 rows, `accidents_clean` 2564, 458 held, `accident_route_links` 1076, multi-fatal 52). Gate M and the `__main__.py` reference now point at `0fe575b`. New blocker B7: row 2464 of the no-state file must read `Puebla, Mexico` or Step 5 refuses. Duplicate "Restore" heading removed.
+
 ### Runbook: unattended production session order - 2026-12-22
 
 - `docs/runbooks/2026-12-22-unattended-prod-session.md`: owner ruling 2026-12-22 (the session may run without the owner: snapshot `pre-d3` first, rehearsed steps only, stop at the first count that differs). Orders the rehearsed blocks (merges, states; then r3-v8, added routes, links, 0014, 0015; then C3) with the `chain-rehearsal` counts, the PRs each needs, the restore path, and what is held: r3-v8's 137 restored links conflict with the 2026-12-22 "no links for left-out rows" ruling, and C3 waits on its start date, plan check and paid branch slice.
