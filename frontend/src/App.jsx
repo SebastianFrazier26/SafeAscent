@@ -23,9 +23,17 @@ import {
 } from '@mui/icons-material';
 import MapView from './components/MapView';
 import PredictionForm from './components/PredictionForm';
+import { useApiHealth } from './hooks/useApiHealth';
+
+const HEALTH_DISPLAY = {
+  checking: { label: 'Connecting', color: 'grey.400', pulse: false },
+  up: { label: 'Live', color: 'success.light', pulse: true },
+  down: { label: 'Offline', color: 'error.light', pulse: false },
+};
 
 function App() {
   const [selectedRouteForZoom, setSelectedRouteForZoom] = useState(null);
+  const health = HEALTH_DISPLAY[useApiHealth()];
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
@@ -52,27 +60,31 @@ function App() {
               CHECK ROUTE PAGE FOR MOST UP-TO-DATE AND PRECISE INFORMATION
             </Typography>
           </Box>
-          <Box sx={{ display: { xs: 'none', md: 'flex' }, alignItems: 'center', gap: 2 }}>
+          <Box
+            role="status"
+            aria-label={`API status: ${health.label}`}
+            sx={{ display: { xs: 'none', md: 'flex' }, alignItems: 'center', gap: 2 }}
+          >
             <Box
+              aria-hidden
               sx={{
                 width: 8,
                 height: 8,
                 borderRadius: '50%',
-                bgcolor: 'success.light',
-                animation: 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+                bgcolor: health.color,
+                animation: health.pulse ? 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite' : 'none',
                 '@keyframes pulse': {
                   '0%, 100%': { opacity: 1 },
                   '50%': { opacity: 0.5 },
                 },
               }}
             />
-            <Typography variant="body2">Live</Typography>
+            <Typography variant="body2">{health.label}</Typography>
           </Box>
         </Toolbar>
       </AppBar>
 
-      {/* Main Content */}
-      <Box sx={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+      <Box component="main" sx={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
         {/* Map Section (Left) */}
         <Box sx={{ flex: 1, position: 'relative' }}>
           <MapView selectedRouteForZoom={selectedRouteForZoom} />
@@ -107,7 +119,7 @@ function App() {
                 borderColor: 'primary.200',
               }}
             >
-              <Typography variant="subtitle1" fontWeight={600} color="primary.main" gutterBottom>
+              <Typography variant="subtitle1" component="h2" fontWeight={600} color="primary.main" gutterBottom>
                 How It Works
               </Typography>
               <List dense sx={{ pt: 1 }}>
