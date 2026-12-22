@@ -61,7 +61,7 @@ async def test_map_with_safety_route_without_stored_row_is_missing_not_zero(monk
     result = MagicMock()
     result.fetchall.return_value = [_map_row(1), _map_row(2)]
     monkeypatch.setattr(model_scores, "active_version", AsyncMock(return_value=VERSION))
-    monkeypatch.setattr(model_scores, "get_scores", AsyncMock(return_value={2: stored(2, percentile=24.96)}))
+    monkeypatch.setattr(model_scores, "get_day_scores", AsyncMock(return_value={2: stored(2, percentile=24.96)}))
 
     body = await mp_routes.get_mp_routes_with_safety(
         target_date=date(2026, 9, 28), season="rock", db=_db_returning(result)
@@ -96,14 +96,14 @@ async def test_bad_cache_entry_is_a_miss_and_the_row_is_read(monkeypatch, entry)
 
 
 async def test_single_safety_without_stored_row_is_404_never_zero(monkeypatch):
-    monkeypatch.setattr(model_scores, "get_score", AsyncMock(return_value=None))
+    monkeypatch.setattr(model_scores, "get_day_score", AsyncMock(return_value=None))
     with pytest.raises(HTTPException) as exc:
         await mp_routes.calculate_mp_route_safety(7, target_date=date(2026, 9, 28), bypass_cache=False, db=MagicMock())
     assert exc.value.status_code == 404 and exc.value.detail == "score unavailable"
 
 
 async def test_single_safety_colour_is_rederived_from_the_shown_score(monkeypatch):
-    monkeypatch.setattr(model_scores, "get_score", AsyncMock(return_value=stored(percentile=74.96)))
+    monkeypatch.setattr(model_scores, "get_day_score", AsyncMock(return_value=stored(percentile=74.96)))
     name = MagicMock()
     name.scalar_one_or_none.return_value = "Route 7"
 

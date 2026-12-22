@@ -176,6 +176,9 @@ module = [
     "app.pipelines.exposure_math",
     "app.pipelines.exposure_components",
     "app.pipelines.exposure",
+    "app.pipelines.forecast",
+    "app.ml.rules",
+    "app.ml.daily",
     "app.models.types",
 ]
 ignore_errors = false
@@ -196,7 +199,7 @@ extra_checks = true
 # trips: subclassing bootsteps.StartStopStep (has type Any) and @celery_app.task
 # (an untyped decorator). Everything else strict still enforces, incl. untyped calls.
 [[tool.mypy.overrides]]
-module = ["app.celery_signals", "app.tasks.ops"]
+module = ["app.celery_signals", "app.tasks.ops", "app.tasks.daily_scores"]
 ignore_errors = false
 disallow_any_generics = true
 disallow_untyped_calls = true

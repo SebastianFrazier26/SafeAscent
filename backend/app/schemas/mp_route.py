@@ -94,6 +94,13 @@ class StoredScoreFields(BaseModel):
     relative_rate: Optional[RateInterval] = None
     per_10k_logged_ascents: Optional[RateInterval] = None
     per_10k_reason: Optional[str] = None
+    # Daily scores (spec 2026-12-22): "daily" when the score is the day's rank under the weather rules,
+    # "monthly" when it is the month's baseline (no published forecast run covers the date).
+    score_basis: Optional[Literal["daily", "monthly"]] = None
+    lead_day: Optional[int] = Field(default=None, ge=0, le=6)
+    forecast_confidence: Optional[Literal["high", "medium", "low"]] = None
+    conditions_multiplier: Optional[float] = Field(default=None, ge=1.0)
+    conditions: Optional[list[str]] = None
 
 
 def check_stored_fields(m: StoredScoreFields, risk_score: Optional[float], data_status: str) -> None:

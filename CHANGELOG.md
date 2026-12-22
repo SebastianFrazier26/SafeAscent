@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Daily risk scores: weather rules on the monthly model, fetched nightly (behind flags) - 2026-12-22
+
+- Owner rulings 2026-12-22: daily scores are "weather rules on top of the monthly model, fetched nightly"; the relaunch waits for them; 7 days, "higher confidence on sooner days". Design and the rules proposal: `docs/superpowers/specs/2026-12-22-daily-scores.md` (owner questions Q1-Q11 at the end).
+- Migration `0018_route_daily_scores` (after 0014 #53, 0015 story death tags, 0016 trigram indexes, 0017 map hidden routes; `down_revision` is 0013 until those merge, then `0017_map_hidden_routes`; applied in an owner session): `model.daily_runs`, `model.route_daily_scores` (one row per run, date and sufficient route; RR and confidence stay in `route_scores`) and the rolling `forecast_cell_extras` (rain, weather code, precipitation probability).
+- `app.pipelines.forecast`: async Open-Meteo Forecast fetch per (grid_bucket, tz) cell, yesterday plus 7 days, one timezone per request, rate-limited in units per minute, behind nightly and monthly unit caps; core weather through the existing `cell_conditions` validator and upsert (ERA5 precedence unchanged).
+- `app.ml.rules` (`rules-v1-proposal`, every multiplier a placeholder until C3) and `app.ml.daily` (lead-time shrink and band, per-group per-day ranking; with CM = 1 it reproduces the monthly percentile). `app.tasks.daily_scores` at 10:30 UTC publishes one run; a run under 80% of cells fetched is not published, and readers keep the previous run or the month's row.
+- Stacked on #62: its date resolver now resolves to day rows (`get_day_score(s)`, with `stored_row_month` as the month-row fallback), and the compact map cache key adds the serving run id (`MapKey.daily_run_id`), so a new nightly run misses the cache at once.
+- API: `/safety`, `/map-with-safety`, `/map-with-safety/compact`, `/forecast` and `/risk-breakdown` serve the day row of the newest covering published run, else the month's row, with the additive fields `score_basis`, `lead_day`, `forecast_confidence`, `conditions_multiplier` and `conditions`. Day cache key includes the run id.
+- Off by default: `DAILY_SCORES_ENABLED`, `DAILY_CM_RULES_ENABLED`, `SCORER_DATABASE_URL` (the writer role, owner question Q1; draft grants in `backend/db/roles/grants_daily_scores.sql`, not yet wired into the verify scripts).
+
 ### API: compact, gzipped, cacheable map payload - 2026-12-21
 
 - New `GET /api/v1/mp-routes/map-with-safety/compact` (same `target_date`/`season` query; `season` must be `rock` or `winter`). Same routes, meta and stored rows as `map-with-safety`, with only the fields the map draws: `mp_route_id`, `name`, `latitude`, `longitude`, `grade`, `type`, and `safety` as `{risk_score, color_code, data_status, confidence}` or null. `color_code` stays because the frontend's `routeSafetyProps` tells insufficient (gray) from unavailable by it. Each marker is held to `check_score_status`, as `SafetyScore` is. The frontend switches by changing the URL; `map-with-safety` is unchanged.

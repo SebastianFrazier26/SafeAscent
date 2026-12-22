@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from app.utils.cache import build_stored_score_key
+from app.utils.cache import build_day_score_key, build_stored_score_key
 from tests.pgtest import run_sql
 
 SAFETY = "/api/v1/mp-routes/{}/safety"
@@ -89,11 +89,13 @@ def test_map_without_active_version_has_no_scores(test_client, seeded_scores_no_
 
 
 def test_redis_key_carries_the_model_version(test_client, seeded_scores, scores_redis):
+    assert build_stored_score_key(seeded_scores.version, 900000001, 7) == f"safety:{seeded_scores.version}:900000001:7"
     test_client.post(SAFETY.format(900000001), params=JULY)
-    key = build_stored_score_key(seeded_scores.version, 900000001, 7)
-    assert key == f"safety:{seeded_scores.version}:900000001:7"
+    # Served by date since daily scores (2026-12-22): no published run covers the date, so the run part is "m".
+    key = build_day_score_key(seeded_scores.version, None, 900000001, JULY["target_date"])
+    assert key == f"safety:v2:{seeded_scores.version}:m:900000001:2026-07-04"
     assert scores_redis.get(key) is not None
-    assert all(k.startswith(f"safety:{seeded_scores.version}:") for k in scores_redis.keys("safety:*"))
+    assert all(k.startswith(f"safety:v2:{seeded_scores.version}:") for k in scores_redis.keys("safety:*"))
 
 
 def test_a_promotion_misses_the_old_versions_cache(test_client, seeded_scores, scores_redis):

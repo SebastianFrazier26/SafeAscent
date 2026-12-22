@@ -72,6 +72,21 @@ class Settings(BaseSettings):
     # P3: daily heartbeat of the stored-score job.
     HEALTHCHECKS_SCORES_URL: str | None = None
 
+    # Daily scores (spec 2026-12-22): off until the owner signs off; the job is a no-op while either flag
+    # or the scorer URL is unset. The rules flag only switches CM between the rules and 1.
+    DAILY_SCORES_ENABLED: bool = False
+    DAILY_CM_RULES_ENABLED: bool = False
+    # The nightly writer's role (owner question Q1): never the API's DATABASE_URL, which stays read-only.
+    SCORER_DATABASE_URL: str | None = None
+    HEALTHCHECKS_DAILY_URL: str | None = None
+    # Standard is 1M calls a month; the January Professional window shares the key.
+    DAILY_FORECAST_MONTHLY_UNIT_CAP: int = 900_000
+    DAILY_FORECAST_NIGHT_UNIT_CAP: int = 30_000
+    DAILY_FORECAST_UNITS_PER_MINUTE: int = 400
+    # With no key the forecast fetch refuses unless this is set (free tier: non-commercial terms only).
+    OPEN_METEO_FORECAST_ALLOW_PUBLIC: bool = False
+    DAILY_ARCHIVE_DAYS: int = 14
+
     model_config = SettingsConfigDict(
         env_file=".env",
         case_sensitive=True,

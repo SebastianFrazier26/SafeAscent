@@ -25,6 +25,7 @@ celery_app = Celery(
     include=[
         "app.tasks.scores_heartbeat",
         "app.tasks.ops",
+        "app.tasks.daily_scores",
     ],
 )
 
@@ -62,6 +63,13 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.scores_heartbeat.scores_heartbeat",
         "schedule": crontab(minute=0, hour=2),
         "options": {"expires": 3600},
+    },
+    # Daily scores (spec 2026-12-22): 10:30 UTC is past midnight in every US zone (Hawaii included), so day 0
+    # is one calendar date for every cell, and the 00Z model runs are out. A no-op until its flags are set.
+    "daily-scores": {
+        "task": "app.tasks.daily_scores.daily_scores",
+        "schedule": crontab(minute=30, hour=10),
+        "options": {"expires": 3 * 3600},
     },
     # Dead-man's switch for the consumer: an alert fires within 75 min (15 min period +
     # 60 min grace on healthchecks.io) instead of at the next nightly run.

@@ -36,6 +36,9 @@ class MapKey:
     model_version: str | None
     score_date: date
     season: Season
+    # The published daily run serving the date (spec 2026-12-22): a new nightly run changes the key at
+    # once, as a promotion does, instead of serving the previous night's ranks until the TTL.
+    daily_run_id: int | None = None
 
 
 @dataclass(frozen=True)
