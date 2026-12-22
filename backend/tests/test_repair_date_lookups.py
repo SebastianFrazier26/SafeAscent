@@ -13,6 +13,7 @@ from app.data.repair.date_lookups import (
     LiveRow,
     LookupRow,
     changes_for,
+    held_by_lookups,
     judge,
     mid_month_changes,
     read_lookups,
@@ -141,22 +142,41 @@ def test_a_month_row_changes_only_day_precision_and_tag():
     assert changes[0].method == "r2l-lookup:nps"
 
 
-def test_mid_month_tags_only_untagged_aac_month_rows_on_the_15th():
+def test_mid_month_tags_only_untagged_aac_month_rows_and_moves_odd_days_to_the_15th():
+    def r(a, source="AAC", d=date(2010, 6, 15), precision="month", tag=None, sid=None):
+        return {"accident_id": a, "source": source, "source_id": sid or str(a), "date": d,
+                "date_precision": precision, "date_confidence": tag}
+
     rows = [
-        {"accident_id": 1, "source": "AAC", "date": date(2010, 6, 15), "date_precision": "month", "date_confidence": None},
-        {"accident_id": 2, "source": "AAC", "date": date(2010, 6, 1), "date_precision": "month", "date_confidence": None},
-        {"accident_id": 3, "source": "AAC", "date": date(2010, 6, 15), "date_precision": "month",
-         "date_confidence": "assumed_mid_month"},
-        {"accident_id": 4, "source": "AAC", "date": date(2010, 6, 15), "date_precision": "day", "date_confidence": None},
-        {"accident_id": 5, "source": "NPS", "date": date(2010, 6, 15), "date_precision": "month", "date_confidence": None},
-        {"accident_id": 6, "source": "AAC", "date": date(2010, 7, 15), "date_precision": "year", "date_confidence": None},
-        {"accident_id": 7, "source": "AAC", "date": date(2010, 6, 15), "date_precision": "month", "date_confidence": None},
+        r(1),
+        r(2, d=date(2010, 6, 1)),
+        r(3, tag="assumed_mid_month"),
+        r(4, precision="day"),
+        r(5, source="NPS"),
+        r(6, d=date(2010, 7, 15), precision="year"),
+        r(7),
+        r(8, d=None),
+        r(9),
+        r(10, d=date(2025, 7, 1), sid="13201217690"),
     ]
     report = ValidationReport("t")
-    changes, already = mid_month_changes(rows, {7}, report)
-    assert [(c.accident_id, c.field, c.new_value) for c in changes] == [(1, "date_confidence", "assumed_mid_month")]
+    changes, already = mid_month_changes(rows, {7}, report, ({9}, {"13201217690"}))
+    assert [(c.accident_id, c.field, c.new_value, c.method) for c in changes] == [
+        (1, "date_confidence", "assumed_mid_month", "r2m-mid-month"),
+        (2, "date", date(2010, 6, 15), "r2m-to-15th"),
+        (2, "date_confidence", "assumed_mid_month", "r2m-mid-month"),
+        # Held for the remaining lookups: moved to the 15th, not tagged (matched by source id too).
+        (10, "date", date(2025, 7, 15), "r2m-to-15th"),
+    ]
     assert already == 1
-    assert dict(report.quarantined) == {"not_15th": 1, "decided_elsewhere": 1}
+    assert dict(report.quarantined) == {"decided_elsewhere": 1, "no_date": 1, "held_unsearched": 2}
+
+
+def test_held_by_lookups_lists_only_unsearched_rows():
+    rows = [LookupRow(2, 5, "5", None, None, "unsearched", "", "", "", frozenset()),
+            LookupRow(3, None, "X9", None, None, "unsearched", "", "", "", frozenset()),
+            LookupRow(4, 6, "6", None, None, "none", "", "", "", frozenset())]
+    assert held_by_lookups(rows) == ({5}, {"5", "x9"})
 
 
 def test_cli_registers_the_lookup_steps():
@@ -168,9 +188,13 @@ SEED = "\n".join([
     "(101, 'AAC', '101', '2010-06-15', 2010), (102, 'AAC', '102', '2011-07-01', 2011), "
     "(103, 'AAC', '103', '2012-03-15', 2012), (104, 'AAC', '104', '2013-08-15', 2013), "
     "(105, 'AAC', '105', '2014-09-15', 2014), (106, 'AAC', '106', '2015-02-15', 2015), "
-    "(107, 'NPS', 'n1', '2016-05-04', 2016), (108, 'AAC', '108', '2016-05-15', 2016);",
+    "(107, 'NPS', 'n1', '2016-05-04', 2016), (108, 'AAC', '108', '2016-05-15', 2016), "
+    "(109, 'AAC', '109', '2017-06-15', 2017);",
     "INSERT INTO internal.accidents_raw (accident_id, source, source_id, date, year) "
     "SELECT accident_id, source, source_id, date, year FROM accidents;",
+    # An R11 row loaded after the snapshot, stored on the 1st (as 5047/5070).
+    "INSERT INTO accidents (accident_id, source, source_id, date, year, date_precision) VALUES "
+    "(110, 'AAC', '13201217688', '2025-04-01', 2025, 'month');",
 ])
 
 
@@ -193,6 +217,7 @@ def _lookup_csv(path: Path) -> Path:
          "confidence": "exact", "note": "shared_event"},
         {"source_id": "108", "internal_id": "108", "stored_date": "2016-05-15", "found_day": "2016-05-09",
          "confidence": "exact"},
+        {"source_id": "109", "internal_id": "109", "stored_date": "2017-06-15", "confidence": "unsearched"},
     ])
 
 
@@ -216,7 +241,7 @@ def test_r2l_then_r2m_end_to_end(tmp_path):
                     "gen_random_uuid())"))
             async with engine.connect() as conn:
                 with pytest.raises(SystemExit, match="apply r2l"):
-                    await run_r2m(conn, _ns())
+                    await run_r2m(conn, _ns(review_file=str(lookups)))
                 dry = await run_r2l(conn, _ns(review_file=str(lookups)))
             assert dry["r2l"]["mode"] == "dry_run"
             assert dry["dated"] == {"exact": 1, "likely": 2}
@@ -256,18 +281,26 @@ def test_r2l_then_r2m_end_to_end(tmp_path):
                 rerun = await run_r2r1(conn, _ns(apply=True))
             assert rerun["dated_by_r2l"] == 3
             async with engine.begin() as conn:
-                mid = await run_r2m(conn, _ns(apply=True))
-            assert (mid["tagged"], mid["decided_elsewhere"], mid["not_15th"]) == (3, 1, 0)
+                mid = await run_r2m(conn, _ns(apply=True, review_file=str(lookups)))
+            assert (mid["tagged"], mid["moved_to_15th"], mid["decided_elsewhere"], mid["held_unsearched"]) == (
+                4, 1, 1, 1)
             async with engine.begin() as conn:
-                mid_again = await run_r2m(conn, _ns(apply=True))
-            assert (mid_again["tagged"], mid_again["already_tagged"]) == (0, 3)
+                mid_again = await run_r2m(conn, _ns(apply=True, review_file=str(lookups)))
+            assert (mid_again["tagged"], mid_again["moved_to_15th"], mid_again["already_tagged"]) == (0, 0, 4)
+            assert mid_again["r2m"]["proposed_total"] == 0
             async with engine.connect() as conn:
                 tagged = (await conn.execute(text(
                     "SELECT accident_id, date, date_precision FROM accidents "
                     "WHERE date_confidence = 'assumed_mid_month' ORDER BY 1"))).all()
             assert [tuple(r) for r in tagged] == [
                 (103, date(2012, 3, 15), "month"), (105, date(2014, 9, 15), "month"), (106, date(2015, 2, 15), "month"),
+                (110, date(2025, 4, 15), "month"),
             ]
+            async with engine.connect() as conn:
+                assert await _one(conn, "SELECT date_confidence FROM accidents WHERE accident_id = 109") == (None,)
+                assert await _one(conn, "SELECT old_value, new_value, method FROM internal.accident_revisions "
+                                        "WHERE accident_id = 110 AND field = 'date'") == (
+                    "2025-04-01", "2025-04-15", "r2m-to-15th")
             # A later lookup that finds a tagged row's day replaces the tag.
             later = _csv(tmp_path / "later.csv", [
                 {"source_id": "105", "internal_id": "105", "stored_date": "2014-09-15", "found_day": "2014-09-27",

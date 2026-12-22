@@ -16,8 +16,10 @@ applied row reads as already done.
 
 R2m runs only after an R2l apply: an AAC month row still without its day keeps its stored 15th
 and is tagged `assumed_mid_month` ("auto-set to the 15th so its in the middle ... ONLY DO THAT
-AFTER" the lookups). Its date_precision stays 'month'. A later R2l run that finds the day
-replaces the tag.
+AFTER" the lookups). Its date_precision stays 'month'. A month row stored on another day is moved
+to the 15th of its month first (owner 2026-12-22, records 5047 and 5070). A row the lookup CSV
+still lists as `unsearched` is held untagged until the remaining lookups run (owner 2026-12-22).
+A later R2l run that finds the day replaces the tag.
 """
 
 from __future__ import annotations
@@ -48,6 +50,7 @@ LOOKUP_CONFIDENCES = FOUND_CONFIDENCES | {"none", "unsearched"}
 REVIEW_FLAGS = ("year_check", "shared_event")
 NOTE_FLAGS = (*REVIEW_FLAGS, "candidate_in_note")
 MID_MONTH = "assumed_mid_month"
+MID_MONTH_DAY = 15
 LOOKUP_YEAR_SOURCE = "date_lookup"
 DATE_FIELDS = ("date", "year", "date_precision", "year_lo", "year_hi", "year_source")
 REQUIRED_COLUMNS = ("source_id", "internal_id", "stored_date", "precision", "found_day", "confidence",
@@ -381,34 +384,59 @@ async def require_r2l(conn: AsyncConnection) -> None:
         raise SystemExit(f"r2m runs only after the lookups: apply r2l ({R2L_VERSION}) first")
 
 
+def held_by_lookups(lookups: Sequence[LookupRow]) -> tuple[set[int], set[str]]:
+    """Accident ids and source ids the lookups have not searched yet (owner 2026-12-22: hold their
+    mid-month tag until the remaining lookups run). Source ids cover rows the CSV lists without an
+    internal id."""
+    pending = [lk for lk in lookups if lk.confidence == "unsearched"]
+    return ({lk.accident_id for lk in pending if lk.accident_id is not None},
+            {lk.source_id.lower() for lk in pending if lk.source_id})
+
+
 def mid_month_changes(
-    rows: Sequence[Mapping[str, object]], blocked: set[int], report: ValidationReport
+    rows: Sequence[Mapping[str, object]],
+    blocked: set[int],
+    report: ValidationReport,
+    held: tuple[set[int], set[str]] = (set(), set()),
 ) -> tuple[list[Change], int]:
     changes: list[Change] = []
     already = 0
+    held_ids, held_sources = held
     for r in rows:
         if r["date_precision"] != "month" or source_family(_str(r["source"])) != "aac":
             continue
         a, d = int(str(r["accident_id"])), _date(r["date"])
         if r["date_confidence"] is not None:
             already += 1
-        elif d is None or d.day != 15:
-            # Every AAC month row R2 marked sits on the 15th; one that does not was moved by hand.
-            report.quarantine(str(a), "not_15th")
-        elif a in blocked:
+            continue
+        if d is None:
+            report.quarantine(str(a), "no_date")
+            continue
+        if a in blocked:
             report.quarantine(str(a), "decided_elsewhere")
+            continue
+        row_changes: list[Change] = []
+        if d.day != MID_MONTH_DAY:
+            # Owner 2026-12-22 (records 5047, 5070, stored on the 1st): a month-only AAC row sits on
+            # the 15th. The date moves before the tag, which 0019 allows only on the 15th.
+            row_changes.append(Change(a, "date", d.replace(day=MID_MONTH_DAY), "r2m-to-15th"))
+        if a in held_ids or (_str(r["source_id"]) or "").strip().lower() in held_sources:
+            report.quarantine(str(a), "held_unsearched")
         else:
-            changes.append(Change(a, "date_confidence", MID_MONTH, "r2m-mid-month"))
+            row_changes.append(Change(a, "date_confidence", MID_MONTH, "r2m-mid-month"))
             report.accept()
+        changes += row_changes
     return changes, already
 
 
 async def run_r2m(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, object]:
     await require_r2l(conn)
-    rows = await fetch_accidents(conn, ["source", "date", "date_precision", "date_confidence"])
+    held = held_by_lookups(read_lookups(_lookup_path(args, "r2m")))
+    rows = await fetch_accidents(conn, ["source", "source_id", "date", "date_precision", "date_confidence"])
     report = ValidationReport("repair:r2m")
-    changes, already = mid_month_changes(rows, await decided_elsewhere(conn), report)
+    changes, already = mid_month_changes(rows, await decided_elsewhere(conn), report, held)
     result = await run_step(conn, step="r2m", rule_version=R2M_VERSION, changes=changes, report=report,
                             apply=args.apply)
-    return {"r2m": result, "tagged": len(changes), "already_tagged": already,
-            "not_15th": report.quarantined["not_15th"], "decided_elsewhere": report.quarantined["decided_elsewhere"]}
+    return {"r2m": result, "tagged": sum(c.field == "date_confidence" for c in changes),
+            "moved_to_15th": sum(c.field == "date" for c in changes), "already_tagged": already,
+            **{k: report.quarantined[k] for k in ("held_unsearched", "decided_elsewhere", "no_date")}}

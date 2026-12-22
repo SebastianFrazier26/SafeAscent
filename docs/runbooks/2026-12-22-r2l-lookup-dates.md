@@ -36,8 +36,9 @@ Read-only replay on `r5v4-rehearsal` (2026-12-22, as `analyst` in a READ ONLY tr
 | owner review (`r2l-export`) | 24: `shared_event` 14, `candidate_in_note` 9, `year_check` 1 |
 | no day found (`none`/`unsearched`) | 1,418 |
 | of the 392 dated, in `accidents_clean` | 386 (242 exact, 144 likely) |
-| r2m `assumed_mid_month` | 1,204 (1,193 in `accidents_clean`) |
-| r2m `not_15th` (left alone) | 2: R11 rows 5047 and 5070, stored on the 1st |
+| r2m `assumed_mid_month` | about 1,030: the 1,204 month rows on the 15th, less the 175 still `unsearched`, plus 5047 |
+| r2m `moved_to_15th` | 2: R11 rows 5047 and 5070, stored on the 1st (owner 2026-12-22: set to the 15th) |
+| r2m `held_unsearched` | about 176: the 175 `unsearched` month rows plus 5070 (listed by source id, no internal id) |
 
 No found day contradicted its stored month or R1's range on that branch. P3b and D3 do not touch dates, so the dated counts should hold on production; the `accidents_clean` counts can move by a few.
 
@@ -55,18 +56,18 @@ No found day contradicted its stored month or R1's range on that branch. P3b and
 
 The owner reads `r2l_owner_review.csv` (id, live date, found day, confidence, source, reason, note). A correction goes into the lookup CSV (found day, confidence; clear the flag once checked) and `r2l` is rerun; nothing is imported from the review file.
 
-**2. Apply on the branch, then r2m (AGENT).** `r2m` refuses until an `r2l` apply is logged.
+**2. Apply on the branch, then r2m (AGENT).** `r2m` refuses until an `r2l` apply is logged. It reads the same lookup CSV: a row still `unsearched` there stays untagged until the remaining lookups run (owner 2026-12-22), and a month row stored on another day moves to the 15th of its month (5047, 5070; audited `r2m-to-15th`), held or not. Rerun `r2m` with the newer CSV once more lookups land.
 
 ```bash
 ( cd <repo-root>/backend && . scripts/runbook_helpers.sh && export TARGET_HOST="$(branch_host <practice-branch>)" || exit 1
   [ "$TARGET_HOST" != "$(branch_host production)" ] || exit 1
   LOOKUPS="$HOME/Developer/safeascent-private/manual/date_lookups_combined_v2_2026-12-22.csv"
-  ING r2l --review-file "$LOOKUPS" --apply && ING r2l --review-file "$LOOKUPS" && ING r2m --apply && ING r2m )
+  ING r2l --review-file "$LOOKUPS" --apply && ING r2l --review-file "$LOOKUPS" && ING r2m --review-file "$LOOKUPS" --apply && ING r2m --review-file "$LOOKUPS" )
 ```
 
-The second `r2l` proposes 0 (`"already_day": 392`); the second `r2m` tags 0 (`"already_tagged": 1204`).
+The second `r2l` proposes 0 (`"already_day": 392`); the second `r2m` proposes 0 (`"proposed_total": 0`).
 
-**3. Production (OWNER-GO, owner present).** Snapshot `pre-r2l` from `production`; `ING r2l --review-file "$LOOKUPS"` and compare with `r2l_dry_branch.json` (differ: STOP); `ING r2l --review-file "$LOOKUPS" --apply`; `ING r2m` (compare with the branch), `ING r2m --apply`. Rerunning either is a no-op (revision keys). Rollback: restore from `pre-r2l`, or put back each `old_value` from `internal.accident_revisions WHERE rule_version IN ('r2-lookup-v1', 'r2-midmonth-v1')`.
+**3. Production (OWNER-GO, owner present).** Snapshot `pre-r2l` from `production`; `ING r2l --review-file "$LOOKUPS"` and compare with `r2l_dry_branch.json` (differ: STOP); `ING r2l --review-file "$LOOKUPS" --apply`; `ING r2m --review-file "$LOOKUPS"` (compare with the branch), `ING r2m --review-file "$LOOKUPS" --apply`. Rerunning either is a no-op (revision keys). Rollback: restore from `pre-r2l`, or put back each `old_value` from `internal.accident_revisions WHERE rule_version IN ('r2-lookup-v1', 'r2-midmonth-v1')`.
 
 ## For the model
 

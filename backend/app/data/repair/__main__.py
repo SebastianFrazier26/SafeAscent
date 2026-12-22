@@ -55,7 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m app.data.repair")
     parser.add_argument("step", choices=sorted(STEPS))
     parser.add_argument("--apply", action="store_true", help="write changes (default: dry run)")
-    parser.add_argument("--review-file", help="decisions CSV for *-import steps; r2l/r2l-export: the reviewed date-lookup CSV")
+    parser.add_argument("--review-file", help="decisions CSV for *-import steps; r2l/r2l-export/r2m: the reviewed date-lookup CSV")
     parser.add_argument("--out", help="output path for *-export steps")
     parser.add_argument(
         "--overwrite", action="store_true", help="*-export (and r5 --apply): replace an existing file (it may hold filled decisions); r5-import: replace earlier owner decisions"
