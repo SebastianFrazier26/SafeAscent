@@ -9,7 +9,8 @@ deaths only in their narrative, which this does not read (owner question, 2026-1
 
 severity_level is 'multi_fatal' from MULTI_FATAL_MIN_DEATHS deaths, 'fatal' for one (a head
 whose own report left severity blank, merged with a park-service death record), else
-injury_severity, normalized. Both columns are appended, so CREATE OR REPLACE keeps the views' grants and dependants.
+injury_severity, normalized. Both columns are appended, so CREATE OR REPLACE keeps the views' grants and
+dependants: accident_conditions (0007) reads accidents_clean_daily and survives the in-place replace.
 """
 
 from alembic import op
@@ -69,11 +70,45 @@ def upgrade() -> None:
     op.execute("CREATE OR REPLACE VIEW accidents_clean_daily AS SELECT * FROM accidents_clean WHERE date_precision = 'day'")
 
 
+# 0007's view, verbatim (INCIDENT_START_SQL inlined): downgrade has to drop it to drop
+# accidents_clean_daily, then rebuild it. tests/test_migration_0014.py pins the rebuilt definition
+# to 0007's.
+ACCIDENT_CONDITIONS_0007 = (
+    "CREATE VIEW accident_conditions AS "
+    "SELECT a.accident_id, o.day_offset, c.grid_bucket, c.tz, c.date, c.tmax, c.tmin, c.precip_mm, c.snowfall_cm, "
+    "c.wind_max_ms, c.gust_max_ms, c.freeze_thaw, c.record_kind, c.is_forecast "
+    "FROM accidents_clean_daily a JOIN accidents t ON t.accident_id = a.accident_id "
+    "CROSS JOIN generate_series(-6, 0) AS o(day_offset) "
+    "JOIN cell_daily_conditions c ON c.grid_bucket = grid_bucket_key(a.latitude, a.longitude) "
+    "AND c.tz = t.tz AND c.date = a.date + o.day_offset "
+    "WHERE a.point_trusted AND a.latitude IS NOT NULL AND a.longitude IS NOT NULL "
+    "AND a.year_lo IS NOT DISTINCT FROM a.year_hi "
+    "AND a.date >= DATE '1990-01-01'"
+)
+VIEWS = ("accidents_clean", "accidents_clean_daily", "accident_conditions")
+
+# Every non-owner grant on the three views, as GRANT statements. Recreated views get only
+# migrator's default privileges (app, analyst); ingest's (grants_phase2.sql) and trainer's
+# (grants_phase3.sql) would be lost, so they are copied back rather than left to a manual rerun.
+SAVED_GRANTS = (
+    "SELECT 'GRANT ' || a.privilege_type || ' ON public.' || quote_ident(c.relname) || ' TO ' || "
+    "CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(r.rolname) END "
+    "FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee "
+    "WHERE c.relnamespace = 'public'::regnamespace AND c.relname IN ({}) AND a.grantee <> c.relowner "
+    "ORDER BY 1"
+).format(", ".join(f"'{v}'" for v in VIEWS))
+
+
 def downgrade() -> None:
-    # A view cannot lose columns in place. No CASCADE, as 0006; the recreated views lose their
-    # grants, so grants_phase3.sql runs again after a downgrade.
+    # A view cannot lose columns in place. No CASCADE, as 0006: an unknown dependant fails the
+    # downgrade instead of vanishing.
     op.execute("SET LOCAL lock_timeout = '5s'")
+    grants = list(op.get_bind().exec_driver_sql(SAVED_GRANTS).scalars())
+    op.execute("DROP VIEW accident_conditions")
     op.execute("DROP VIEW accidents_clean_daily")
     op.execute("DROP VIEW accidents_clean")
     op.execute(f"CREATE VIEW accidents_clean AS SELECT {COLUMNS_0006} FROM accidents {WHERE_0006}")
     op.execute("CREATE VIEW accidents_clean_daily AS SELECT * FROM accidents_clean WHERE date_precision = 'day'")
+    op.execute(ACCIDENT_CONDITIONS_0007)
+    for grant in grants:
+        op.execute(grant)

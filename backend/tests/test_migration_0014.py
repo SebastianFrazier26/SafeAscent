@@ -1,12 +1,14 @@
+import asyncio
 import importlib.util
+import uuid
 from pathlib import Path
 
 from alembic import command
 
 from app.ml import incidents
-from tests.pgtest import fetch, migrated_db, requires_pg
+from tests.pgtest import fetch, migrated_db, requires_pg, run_sql
 from tests.test_migration_0006 import CLEAN_COLUMNS
-from tests.test_migrations import _alembic_cfg
+from tests.test_migrations import ADMIN_URL, _alembic_cfg, _execute
 
 REV_0013 = "0013_drop_legacy_weather"
 REV_0014 = "0014_multi_fatal_severity"
@@ -73,3 +75,40 @@ def test_0014_downgrade_restores_the_0006_views():
                            "WHERE table_schema = 'public' AND table_name = 'accidents_clean' ORDER BY ordinal_position")
         assert [c for (c,) in cols] == CLEAN_COLUMNS
         assert fetch(name, "SELECT accident_id FROM accidents_clean ORDER BY 1") == [(1,), (6,), (8,), (9,), (11,), (12,)]
+
+
+VIEWDEFS = ("SELECT c.relname::text, pg_get_viewdef(c.oid) FROM pg_class c "
+            "WHERE c.relnamespace = 'public'::regnamespace "
+            "AND c.relname IN ('accidents_clean', 'accidents_clean_daily', 'accident_conditions') ORDER BY 1")
+ACLS = ("SELECT c.relname::text, coalesce(r.rolname, 'PUBLIC')::text, a.privilege_type::text "
+        "FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee "
+        "WHERE c.relnamespace = 'public'::regnamespace AND a.grantee <> c.relowner "
+        "AND c.relname IN ('accidents_clean', 'accidents_clean_daily', 'accident_conditions') ORDER BY 1, 2, 3")
+
+
+@requires_pg
+def test_0014_round_trip_keeps_accident_conditions_and_the_views_grants():
+    # accident_conditions (0007) reads accidents_clean_daily: upgrade must replace in place under
+    # it, downgrade must drop and rebuild it with 0007's definition and every grant.
+    assert ADMIN_URL is not None
+    role = f"t0014_{uuid.uuid4().hex[:10]}"
+    asyncio.run(_execute(ADMIN_URL, f'CREATE ROLE "{role}" NOLOGIN'))
+    try:
+        with migrated_db(REV_0013, SEED) as name:
+            before = fetch(name, VIEWDEFS)
+            assert [v for v, _ in before] == ["accident_conditions", "accidents_clean", "accidents_clean_daily"]
+            command.upgrade(_alembic_cfg(name), REV_0014)
+            after_up = dict(fetch(name, VIEWDEFS))
+            assert after_up["accident_conditions"] == dict(before)["accident_conditions"]
+            run_sql(name, f'GRANT SELECT ON accidents_clean, accidents_clean_daily, accident_conditions TO "{role}"; '
+                          "GRANT SELECT ON accident_conditions TO PUBLIC")
+            granted = fetch(name, ACLS)
+            assert (("accident_conditions", role, "SELECT") in granted
+                    and ("accident_conditions", "PUBLIC", "SELECT") in granted)
+
+            command.downgrade(_alembic_cfg(name), REV_0013)
+            assert fetch(name, VIEWDEFS) == before
+            assert fetch(name, ACLS) == granted
+            assert fetch(name, "SELECT count(*) FROM accident_conditions") == [(0,)]
+    finally:
+        asyncio.run(_execute(ADMIN_URL, f'DROP ROLE IF EXISTS "{role}"'))
