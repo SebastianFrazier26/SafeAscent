@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### R3 r3-v8: left-out rows keep no route link; re-rehearsal with the no-state file and d3-state-fix - 2026-12-22
+
+- Owner ruling 2026-12-22: "'Leave out' should mean no links too". r3-v8's `foreign_place` (the rows `accidents_clean` leaves out) now clears a snapshot route link and never restores it, and `snapshot_fixes` also clears a live link another rule wrote; each clear is audited in `internal.accident_revisions` with the old route id, so it can be put back. The US restores stand. Still `r3-v8`: that version had run on practice branches only. Tests: pure restore/clear cases and a Postgres run (r3-v7 then r3-v8, audit, rerun no-op).
+- Before/after on the same practice copy (147 backfilled rows): r3-v8 restored 137 snapshot links (132 Canadian); now 5 (all US), 0 links on any non-US row.
+- Re-rehearsed blocks 1-10 on `chain5-rehearsal` (from production 2026-12-22 16:17 UTC) with `d3-state-fix` (4) and the owner-reviewed no-state file (898 agreed, 891 new): r3 changes 671 rows (467 foreign, 0 linked), `accidents_clean` 3001 -> 2564; held 458 (132 `deferred_foreign`, the other 326 identical to before), links `applied 28`, `legacy_links_written 326`, `accident_route_links` 1076; multi-fatal 8 -> 52; acceptance 27 passed with the 2 known failures. Found: row 2464 in the no-state file says `Puebla` where the non-US file already wrote `Puebla, Mexico`, so `d3-states --apply` refuses that file until the cell is corrected. D3 runbook updated (block 5 third file, 5b gate 671, blocks 8-10 counts, `chain5/` evidence).
+
 ### D3: owner-ruled corrections of wrong recorded states - 2026-12-22
 
 - New owner-present step `d3-state-fix` (`app.data.repair.d3_apply`, dry run by default, as `ingest`): replaces a recorded state the owner ruled wrong where the place is known (owner 2026-12-22: "correct wrong recorded states where the place is known"), rule `d3-state-fix-v1`, method `agent_correction`, audited in `internal.accident_revisions` with the old value. Each CSV row names the state it replaces; a row whose state changed since review is quarantined and the apply refuses. First use: Mount Tammany (2) to New Jersey, Twin Arches and Rainbow Falls to Tennessee. Runbook: the corrections run before the r3o agent-point imports (#73), which refuse a point whose state differs from the recorded one.
