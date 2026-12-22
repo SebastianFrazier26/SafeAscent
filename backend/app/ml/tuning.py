@@ -27,13 +27,19 @@ from app.ml.dataset import CellData
 from app.ml.posterior import PHI_GRID, Thresholds, confidence_level, insufficient_mask, interval90, percentile_in
 from app.services.risk_bands import RISK_BAND_THRESHOLDS
 
-__all__ = ["K_GRID", "WEIGHT_GRID", "PHI_GRID", "RATIO_GRID", "NEUTRAL", "TuneResult", "select_conf",
+__all__ = ["K_GRID", "WEIGHT_GRID", "PHI_GRID", "RATIO_GRID", "N_HIGH_GRID", "N_GEO_GRID", "N_OWN_GRID", "NEUTRAL",
+           "ConfChoice", "TuneResult", "select_conf",
            "errors_ordered", "select_d_star", "select_phi", "stability", "thresholds_from", "tune"]
 
 F64 = NDArray[np.float64]
 K_GRID = (8, 16, 32, 64)
 WEIGHT_GRID = (0.0, 1.0, 2.0)
 RATIO_GRID = (2.0, 3.0, 4.0, 6.0, 8.0, 10.0, 15.0)
+# Search grids for the evidence gate on "high" (owner ruling 2026-12-22: no hand-set gate). Like RATIO_GRID
+# they only bound the search; select_conf picks the values on held-out folds. 0 switches an arm off.
+N_HIGH_GRID = (0.0, 1.0, 2.0, 5.0, 10.0, 20.0)
+N_GEO_GRID = (0.0, 1.0, 2.0, 5.0, 10.0)
+N_OWN_GRID = (0.0, 0.5, 1.0, 2.0)
 BAND_QUANTILES = (0.0, 0.25, 0.5, 0.75, 0.9, 1.0)
 TARGET_COVERAGE = 0.90
 # Shown ranges are deliberately conservative (about 94-95% of a nominal 90%); a 0.95 ceiling would fail
@@ -49,7 +55,16 @@ STABLE_SPEARMAN = 0.8
 STABLE_CHURN = 0.10
 # Disabled conf levels are None (posterior refuses inf); d_star inf never grays by distance, so the
 # sweeps score every held-out cell.
-NEUTRAL = Thresholds(d_star=math.inf, conf_high=None, conf_medium=None, phi=1.0)
+# With both levels disabled the gate decides nothing, so its zeros are inert.
+NEUTRAL = Thresholds(d_star=math.inf, conf_high=None, conf_medium=None, phi=1.0, n_high=0.0, n_geo=0.0, n_own=0.0)
+
+
+class ConfChoice(NamedTuple):
+    t_high: float
+    t_medium: float
+    n_high: float
+    n_geo: float
+    n_own: float
 
 
 class TuneResult(NamedTuple):
@@ -85,11 +100,13 @@ def _cat(results: list[FoldResult]) -> _Pooled:
     return _Pooled(**{k: np.concatenate([getattr(r, f) for r in results]) for k, f in _FIELDS.items()})
 
 
-def thresholds_from(*, d_star: float, conf: tuple[float, float] | None, phi: float) -> Thresholds:
-    """No selected pair disables both levels (None): every sufficient cell then reads "low" and gate G4
-    fails, never "everything high"."""
-    return Thresholds(d_star=d_star, conf_high=None if conf is None else conf[0],
-                      conf_medium=None if conf is None else conf[1], phi=phi)
+def thresholds_from(*, d_star: float, conf: ConfChoice | None, phi: float) -> Thresholds:
+    """No selection disables both levels (None): every sufficient cell then reads "low" and gate G4 fails,
+    never "everything high"; the gate is then inert (zeros)."""
+    if conf is None:
+        return Thresholds(d_star=d_star, conf_high=None, conf_medium=None, phi=phi, n_high=0.0, n_geo=0.0, n_own=0.0)
+    return Thresholds(d_star=d_star, conf_high=conf.t_high, conf_medium=conf.t_medium, phi=phi,
+                      n_high=conf.n_high, n_geo=conf.n_geo, n_own=conf.n_own)
 
 
 def phi_coverage(results: list[FoldResult]) -> dict[float, float]:
@@ -131,9 +148,12 @@ def errors_ordered(errs: list[float]) -> bool:
     return all(a <= b + ERROR_ORDER_TOL for a, b in zip(errs, errs[1:]))
 
 
-def select_conf(results: list[FoldResult], phi: float, *, d_star: float = math.inf) -> tuple[float, float] | None:
-    """(t_high, t_medium) from RATIO_GRID pairs. Levels come from posterior.confidence_level (width
-    plus the evidence gate) on the cells that stay sufficient under d_star, exactly as shown."""
+def select_conf(results: list[FoldResult], phi: float, *, d_star: float = math.inf) -> ConfChoice | None:
+    """Width cut-points (t_high, t_medium) from RATIO_GRID pairs and the evidence gate (n_high, n_geo, n_own)
+    from their grids, jointly. Levels come from posterior.confidence_level on the cells that stay sufficient
+    under d_star, exactly as shown. A candidate passes when every counted level's held-out coverage is in
+    LEVEL_COVERAGE, errors do not fall as confidence drops, and "low" is calibrated; the pick has the largest
+    share of routes rated High or Medium, ties to the smaller t_high and then to the stricter gate."""
     R = _cat(results)
     insufficient = R.insufficient | insufficient_mask(R.geo_evidence, R.n_eff_feature, R.evidence_dist, d_star)
     keep = ~insufficient
@@ -143,30 +163,39 @@ def select_conf(results: list[FoldResult], phi: float, *, d_star: float = math.i
     total_routes = float(R.routes[keep].sum())
     if total_routes <= 0:
         return None
-    best: tuple[float, float, float] | None = None
+    best: tuple[tuple[float, float, float, float], ConfChoice] | None = None
     for th, tm in combinations(RATIO_GRID, 2):
-        conf = confidence_level(ratio, insufficient, Thresholds(d_star, th, tm, phi), R.n_eff_geo,
-                                R.n_eff_feature, R.y_own)
-        ok, errs = True, []
-        for lvl in ("high", "medium", "low"):
-            sel = keep & (conf == lvl)
-            exp = float(R.mu[sel].sum())
-            if exp < MIN_LEVEL_EXPECTED:
-                continue
-            cov = interval_coverage(R.obs[sel], R.shape[sel], R.rate[sel], R.scale[sel], phi)
-            ok &= LEVEL_COVERAGE[0] <= cov <= LEVEL_COVERAGE[1]
-            errs.append(abs(math.log(max(float(R.obs[sel].sum()), 0.5) / exp)))
-        ok &= errors_ordered(errs)
-        low = keep & (conf == "low")
-        if R.mu[low].sum() >= MIN_LOW_CALIBRATION_EXPECTED:
-            ok &= calibration(R.mu[low], R.obs[low]).passed
-        if ok:
-            share = float(R.routes[keep & ((conf == "high") | (conf == "medium"))].sum() / total_routes)
-            # A pair that makes nothing High or Medium shows every cell as Low: it passes the checks
-            # above vacuously and must not count as a selection, or G4 would pass with no confidence.
-            if share > 0 and (best is None or share > best[0]):  # smallest t_high first, so ties keep it
-                best = (share, th, tm)
-    return None if best is None else (best[1], best[2])
+        for n_high in N_HIGH_GRID:
+            for n_geo in N_GEO_GRID:
+                for n_own in N_OWN_GRID:
+                    cand = Thresholds(d_star, th, tm, phi, n_high=n_high, n_geo=n_geo, n_own=n_own)
+                    conf = confidence_level(ratio, insufficient, cand, R.n_eff_geo, R.n_eff_feature, R.y_own)
+                    if not _levels_pass(R, conf, keep, phi):
+                        continue
+                    share = float(R.routes[keep & ((conf == "high") | (conf == "medium"))].sum() / total_routes)
+                    # A candidate that makes nothing High or Medium shows every cell as Low: it passes the
+                    # checks vacuously and must not count as a selection, or G4 would pass with no confidence.
+                    key = (share, n_high, n_geo, n_own)
+                    if share > 0 and (best is None or key > best[0]):  # strict: ties keep the smaller t_high
+                        best = (key, ConfChoice(th, tm, n_high, n_geo, n_own))
+    return None if best is None else best[1]
+
+
+def _levels_pass(R: _Pooled, conf: NDArray[np.object_], keep: NDArray[np.bool_], phi: float) -> bool:
+    ok, errs = True, []
+    for lvl in ("high", "medium", "low"):
+        sel = keep & (conf == lvl)
+        exp = float(R.mu[sel].sum())
+        if exp < MIN_LEVEL_EXPECTED:
+            continue
+        cov = interval_coverage(R.obs[sel], R.shape[sel], R.rate[sel], R.scale[sel], phi)
+        ok &= LEVEL_COVERAGE[0] <= cov <= LEVEL_COVERAGE[1]
+        errs.append(abs(math.log(max(float(R.obs[sel].sum()), 0.5) / exp)))
+    ok &= errors_ordered(errs)
+    low = keep & (conf == "low")
+    if R.mu[low].sum() >= MIN_LOW_CALIBRATION_EXPECTED:
+        ok &= calibration(R.mu[low], R.obs[low]).passed
+    return bool(ok)
 
 
 def _score(fold_data: list[FoldData], params: ModelParams,
@@ -204,6 +233,7 @@ def tune(fold_data: list[FoldData]) -> TuneResult:
     report = {"k_arch": k_best, "k_scores": {str(k): scored[k][0] for k in K_GRID}, "arch_weights": weights,
               "phi": phi, "phi_coverage": {str(f): c for f, c in cov.items()}, "d_star": d_star,
               "conf_high": th.conf_high, "conf_medium": th.conf_medium, "conf_selected": conf is not None,
+              "n_high": th.n_high, "n_geo": th.n_geo, "n_own": th.n_own,
               "cv_log_score": best}
     return TuneResult(params, th, report)
 

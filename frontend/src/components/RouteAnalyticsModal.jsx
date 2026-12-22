@@ -272,6 +272,9 @@ import {
 import { format, parseISO } from 'date-fns';
 import {
   CONFIDENCE_LABEL,
+  describeWeather,
+  formatDaysAhead,
+  formatEvidence,
   INSUFFICIENT_DATA_LABEL,
   markerStyle,
   INSUFFICIENT_DATA_MESSAGE,
@@ -1558,6 +1561,62 @@ function AccidentsTab({ data, loading, routeData }) {
   );
 }
 
+// The parts of the one confidence word (owner ruling 2026-12-22): the score shows only the word, the lowest of
+// these, and the breakdown says where it comes from.
+function ConfidenceBreakdown({ components }) {
+  const rows = [
+    {
+      key: 'data',
+      title: 'Accident evidence',
+      level: components.data?.level,
+      detail: components.data?.evidence ? formatEvidence(components.data.evidence) : null,
+    },
+    {
+      key: 'weather',
+      title: 'Weather',
+      level: components.weather?.level ?? null,
+      detail: describeWeather(components.weather ?? null),
+    },
+  ];
+  if (components.days_ahead) {
+    rows.push({
+      key: 'days',
+      title: 'Days ahead',
+      level: components.days_ahead.level,
+      detail: formatDaysAhead(components.days_ahead.lead_day),
+    });
+  }
+  return (
+    <Card data-testid="confidence-breakdown">
+      <CardContent>
+        <Typography variant="h6" gutterBottom fontWeight={600}>
+          How sure is this score?
+        </Typography>
+        <Typography variant="body2" color="text.secondary" paragraph>
+          The confidence shown with the score is the lowest of these.
+        </Typography>
+        <List>
+          {rows.map((row) => (
+            <ListItem key={row.key} data-testid={`confidence-${row.key}`}>
+              <ListItemText
+                primary={
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Typography variant="body1" fontWeight={600}>{row.title}</Typography>
+                    {row.level ? (
+                      <Chip label={CONFIDENCE_LABEL[row.level] ?? row.level} size="small" variant="outlined" />
+                    ) : null}
+                  </Box>
+                }
+                secondary={row.detail}
+              />
+            </ListItem>
+          ))}
+        </List>
+      </CardContent>
+    </Card>
+  );
+}
+
 function StoredScoreBreakdown({ data }) {
   return (
     <Grid container spacing={3}>
@@ -1578,6 +1637,11 @@ function StoredScoreBreakdown({ data }) {
           </CardContent>
         </Card>
       </Grid>
+      {data.confidence_components && (
+        <Grid size={12}>
+          <ConfidenceBreakdown components={data.confidence_components} />
+        </Grid>
+      )}
       <Grid size={12}>
         <Card>
           <CardContent>

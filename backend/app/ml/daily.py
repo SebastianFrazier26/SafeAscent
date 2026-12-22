@@ -87,3 +87,31 @@ def score_day(d: DayInputs) -> DayScores:
         q05[sel] = percentile_in(d.rr_q05[sel] * d.cm_lo[sel], ref, w1)
         q95[sel] = percentile_in(d.rr_q95[sel] * d.cm_hi[sel], ref, w1)
     return DayScores(d.route_id, d.cm, d.cm_lo, d.cm_hi, d.source, d.mask, pct, q05, q95)
+
+
+CONF_RANK: Final[dict[str, int]] = {"low": 0, "medium": 1, "high": 2}
+
+
+def weather_confidence(cm_lo: float, cm_hi: float, t_high: float | None,
+                       t_medium: float | None) -> ForecastConfidence:
+    """The weather side's word from the width of the conditions multiplier's range (fitted factor CIs, widened
+    on later days for unforecast factors): cm_hi / cm_lo against the same tuned width cut-points the active
+    model version uses for its own ranges (Thresholds.conf_high / conf_medium), so no new hand-set number. A
+    disabled (None) level is skipped, as in posterior.confidence_level."""
+    if not (1.0 <= cm_lo <= cm_hi):
+        raise ValueError("need 1 <= cm_lo <= cm_hi")
+    ratio = cm_hi / cm_lo
+    if t_high is not None and ratio <= t_high:
+        return "high"
+    if t_medium is not None and ratio <= t_medium:
+        return "medium"
+    return "low"
+
+
+def combined_confidence(*words: str | None) -> str:
+    """Owner ruling 2026-12-22: one confidence word, the lowest of its components (data evidence, weather
+    evidence, days ahead). A component that does not apply is None and does not lower it."""
+    present = [w for w in words if w is not None]
+    if not present or any(w not in CONF_RANK for w in present):
+        raise ValueError(f"components must be high/medium/low or None, got {words}")
+    return min(present, key=CONF_RANK.__getitem__)

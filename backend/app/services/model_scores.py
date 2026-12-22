@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.config import settings
 from app.ml.bundle import ModelBundle
-from app.ml.daily import forecast_confidence
+from app.ml.daily import combined_confidence, forecast_confidence, weather_confidence
 from app.ml.conditions_model import fired
 from app.ml.registry import load_bundle
 from app.services.risk_bands import INSUFFICIENT_DATA_COLOR, DataStatus, SafetyColorCode, color_code_for
@@ -75,10 +75,15 @@ class StoredScore:
     cm: float | None = None
     cm_source: str | None = None
     rule_mask: int | None = None
+    cm_lo: float | None = None
+    cm_hi: float | None = None
+    # The weather side's confidence word (daily.weather_confidence), only on a day row whose CM came from
+    # fitted factors; None means the weather side does not apply.
+    weather_conf: str | None = None
 
 
 _FLOATS = ("rr_mean", "rr_q05", "rr_q95", "percentile", "pct_q05", "pct_q95", "n_eff_geo", "n_eff_feature",
-           "per10k_mean", "per10k_q05", "per10k_q95", "cm")
+           "per10k_mean", "per10k_q05", "per10k_q95", "cm", "cm_lo", "cm_hi")
 _FIELD_NAMES = tuple(f.name for f in fields(StoredScore))
 
 
@@ -202,9 +207,10 @@ async def get_profile(db: AsyncSession | AsyncConnection, route_id: int) -> tupl
     return version, out
 
 
-_DAY_FIELDS = ("score_date", "lead_day", "cm", "cm_source", "rule_mask")
-_DAY_COLUMNS = ("lead_day", "cm", "cm_source", "rule_mask", "d_percentile", "d_pct_q05", "d_pct_q95")
-_DAY_SELECT = ("ds.lead_day, ds.cm, ds.cm_source, ds.rule_mask, ds.percentile AS d_percentile, "
+_DAY_FIELDS = ("score_date", "lead_day", "cm", "cm_source", "rule_mask", "cm_lo", "cm_hi", "weather_conf")
+_DAY_COLUMNS = ("lead_day", "cm", "cm_source", "rule_mask", "cm_lo", "cm_hi", "d_percentile", "d_pct_q05",
+                "d_pct_q95")
+_DAY_SELECT = ("ds.lead_day, ds.cm, ds.cm_source, ds.rule_mask, ds.cm_lo, ds.cm_hi, ds.percentile AS d_percentile, "
                "ds.pct_q05 AS d_pct_q05, ds.pct_q95 AS d_pct_q95")
 # The newest published run of the active version whose 7-day window covers the date. A failed night
 # leaves yesterday's run serving (its day 1 is today); past its window the month's row is served.
@@ -226,15 +232,32 @@ DAY_MANY_SQL = text(
     "WHERE s.route_id = ANY(CAST(:ids AS bigint[])) AND s.month = :month")
 
 
-def _from_day_row(row: Sequence[Any], day: date) -> StoredScore:
+THRESHOLDS_SQL = text("SELECT thresholds FROM model.registry WHERE version = :version")
+_cuts_cache: dict[str, tuple[float | None, float | None]] = {}
+
+
+async def width_cuts(db: AsyncSession | AsyncConnection, version: str) -> tuple[float | None, float | None]:
+    """The version's tuned width cut-points (conf_high, conf_medium); a version's thresholds never change."""
+    if version not in _cuts_cache:
+        th = (await db.execute(THRESHOLDS_SQL, {"version": version})).scalar_one_or_none()
+        th = th if isinstance(th, dict) else {}
+        hi, med = th.get("conf_high"), th.get("conf_medium")
+        _cuts_cache[version] = (None if hi is None else float(hi), None if med is None else float(med))
+    return _cuts_cache[version]
+
+
+def _from_day_row(row: Sequence[Any], day: date, cuts: tuple[float | None, float | None]) -> StoredScore:
     n = len(_SCORE_COLUMNS)
     month = _from_row(row[:n])
     d = dict(zip(_DAY_COLUMNS, row[n:]))
     if d["d_percentile"] is None or month.insufficient:
         return replace(month, score_date=day.isoformat())
+    lo, hi = float(d["cm_lo"]), float(d["cm_hi"])
+    weather = weather_confidence(lo, hi, *cuts) if d["cm_source"] == "rules" else None
     return replace(month, score_basis="daily", score_date=day.isoformat(), lead_day=int(d["lead_day"]),
-                   cm=float(d["cm"]), cm_source=str(d["cm_source"]), rule_mask=int(d["rule_mask"]),
-                   percentile=float(d["d_percentile"]), pct_q05=float(d["d_pct_q05"]), pct_q95=float(d["d_pct_q95"]))
+                   cm=float(d["cm"]), cm_source=str(d["cm_source"]), rule_mask=int(d["rule_mask"]), cm_lo=lo,
+                   cm_hi=hi, weather_conf=weather, percentile=float(d["d_percentile"]),
+                   pct_q05=float(d["d_pct_q05"]), pct_q95=float(d["d_pct_q95"]))
 
 
 async def covering_run(db: AsyncSession | AsyncConnection, day: date) -> tuple[str | None, int | None]:
@@ -260,7 +283,7 @@ async def get_day_score(db: AsyncSession | AsyncConnection, route_id: int, day: 
                                           "run_id": run_id, "day": day})).one_or_none()
     if row is None:
         return None
-    s = _from_day_row(row, day)
+    s = _from_day_row(row, day, await width_cuts(db, version))
     if not servable(s):
         logger.error("day score not servable: version %s run %s route %s day %s", version, run_id, route_id, day)
         return None
@@ -275,7 +298,7 @@ async def get_day_scores(db: AsyncSession | AsyncConnection, route_ids: Sequence
         rows = (await db.execute(DAY_MANY_SQL, {"ids": ids[start:start + BATCH_IDS], "month": stored_row_month(day),
                                                 "day": day})).all()
         for row in rows:
-            s = _from_day_row(row, day)
+            s = _from_day_row(row, day, await width_cuts(db, str(row[_SCORE_COLUMNS.index('model_version')])))
             if servable(s):
                 out[s.route_id] = s
             else:
@@ -346,15 +369,13 @@ def score_fields(s: StoredScore) -> dict[str, Any]:
     if ok and s.score_basis == "daily" and s.lead_day is not None:
         fc = forecast_confidence(s.lead_day, high_max=settings.FORECAST_CONFIDENCE_HIGH_MAX_LEAD,
                                  medium_max=settings.FORECAST_CONFIDENCE_MEDIUM_MAX_LEAD)
-        out["confidence"] = min(s.conf_level, fc, key=_CONF_RANK.__getitem__)
+        out["confidence"] = combined_confidence(s.conf_level, s.weather_conf, fc)
         out["lead_day"] = s.lead_day
         out["forecast_confidence"] = fc
         out["conditions_multiplier"] = _sig(s.cm) if s.cm is not None else None
         out["conditions"] = fired(s.rule_mask) if s.rule_mask is not None else []
     return out
 
-
-_CONF_RANK = {"low": 0, "medium": 1, "high": 2}
 # Owner Q10: a date without a daily score shows the month's score, and says so in words, not only a code.
 MONTHLY_NOTE = "Monthly average for this route type and month; no daily forecast score covers this date."
 DAILY_NOTE = "Daily score: the monthly baseline adjusted by weather factors fitted to past accidents."
@@ -366,3 +387,24 @@ def risk_only(s: StoredScore | None) -> Mapping[str, Any]:
         return {"risk_score": None, "color_code": None, "data_status": None}
     risk_score, color_code, data_status = to_risk(s)
     return {"risk_score": risk_score, "color_code": color_code, "data_status": data_status}
+
+
+def confidence_components(s: StoredScore) -> dict[str, Any] | None:
+    """The parts of the one confidence word, for the score breakdown (owner ruling 2026-12-22): only the word
+    is shown elsewhere. None for an insufficient row (no word to explain)."""
+    if s.insufficient or s.conf_level not in CONFIDENCE_LEVELS:
+        return None
+    out: dict[str, Any] = {
+        "data": {"level": s.conf_level,
+                 "evidence": None if s.n_eff_geo is None or s.n_eff_feature is None
+                 else {"geo": round(s.n_eff_geo, 2), "similar": round(s.n_eff_feature, 2)}},
+        "weather": None, "days_ahead": None}
+    if s.score_basis == "daily" and s.lead_day is not None:
+        out["days_ahead"] = {"lead_day": s.lead_day, "level": forecast_confidence(
+            s.lead_day, high_max=settings.FORECAST_CONFIDENCE_HIGH_MAX_LEAD,
+            medium_max=settings.FORECAST_CONFIDENCE_MEDIUM_MAX_LEAD)}
+        out["weather"] = {"level": s.weather_conf, "source": s.cm_source,
+                          "multiplier": None if s.cm is None else _sig(s.cm),
+                          "range": None if s.cm_lo is None or s.cm_hi is None else [_sig(s.cm_lo), _sig(s.cm_hi)],
+                          "factors": fired(s.rule_mask) if s.rule_mask is not None else []}
+    return out

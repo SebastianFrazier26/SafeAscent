@@ -1076,6 +1076,8 @@ async def get_risk_breakdown(
 
     # Kernel-era keys kept, empty, so the response stays additive for older clients (F54).
     body = {**body, "factors": None, "top_accidents": [], "extreme_weather": None, "num_contributing_accidents": None}
+    # The parts of the one confidence word (owner ruling 2026-12-22): data evidence, weather evidence, days ahead.
+    body["confidence_components"] = model_scores.confidence_components(stored)
 
     if body["data_status"] == "insufficient_data":
         # No number, so nothing to decompose: an empty term list, never zero-effect terms.

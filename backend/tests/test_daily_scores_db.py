@@ -365,6 +365,33 @@ def test_api_serves_the_day_row_and_falls_back_to_the_month(test_client, seeded_
     assert gray["data_status"] == "insufficient_data" and gray["score_basis"] == "monthly"
 
 
+def test_one_confidence_word_and_its_components_in_the_breakdown(test_client, seeded_daily):
+    from tests.pgtest import run_sql
+    from app.services import model_scores
+
+    # The version's tuned width cut-points (normally from tuning.select_conf).
+    run_sql(seeded_daily, "UPDATE model.registry SET thresholds = '{\"conf_high\": 1.5, \"conf_medium\": 3.0}' "
+                          "WHERE status = 'active'")
+    model_scores._cuts_cache.clear()
+    url = "/api/v1/mp-routes/900000001/risk-breakdown"
+    wet = test_client.get(url, params={"target_date": (D0 + timedelta(days=1)).isoformat()}).json()
+    # Data evidence high (the July row), days ahead high (day 1), weather medium (range 1.2-1.9, ratio 1.58).
+    assert wet["confidence"] == "medium"
+    comp = wet["confidence_components"]
+    assert comp["data"]["level"] == "high" and comp["data"]["evidence"] == {"geo": 3.5, "similar": 6.0}
+    assert comp["days_ahead"] == {"lead_day": 1, "level": "high"}
+    assert comp["weather"]["level"] == "medium" and comp["weather"]["factors"] == ["wet_rock"]
+    assert comp["weather"]["range"] == [1.2, 1.9] and comp["weather"]["multiplier"] == 1.5
+    calm = test_client.get(url, params={"target_date": D0.isoformat()}).json()
+    assert calm["confidence"] == "high" and calm["confidence_components"]["weather"]["level"] == "high"
+    # The safety endpoint shows only the word.
+    safety = test_client.post("/api/v1/mp-routes/900000001/safety",
+                              params={"target_date": (D0 + timedelta(days=1)).isoformat()}).json()
+    assert safety["confidence"] == "medium" and "confidence_components" not in safety
+    monthly = test_client.get(url, params={"target_date": (D0 + timedelta(days=10)).isoformat()}).json()
+    assert monthly["confidence_components"]["weather"] is None and monthly["confidence"] == "high"
+
+
 def test_map_and_forecast_read_day_rows(test_client, seeded_daily, monkeypatch):
     body = test_client.get("/api/v1/mp-routes/map-with-safety",
                            params={"target_date": (D0 + timedelta(days=6)).isoformat(), "season": "rock"}).json()

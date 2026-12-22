@@ -250,13 +250,50 @@ No guessed skill curve is used:
 - **Confidence word:** `forecast_confidence` is an ordinal label (D0–1 high, D2–3 medium, D4–6 low; cut-points
   are owner decisions, §1.6). It is not
   a number in the score; the range carries the numbers.
-- **Proposal: second confidence score.** An optional 0–1 "data confidence" combining:
+- **Second confidence score: superseded** by §2.1 (owner ruling 2026-12-22: one word, with the parts in the
+  breakdown). The proposal below is kept for history.
+- **Proposal (superseded): second confidence score.** An optional 0–1 "data confidence" combining:
   - the monthly model's evidence (n_eff geo and similar),
   - the fired factors' evidence (exposed cases, CI width),
   - the lead day's measured skill.
 
   It is defined as a product of normalized terms and shown beside the existing confidence. Proposal only, not
   built: its weights would themselves need evidence (calibration against held-out accidents).
+
+### 2.1 One confidence word (owner ruling 2026-12-22)
+
+"Keep one confidence word, factoring both nearby accidents and weather similarity into the score; the breakdown
+shows what contributes." The served `confidence` is the **lowest** of up to three components
+(`daily.combined_confidence`):
+
+1. **Accident evidence:** the version's `route_scores.conf_level` from `posterior.confidence_level`. That is the
+   width of the RR range plus the evidence gate on "high". The gate's `n_high`, `n_geo` and `n_own` are no
+   longer hand-set: `tuning.select_conf` picks them jointly with the width cut-points, from search grids
+   (`N_HIGH_GRID`, `N_GEO_GRID`, `N_OWN_GRID`), with the same held-out tests:
+   - every counted level's coverage in `LEVEL_COVERAGE`;
+   - errors that do not fall as confidence drops;
+   - a calibrated "low".
+
+   Among passing candidates it takes the largest share rated High or Medium, then the smaller `t_high`, then
+   the stricter gate. The old values (10, 5, 1) survive only as `fixtures.FIXTURE_GATES` for synthetic tests.
+   A version trained before this keeps the gates it was trained with (stored in its thresholds).
+2. **Weather evidence** (daily scores whose CM came from fitted factors): `cm_hi / cm_lo` is checked against
+   the **same tuned width cut-points** of the active version (`conf_high`, `conf_medium`), so no new number.
+   - `cm_lo` and `cm_hi` come from the fitted factors' CIs (§1), so a factor with fewer exposed cases (a wider
+     CI) lowers it. On later days unforecast factors widen it (§2).
+   - Not applied (None) when the weather does not enter the score: rules off, no active conditions model, or no
+     forecast for the cell. The breakdown says which.
+3. **Days ahead:** `forecast_confidence(lead)` with the owner-set cut-points (§1.6).
+
+A monthly score (outside the 7 days) has only component 1.
+
+**Shown.** Only the one word appears with a score (chips, map, detail). `GET /risk-breakdown` adds
+`confidence_components`:
+- `data` (level, and the "≈ N local, M from similar routes elsewhere" evidence);
+- `weather` (level, source, multiplier, range, fired factors);
+- `days_ahead` (lead day, level).
+
+The frontend's Risk Breakdown tab renders them as "How sure is this score?" above "What drives this score".
 
 ## 3. Ranking
 

@@ -147,7 +147,8 @@ def test_phi_grid_is_posteriors_and_no_conf_is_none_never_inf():
     assert NEUTRAL.conf_high is None and NEUTRAL.conf_medium is None and math.isinf(NEUTRAL.d_star)
     th = tuning_mod.thresholds_from(d_star=1.5, conf=None, phi=2.0)
     assert th.conf_high is None and th.conf_medium is None
-    assert tuning_mod.thresholds_from(d_star=1.5, conf=(2.0, 6.0), phi=2.0).conf_high == 2.0
+    th = tuning_mod.thresholds_from(d_star=1.5, conf=tuning_mod.ConfChoice(2.0, 6.0, 5.0, 2.0, 1.0), phi=2.0)
+    assert (th.conf_high, th.conf_medium, th.n_high, th.n_geo, th.n_own) == (2.0, 6.0, 5.0, 2.0, 1.0)
 
 
 def test_tune_is_deterministic(tuned31):
@@ -241,3 +242,48 @@ def test_select_conf_refuses_when_no_cell_is_high_or_medium(monkeypatch):
     # Every pair would pass on its Low stratum alone with share 0: none is a selection, so
     # conf_selected is False and G4 fails rather than passing vacuously.
     assert select_conf(good, phi=1.0) is None
+
+
+
+def test_evidence_gate_is_tuned_not_fixed(tuned31):
+    """Owner ruling 2026-12-22: the gate on "high" comes from the same held-out coverage test as the width
+    cut-points; its values come from the search grids and are reported with the version."""
+    _, th, report = tuned31
+    if report["conf_selected"]:
+        assert th.n_high in tuning_mod.N_HIGH_GRID and th.n_geo in tuning_mod.N_GEO_GRID
+        assert th.n_own in tuning_mod.N_OWN_GRID
+    assert (report["n_high"], report["n_geo"], report["n_own"]) == (th.n_high, th.n_geo, th.n_own)
+
+
+def test_gate_selection_takes_the_largest_confident_share_then_the_stricter_gate(monkeypatch):
+    good = fold_results_toy(calibrated=True)[0]
+
+    def fake_levels(ratio, insufficient, th, n_geo, n_feat, y_own):
+        # A loose gate (n_high < 5) rates every cell high; a strict one only half; both pass the checks
+        # unless the gate is off entirely (n_high == 0), which here breaks coverage.
+        out = np.full(ratio.shape, "medium", dtype=object)
+        out[: len(out) // 2 if th.n_high >= 5 else len(out)] = "high"
+        return out
+
+    monkeypatch.setattr(tuning_mod, "confidence_level", fake_levels)
+    monkeypatch.setattr(tuning_mod, "_levels_pass", lambda R, conf, keep, phi: True)
+    pick = select_conf(good, phi=1.0)
+    # Every candidate rates all cells high or medium (equal share), so the strictest gate wins the tie,
+    # and the smallest t_high pair is kept.
+    assert pick == tuning_mod.ConfChoice(2.0, 3.0, max(tuning_mod.N_HIGH_GRID), max(tuning_mod.N_GEO_GRID),
+                                         max(tuning_mod.N_OWN_GRID))
+
+    def fake_levels_share(ratio, insufficient, th, n_geo, n_feat, y_own):
+        # Now a stricter gate rates fewer cells high or medium at all: the loosest passing gate wins.
+        out = np.full(ratio.shape, "low", dtype=object)
+        out[: max(1, len(out) // (2 if th.n_high >= 5 else 1))] = "high"
+        return out
+
+    monkeypatch.setattr(tuning_mod, "confidence_level", fake_levels_share)
+    monkeypatch.setattr(tuning_mod, "_levels_pass", lambda R, conf, keep, phi: True)
+    assert select_conf(good, phi=1.0).n_high < 5
+
+
+def test_no_passing_gate_disables_both_levels(monkeypatch):
+    monkeypatch.setattr(tuning_mod, "_levels_pass", lambda R, conf, keep, phi: False)
+    assert select_conf(fold_results_toy(calibrated=True)[0], phi=1.0) is None
