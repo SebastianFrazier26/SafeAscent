@@ -15,6 +15,7 @@ from typing import Any, Literal, cast
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
+from app.config import settings
 from app.ml.bundle import ModelBundle
 from app.ml.daily import forecast_confidence
 from app.ml.conditions_model import fired
@@ -343,7 +344,8 @@ def score_fields(s: StoredScore) -> dict[str, Any]:
         "score_basis_note": MONTHLY_NOTE if s.score_basis == "monthly" else DAILY_NOTE,
     }
     if ok and s.score_basis == "daily" and s.lead_day is not None:
-        fc = forecast_confidence(s.lead_day)
+        fc = forecast_confidence(s.lead_day, high_max=settings.FORECAST_CONFIDENCE_HIGH_MAX_LEAD,
+                                 medium_max=settings.FORECAST_CONFIDENCE_MEDIUM_MAX_LEAD)
         out["confidence"] = min(s.conf_level, fc, key=_CONF_RANK.__getitem__)
         out["lead_day"] = s.lead_day
         out["forecast_confidence"] = fc

@@ -58,6 +58,21 @@ def test_scorer_writes_only_daily_tables_and_every_verify_passes(role_cleanup, f
                 "UPDATE model.registry SET status = status WHERE false", "DELETE FROM model.route_scores WHERE false",
                 "CREATE TABLE model.nope (x int)", "CREATE TABLE public.nope (x int)"):
         _denied(scorer, sql)
+    # The ERA5 guard (0018 trigger): scorer writes forecast and stopgap rows, never an ERA5 row.
+    _as(owner, "SET ROLE migrator; INSERT INTO cell_daily_conditions (grid_bucket, tz, date, tmax, record_kind, "
+               "is_forecast, source) VALUES (1, 'America/Denver', '2026-01-01', 1, 'era5', false, "
+               "'open_meteo_archive'); RESET ROLE")
+    fc = ("INSERT INTO cell_daily_conditions (grid_bucket, tz, date, tmax, record_kind, is_forecast, source) VALUES "
+          "(1, 'America/Denver', '{d}', 2, '{k}', {f}, '{s}')")
+    _as(scorer, fc.format(d="2026-07-01", k="forecast", f="true", s="open_meteo_forecast"))
+    _as(scorer, "UPDATE cell_daily_conditions SET tmax = 3 WHERE date = '2026-07-01'")
+    _denied(scorer, fc.format(d="2026-07-02", k="era5", f="false", s="open_meteo_archive"))
+    _denied(scorer, fc.format(d="2026-07-03", k="stopgap", f="false", s="open_meteo_archive"))
+    _denied(scorer, "UPDATE cell_daily_conditions SET tmax = 9 WHERE date = '2026-01-01'")
+    _denied(scorer, "UPDATE cell_daily_conditions SET record_kind = 'era5', is_forecast = false, "
+                    "source = 'open_meteo_archive' WHERE date = '2026-07-01'")
+    _as(scorer, "SELECT grid_bucket, month, ref_elevation_m FROM cell_climate_normals")
+    _denied(scorer, "SELECT tmax_mean FROM cell_climate_normals")
     app = _role_url(fresh_db, "app", PASSWORDS["app"])
     _as(app, "SELECT count(*) FROM model.daily_runs; SELECT count(*) FROM model.route_daily_scores; "
              "SELECT count(*) FROM model.route_weekly_scores; SELECT count(*) FROM forecast_cell_extras")

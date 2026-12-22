@@ -21,11 +21,12 @@ N_DAYS: Final = 7
 CM_SOURCE_CODES: Final[dict[str, int]] = {"rules": 0, "disabled": 1, "no_forecast": 2, "no_model": 3}
 
 
-def forecast_confidence(lead: int) -> ForecastConfidence:
-    """An ordinal word for the lead day (owner Q5), not a number in the score: the range carries the numbers."""
+def forecast_confidence(lead: int, *, high_max: int = 1, medium_max: int = 3) -> ForecastConfidence:
+    """An ordinal word for the lead day (owner Q5), not a number in the score: the range carries the numbers.
+    The cut-points are an owner decision (spec §2; settings FORECAST_CONFIDENCE_*_MAX_LEAD)."""
     if not 0 <= lead < N_DAYS:
         raise ValueError(f"lead day {lead} outside 0..{N_DAYS - 1}")
-    return "high" if lead <= 1 else "medium" if lead <= 3 else "low"
+    return "high" if lead <= high_max else "medium" if lead <= medium_max else "low"
 
 
 def percentile_in(x: F64, ref: F64, w: F64) -> F64:

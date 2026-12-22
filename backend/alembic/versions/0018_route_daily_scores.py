@@ -28,7 +28,35 @@ FINITE = " AND ".join(f"({c} > '-Infinity'::float4 AND {c} < 'Infinity'::float4)
                       for c in ("cm", "cm_lo", "cm_hi", "percentile", "pct_q05", "pct_q95"))
 
 
+# Least privilege below the table grant (review of #71): scorer needs INSERT/UPDATE on cell_daily_conditions for
+# forecast and stopgap rows, but must never write or change an ERA5 row (paid, irreplaceable). The upsert's
+# precedence WHERE already never updates an ERA5 row; this makes that a database rule for the role. A trigger
+# rather than row-level security: RLS would need a policy for every role that touches this table (ingest,
+# trainer, app, analyst) and risks a silent empty read, while the trigger only ever refuses scorer.
+SCORER_GUARD = """
+CREATE FUNCTION public.cell_daily_conditions_scorer_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF current_user = 'scorer' THEN
+    IF NEW.record_kind NOT IN ('forecast', 'stopgap') OR NEW.source <> 'open_meteo_forecast' THEN
+      RAISE EXCEPTION 'scorer may write only forecast and stopgap rows' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.record_kind = 'era5' THEN
+      RAISE EXCEPTION 'scorer may not change an ERA5 row' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$
+"""
+SCORER_GUARD_TRIGGER = (
+    "CREATE TRIGGER cell_daily_conditions_scorer_guard BEFORE INSERT OR UPDATE ON public.cell_daily_conditions "
+    "FOR EACH ROW EXECUTE FUNCTION public.cell_daily_conditions_scorer_guard()")
+
+
 def upgrade() -> None:
+    # Creating a trigger takes a SHARE ROW EXCLUSIVE lock on the big table; bound the wait, as 0005-0007 do.
+    op.execute("SET LOCAL lock_timeout = '5s'")
+    op.execute(SCORER_GUARD)
+    op.execute(SCORER_GUARD_TRIGGER)
     op.create_table(
         "daily_runs",
         sa.Column("run_id", sa.Integer(), sa.Identity(always=True), primary_key=True),
@@ -187,6 +215,8 @@ def downgrade() -> None:
     if n:
         raise RuntimeError(f"refusing to downgrade 0018: model.route_weekly_scores has {n} rows")
     op.drop_table("forecast_cell_extras")
+    op.execute("DROP TRIGGER cell_daily_conditions_scorer_guard ON public.cell_daily_conditions")
+    op.execute("DROP FUNCTION public.cell_daily_conditions_scorer_guard()")
     op.drop_table("route_weekly_scores", schema="model")
     op.drop_table("condition_factors", schema="model")
     op.drop_index("ux_condition_models_one_active", "condition_models", schema="model")

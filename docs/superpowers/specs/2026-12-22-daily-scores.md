@@ -1,6 +1,8 @@
-# Daily risk scores: weather factors fitted to our accidents, on the monthly model (design, rev 2, 2026-12-22)
+# Daily risk scores: weather factors fitted to our accidents, on the monthly model (design, rev 3, 2026-12-22)
 
-Status: **design ruled; estimation waits for C3 data**. Rev 1 proposed hand-set rule multipliers. The owner
+Status: **design ruled; estimation waits for C3 data**. Rev 3 (same day) follows the independent review of #71:
+the primary design is now the standard time-stratified case-crossover, selection is on training years only,
+and training and serving share one climatology calendar and one elevation reference. Rev 1 proposed hand-set rule multipliers. The owner
 rejected that on 2026-12-22, and this revision replaces it. Storage, fetch, ranking and serving are built on
 `feat/daily-scores` (PR #71) behind flags.
 
@@ -36,113 +38,185 @@ learned CM forward and drops the hand-rule stage (v2.1) entirely. RR stays the a
 
 ## 1. The conditions multiplier: estimated, not set
 
-### 1.1 Design: time-stratified case-crossover
+### 1.1 Design: the standard time-stratified case-crossover
 
 - **Case:** one day-precise climbing accident (`accident_conditions`, day offset 0) linked to a catalog route
   with a known type group (`accident_route_links`). Its exposure is the weather on its local day in its
   0.1° cell (`cell_daily_conditions`, `record_kind = 'era5'`).
-- **Referents (control days):** the same cell, the same calendar month and weekday, in up to 8 other years
-  on either side (up to ~70 days). Days with another accident in that cell are dropped. The design holds
-  constant everything about the place (popularity, rock, access) and the season, so a factor's estimate is
-  how much more often accidents fall on days with that weather than on the same place's ordinary days of
-  the same season. That is the owner's "correlate accidents and the weather around when they happened".
-- **Model:** conditional logistic regression, with one stratum per case. It is fitted per family (rock: sport,
-  trad, rock; mountain: alpine, ice, mixed), with group-restricted factors (warm ice only for ice and mixed).
-  A group gets its own fit once it alone has enough cases (the gate below, per group).
-- **Trend term:** a linear year offset between control and case years (per decade), as a nuisance covariate.
-  It absorbs long-run growth in climbing and reporting across the referent years.
-- **Monthly and seasonal pattern:** this is held by design. Each stratum sits inside one calendar month, so
-  the month's baseline (the monthly model's job) is not re-learned here. Month-by-month accident trends
-  stay in the monthly RR.
-- **Precision weighting:** exact dates weight 1. Likely dates weight 0.5 (`LIKELY_WEIGHT`) and are tagged on
-  the case. A sensitivity refit without them must agree in direction for a factor to be adopted. Variance
-  is the robust sandwich, clustered by stratum, because the weights are precision weights, not counts.
-- **Missing data:** a day with any missing input for a factor is dropped as a referent. A case whose own day is
-  missing drops its stratum. Missing is never "not exposed".
+  - Accidents without a route link have no type group and are not cases. That is a known loss of cases,
+    recoverable later through area-level type groups.
+- **Referents (primary):** the time-stratified design of Janes, Sheppard & Lumley (2005, *Epidemiology*
+  16:717–726).
+  - Every other day with the same weekday in the same calendar month **and year**, at the same cell, in fixed
+    strata. That is 3 or 4 referents per case.
+  - Other accident days stay as referents. The standard design keeps them, and excluding them biases the
+    relative risk upward.
+  - Fixed strata avoid the overlap bias of symmetric or bidirectional designs. Place, year and month are held
+    constant, and so is weekday (climbing traffic is weekly).
+- **Sensitivity only:** cross-year referents, the same weekday and month in up to 8 years either side, with a
+  linear year-offset term. They are fitted and recorded per factor (`sensitivity` in the model card) and never
+  gate adoption.
+- **Model:** weighted conditional logistic regression (Newton–Raphson; robust sandwich variance clustered by
+  stratum, because the weights are precision weights). It is fitted per family (rock: sport, trad, rock;
+  mountain: alpine, ice, mixed). Group-restricted factors (warm ice: ice and mixed) are structurally zero
+  elsewhere. A group gets its own fit once it alone has enough cases.
+- **Monthly and seasonal pattern:** held by design. Each stratum sits inside one calendar month of one year,
+  so neither the month's baseline (the monthly model's job) nor long-run trends are re-learned here.
+- **Likely dates:** weighted `CM_LIKELY_WEIGHT` (owner decision, 0.5) and tagged on the case. A refit without
+  them must agree in direction before a factor is adopted.
+- **Missing data:** a referent with any missing input is dropped. A case whose own day is missing drops its
+  stratum. Missing is never "not exposed".
+- **Collinearity:** before the fit, factor columns are checked for within-stratum variation and linear
+  independence (the design a conditional fit actually sees). A collinear or constant factor is flagged with
+  its reason and left out; the rest of the family is still fitted.
 
-Code: `app/ml/conditions_model.py` (pure: factor definitions, strata, the fit, gates, validation) and
-`app/ml/conditions_store.py` (reads the dataset as `trainer`, writes versioned factors, `activate`).
+Code: `app/ml/conditions_model.py` (pure) and `app/ml/conditions_store.py`. The store has the dataset reader,
+the versioned writer, and the `fit`, `activate` and `calibration` CLIs, run as trainer.
 
-### 1.2 Factors as anomalies against the cell's own climatology
+### 1.2 Factors
 
-There are no tuned thresholds. Each factor is an ETCCDI-style percentile index against the cell's own
-day-of-year climatology (`cell_climatology`, from ERA5), or a physical state:
+Factors are percentile anomalies against the cell's own climatology, or physical states. None is a tuned
+threshold.
 
 | Factor | Groups | Definition | Tier |
 |---|---|---|---|
-| `wet_rock` | rock | precip ≥ max(1 mm, cell doy p90) and tmax > 0 °C at the route | owner candidate |
-| `wet_sandstone` | rock, sandstone | a wet day (≥ 1 mm, ETCCDI) on D−1 or D | owner candidate (dormant: lithology unfilled) |
+| `wet_rock` | rock | precip ≥ max(1 mm, the cell's 90th percentile of all-day precipitation for that calendar day) and tmax > 0 °C at the route | owner candidate |
+| `wet_sandstone` | rock, sandstone | a wet day (≥ 1 mm) on D−1 or D | owner candidate (dormant: lithology unfilled) |
 | `snow_on_rock` | rock | measurable snowfall (≥ 1 cm) on D−1 or D | owner candidate |
 | `freeze_thaw` | mountain | tmin < 0 < tmax at the route | owner candidate |
-| `warm_ice` | ice, mixed | tmax ≥ cell doy p90 (TX90p) and > 0 °C at the route | owner candidate |
-| `heat` | rock, alpine | tmax ≥ doy p90 (TX90p) | evidence only |
-| `cold` | all | tmin ≤ doy p10 (TN10p) | evidence only |
-| `wind` | all | max gust ≥ doy p90 | evidence only |
+| `warm_ice` | ice, mixed | tmax ≥ the calendar day's p90 (as ETCCDI TX90p) and > 0 °C at the route | owner candidate |
+| `heat` | rock, alpine | tmax ≥ the calendar day's p90 (as TX90p) | evidence only |
+| `cold` | all | tmin ≤ the calendar day's p10 (as TN10p) | evidence only |
+| `wind` | all | max gust ≥ the calendar day's p90 | evidence only |
 | `new_snow` | mountain | measurable snowfall on D−1 or D | evidence only |
-| `thunderstorm`, `nws_alert`, `avalanche_danger` | — | — | not estimable yet: no history stored (lightning/weather-code history, NWS alert history, avalanche ratings) |
+| `thunderstorm`, `nws_alert`, `avalanche_danger` | — | — | not estimable: no history stored |
 
-The 1 mm wet day and 1 cm measurable snow are the published ETCCDI and WMO definitions. The p90 and p10
-cuts are the ETCCDI index levels. Sensitivity at p75 and p95 is reported in the model card and does not
-pick the level.
+The precipitation cut is the 90th percentile of **all days**, wet and dry, pooled. It is not ETCCDI R95p,
+which is the 95th percentile of wet days only. In dry cells that p90 can fall below 1 mm, which is why the
+1 mm wet-day floor applies.
 
-**Lapse rate (Q8).** Before a 0 °C test, cell temperatures are moved to the route's elevation at
-6.5 °C/km (`LAPSE_C_PER_M`), from `route_static_features.elevation_m` minus the cell elevation. Training
-uses `cell_climate_normals.ref_elevation_m`, and the nightly run uses the forecast response's `elevation`,
-stored in `forecast_cell_extras`. Percentile anomalies are unaffected, because both sides shift alike. With
-either elevation unknown, the cell value is used. The Open-Meteo response already downscales to the
-requested point's DEM elevation. That is from the API docs as remembered, **to verify** before C3.
+The 1 mm wet day (ETCCDI) and 1 cm measurable snow (WMO) are published definitions. The p90/p10 levels follow
+the TX90p/TN10p convention. Sensitivity at p75 and p95 is reported, not used to choose.
+
+**Climatology, stated honestly.** `cell_climatology` is computed by `app.pipelines.normals` from the
+**trailing 10 complete ERA5 years** at each January window (each calendar day pooled ±7 days across those
+years, linear-interpolated percentiles, ≥ 8 usable years). Two consequences:
+- **The base period is recent.** Anomalies for case days back to 1990 are measured against a recent
+  climate. That does not bias the within-stratum comparison: a case and its referents share the base, and
+  within one month and year the climate is the same. It does shift how often a factor fires in older years.
+- **It is looked up by calendar day.** The lookup is by `calendar_doy` (a leap-year calendar, so 1 March is 61
+  in every year), the same function the normals job uses, in both training and serving. `tm_yday` is never
+  used; a test pins this on a non-leap year.
+
+**Lapse rate (Q8).** Before a 0 °C test, temperatures move from the cell to the route's elevation at
+6.5 °C/km.
+- The cell elevation is `cell_climate_normals.ref_elevation_m` in **both** training and serving, so the
+  correction is identical. The forecast response's own elevation is stored only for comparison.
+- Percentile anomalies are unaffected.
+- With either elevation unknown, the cell value is used.
+
+**Training vs serving data.** Factors are fitted on ERA5 (the archive's reanalysis, ~0.25° native, downscaled
+by Open-Meteo to the cell point) and applied to Open-Meteo forecasts (best-match models, finer grids). Their
+distributions differ:
+- forecasts are typically sharper for convective precipitation and gusts;
+- ERA5 drizzles more (many small precipitation days);
+- ERA5 is smoother in complex terrain.
+
+Two things limit the damage:
+- Serving computes anomalies against the **same** `cell_climatology` percentiles.
+- `conditions_store calibration --since D` compares each factor's frequency on Forecast-API days with its
+  ERA5 frequency for the same cells and calendar months.
+
+This check runs once forecast data has accumulated (after relaunch), and is reviewed before `activate`
+and quarterly. A large gap is a reason not to activate, or to refit on matched forecast history.
+
+**Exposure misclassification.** The cell is 0.1° and ERA5's native grid is coarser. Crag microclimate and
+date errors (especially likely dates) misclassify exposure. Non-differential misclassification of a binary
+exposure biases a relative risk **toward 1**, so fitted multipliers are conservative and real effects may
+be missed, not invented.
+
+**Rare factors.** Some factors may never reach the case threshold below, whatever their true effect. Warm ice
+needs warm days among ice and mixed accidents, which are few. Such a factor stays at multiplier 1 and the
+model card says why.
 
 ### 1.3 Adoption gates
 
-A factor's multiplier is its fitted relative risk exp(β), capped at 3.0 (Q11). It is adopted only if all of
-these hold:
+Selection is on the **training years only**: the earliest 80% of case years, per family. A factor is
+selected if all of these hold:
 
-1. RR > 1 (Q4: rules only raise risk; a protective estimate is reported, never used).
-2. Holm-adjusted p < 0.05 across every (factor, family) tested. Equivalently, the family-wise-adjusted
-   interval excludes 1. The unadjusted 95% CI lower bound must also be > 1.
-3. **N ≥ 100 exposed accident days** (`MIN_EXPOSED_CASES`). This is the Phase 3 spec's existing v2.3 gate. With
-   ~1,500 cases and 1:~12 referents, SE(log RR) ≈ 0.10 at 100 exposed cases. Under Holm with ~18 tests,
-   80% power needs log RR ≈ (2.99 + 0.84) × 0.10 ≈ 0.39, i.e. RR ≈ 1.5. Fewer exposed cases cannot separate
-   a moderate effect from noise. This is an approximate power calculation, recomputed on the real data in the
-   model card.
-4. The direction holds when likely-dated cases are excluded.
-5. The adopted set improves held-out conditional log-likelihood on the latest 20% of case years. That is
-   refit on the earlier years, scored on the later ones. The held-out mean probability given to the true
-   accident day is reported against the null 1/stratum-size, as the calibration check. If the set does not
-   beat the null, nothing is adopted.
+1. RR > 1. Q4: rules only raise risk; a protective estimate is reported, never used.
+2. Holm-adjusted p < 0.05 across every (factor, family) tested in that run. Up to 12 tests: 6 per family,
+   fewer when a factor has no variation; wet sandstone is dormant. The unadjusted 95% CI lower bound must
+   also be > 1.
+3. **≥ `CM_MIN_EXPOSED_CASES` exposed accident days** (owner decision, 100; the Phase 3 spec's v2.3 gate).
+   Approximate power for the primary design, with 3–4 referents per case:
+   - Var(log RR) ≈ (M+1)/(M·n·p(1−p)), with M ≈ 3.4 referents, n ≈ 1,500 cases, and p the exposure share.
+   - At p ≈ 0.067, i.e. 100 exposed cases: SE ≈ 0.12.
+   - With Holm over 11 tests (first threshold α/11, z ≈ 2.84), 80% power needs log RR ≈ (2.84 + 0.84) × 0.12
+     ≈ 0.43, i.e. RR ≈ 1.5.
 
-With nothing adopted, CM = 1 everywhere and the daily score equals the monthly percentile.
+   This is an approximation, recomputed on the real data in the model card.
+4. The direction holds without the likely-dated cases.
+
+Then, **per family**, the selected set is refitted on the training years and scored on the **held-out**
+latest 20% of case years (`CM_HOLDOUT_SHARE`, an owner decision). It is scored by conditional
+log-likelihood against the null, and by the mean probability given to the true accident day against
+1/stratum size (the calibration check).
+- A family whose held-out gain is not positive adopts nothing.
+- The adopted multiplier is the all-years refit of a selected factor, which must pass gates 1–4 on all years
+  too. The multiplier is the fitted RR, capped at 3.0 (Q11).
+- With nothing adopted, CM = 1.
 
 ### 1.4 Stored and served
 
-`fit` writes `model.condition_models` (version, data hash, case counts, likely weight, alpha, N, definitions,
-validation) and one `model.condition_factors` row per (factor, family): β, SE, RR, CI, p, Holm p, the
-exact-only β, n strata, n exposed cases, adopted, multiplier and the reason. A fit is a `candidate`. It is
-used only after `activate` (owner-present step, one active version, partial unique index). The nightly job
-reads only adopted factors of the active version. Database CHECKs refuse an adopted factor without RR > 1
-and CI lower bound > 1, or with a multiplier outside (1, 3].
+`fit` writes `model.condition_models` (version, data hash, case counts, likely weight, alpha, N, definitions
+including the config and every sensitivity estimate, per-family validation) and one `model.condition_factors`
+row per (factor, family). A fit is a `candidate`.
+- `activate` is an owner-present step. It retires the live version and activates the named candidate in one
+  transaction.
+- An unknown or non-candidate version raises, so the transaction rolls back and the live model stays.
+- The nightly job reads only adopted factors of the one active version.
+- Database CHECKs refuse an adopted factor without RR > 1 and CI lower bound > 1, or with a multiplier outside
+  (1, 3].
 
 ### 1.5 Avalanche danger (Q7): terms check, 2026-12-22
 
 - `https://api.avalanche.org/` answers only "Please contact avalanche.org / American Avalanche Association
-  for permission".
-- avalanche.org's terms page returns a Cloudflare block to automated clients, so it could not be read.
-- So there is **no permission to use the API**, and no client is built. The owner can email the American
-  Avalanche Association (A3) for permission, ideally with historical danger ratings, without which the factor
-  cannot be estimated either.
-- When it lands, `EXCLUSIVE` in `conditions_model.py` already makes avalanche danger take precedence over
-  `new_snow` and `snow_on_rock`, so one snowfall never counts twice.
+  for permission". avalanche.org's terms page returns a Cloudflare block to automated clients.
+- So there is no permission and no client is built. The owner can ask the American Avalanche Association
+  (A3), ideally for historical danger ratings too, without which the factor cannot be estimated.
+- `EXCLUSIVE` in `conditions_model.py` already makes avalanche danger take precedence over `new_snow` and
+  `snow_on_rock`, so one snowfall never counts twice.
 
-### 1.6 What runs now vs after C3
+### 1.6 OWNER DECISIONS (settings; current values; not tuned)
 
-- **Now:** all code and the synthetic-world tests. Those tests recover a known RR inside its CI, adopt nothing
-  on null data, never adopt a protective factor, block at under 100 exposed cases, cap at 3, and check the
-  likely-date sensitivity. Also the nightly fetch, ranking (CM = 1) and weekly compression.
-- **After C3** (ERA5 rows for incident and route series, plus `cell_climatology`): `fit` on real data, then the
-  model card (estimates, CIs, power, p75/p95 sensitivity, held-out check), owner review, and `activate`.
-  Before C3, `fit` reports "no usable strata" and writes nothing.
-- **Needs a column first:** the likely-date tag. Until the accidents table carries it, `fit --likely-ids FILE`
-  takes the ids.
+These are judgement calls a statistician would flag. Each is a setting in `app.config` with the value below,
+recorded in every fitted version's `definitions.config`. Changing one is an owner decision.
+
+| Setting | Value | Alternative to consider |
+|---|---|---|
+| `CM_LIKELY_WEIGHT` | 0.5 | exact-only as the primary fit, with likely dates as a sensitivity analysis |
+| `CM_REFERENT_SCHEME` | `same_month` (Janes et al. 2005) | `cross_year` (sensitivity only today) |
+| `CM_CROSS_YEAR_YEARS` | 8 | the sensitivity design's window |
+| `CM_MIN_EXPOSED_CASES` | 100 | power above (§1.3) |
+| `CM_HOLDOUT_SHARE` | 0.2 | held-out share of case years |
+| `CM_MISS_RATE_MAX` | 0.01 | below this measured miss rate, an unforecast factor stops widening later days' range (§2) |
+| `FORECAST_CONFIDENCE_HIGH_MAX_LEAD` / `_MEDIUM_MAX_LEAD` | 1 / 3 | cut-points of the confidence word (§2) |
+
+### 1.7 What runs now vs after C3
+
+- **Now:** all code and tests.
+  - The estimator tests: recover a known RR inside its CI, adopt nothing on null data, never adopt a
+    protective factor, block below the case threshold, cap at 3, likely-date sensitivity, training-only
+    selection, per-family holdout, collinear columns flagged without failing the family, and sensitivity
+    designs recorded without gating.
+  - The DB tests: the reader, strata, writer, activation and calibration.
+  - The nightly fetch, ranking (CM = 1) and weekly compression.
+- **After C3** (ERA5 rows for incident and route series, `cell_climatology`, `cell_climate_normals`):
+  `fit`, then the model card, owner review and `activate`. Before C3, `fit` prints "no usable strata" and
+  writes nothing.
+- **After relaunch:** `calibration` once forecast data has accumulated.
+- **Needs a column first:** the likely-date tag. Until then, `fit --likely-ids FILE`.
 
 ## 2. Confidence by lead time (Q5)
 
@@ -152,12 +226,13 @@ No guessed skill curve is used:
   multipliers and 95% CIs only.
 - **Days 1–6:** an adopted factor the forecast does not show may still happen. Its CI upper bound joins
   `cm_hi`, so the score range widens on later days without inventing a number. That allowance drops for a
-  factor once its **measured** miss rate at that lead day is under 1%. The miss rate is how often the forecast
+  factor once its **measured** miss rate at that lead day is under `CM_MISS_RATE_MAX` (owner decision, 1%). The miss rate is how often the forecast
   said "no" and ERA5 later said "yes".
 - **Measuring forecast skill:** archive the nightly forecast's factor indicators per cell and lead day, and
   score them against ERA5 after C3's annual window. Alternatively, buy the Previous Model Runs API inside a
   Professional month. Until then, `miss_rate` returns unknown and the allowance stays.
-- **Confidence word:** `forecast_confidence` is an ordinal label (D0–1 high, D2–3 medium, D4–6 low). It is not
+- **Confidence word:** `forecast_confidence` is an ordinal label (D0–1 high, D2–3 medium, D4–6 low; cut-points
+  are owner decisions, §1.6). It is not
   a number in the score; the range carries the numbers.
 - **Proposal: second confidence score.** An optional 0–1 "data confidence" combining:
   - the monthly model's evidence (n_eff geo and similar),
@@ -210,6 +285,23 @@ merge, then `0017_map_hidden_routes`. It is applied in an owner session with `MI
 - `model.condition_models`, `model.condition_factors`: §1.4.
 - `public.forecast_cell_extras`: rain, weather code, precipitation probability and the forecast grid elevation
   per cell-day. Rolling 14 days.
+
+**Spend ledger.** `model.daily_runs` rows are never pruned (a few hundred a year). The monthly and daily
+Open-Meteo caps sum `units_spent` from them; a test holds the caps across the 14-day daily prune.
+
+**ERA5 guard (least privilege).** `scorer` has INSERT/UPDATE on `cell_daily_conditions` for forecast and
+stopgap rows. A `BEFORE INSERT OR UPDATE` trigger from 0018 refuses, for `current_user = 'scorer'` only:
+- any row that is not `forecast` or `stopgap` with source `open_meteo_forecast`;
+- any update of an ERA5 row.
+
+That makes "never touch paid ERA5 data" a database rule, not just the upsert's WHERE. A trigger rather than
+row-level security: RLS would need a policy for every role reading the table, and a wrong policy fails
+silently as an empty read. The trigger only ever refuses scorer. `verify_roles_daily.sql` checks it exists
+and is enabled.
+
+**Connections.** `scorer` has `CONNECTION LIMIT 4`. A run holds 2: its advisory-lock connection and one
+writer. `fetch_all` serializes writes while fetches overlap, and a test pins at most one concurrent write.
+That leaves room for a redelivered task (which exits on the lock) and a manual run.
 
 **Daily retention.** The two newest published runs are kept whole. Older runs keep lead-0 rows for
 `DAILY_ARCHIVE_DAYS` (14, for debugging and for the weekly compression). After that only the weekly row

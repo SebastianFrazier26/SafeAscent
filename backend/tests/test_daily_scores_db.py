@@ -74,7 +74,7 @@ def _client(fail=False, wet_day=None, log=None):
     return ForecastClient("k", transport=httpx.MockTransport(handler), sleep=nosleep, max_retries=0)
 
 
-def _run(name, client, *, rules=True, d0=D0, night_cap=30_000, paid=None, free_day=9_000):
+def _run(name, client, *, rules=True, d0=D0, night_cap=30_000, paid=None, free_day=9_000, free_month=270_000):
     from app.tasks.daily_scores import Caps, Clients, run_daily
 
     async def go(engine):
@@ -84,7 +84,7 @@ def _run(name, client, *, rules=True, d0=D0, night_cap=30_000, paid=None, free_d
             return await run_daily(engine, Clients(free=client, paid=paid), d0=d0, rules_enabled=rules,
                                    bucket=UnitBucket(400, sleep=nosleep),
                                    caps=Caps(night=night_cap, paid_month=900_000, free_day=free_day,
-                                             free_month=270_000), archive_days=14)
+                                             free_month=free_month), archive_days=14)
         finally:
             await client.aclose()
             if paid is not None:
@@ -158,6 +158,42 @@ def test_fitted_factor_raises_the_wet_day_and_nothing_else():
         assert fetch(name, "SELECT count(*), max(elevation_m) FROM forecast_cell_extras") == [(8, 2100.0)]
 
 
+def test_lapse_uses_the_training_elevation_reference():
+    # Freeze-thaw (mountain) needs the route-elevation temperature: a forecast of 4/1 °C at a 2000 m cell is
+    # -0.55/-3.55 °C at a 2700 m route (no thaw) and 2.05/-0.95 °C at 2300 m (thaw). The cell elevation is
+    # cell_climate_normals.ref_elevation_m, as in training, not the forecast response's 2100 m.
+    seed = (_seed() + CLIMATOLOGY + """
+INSERT INTO model.condition_models (version, status, activated_at, data_hash, n_cases, n_cases_likely, likely_weight,
+  alpha, min_exposed_cases, definitions, validation)
+VALUES ('cm-m', 'active', now(), 'h', 1500, 150, 0.5, 0.05, 100, '{}', '{}');
+INSERT INTO model.condition_factors (version, factor, family, rr, ci_lo, ci_hi, n_strata, n_exposed_cases, adopted,
+  multiplier, reason) VALUES ('cm-m', 'freeze_thaw', 'mountain', 1.4, 1.2, 1.7, 900, 150, true, 1.4, 'adopted');
+UPDATE canonical_routes SET type_group = 'alpine';
+UPDATE model.route_scores SET type_group = 'alpine';
+INSERT INTO cell_climate_normals (grid_bucket, month, n_years, period_start_year, period_end_year, source,
+  normals_version, ref_elevation_m) VALUES (""" + str(BUCKET) + """, 7, 10, 2016, 2025, 'open_meteo_era5_seamless',
+  'n', 2000);
+UPDATE route_static_features SET elevation_m = CASE route_id WHEN 900000001 THEN 2700 ELSE 2300 END;
+""")
+
+    def cold_client():
+        def handler(request):
+            body = _body(dict(request.url.params))
+            n = len(body["daily"]["time"])
+            body["daily"]["temperature_2m_max"], body["daily"]["temperature_2m_min"] = [4.0] * n, [1.0] * n
+            return httpx.Response(200, json=body)
+
+        async def nosleep(_):
+            return None
+
+        return ForecastClient("k", transport=httpx.MockTransport(handler), sleep=nosleep, max_retries=0)
+
+    with migrated_db(seed_sql=seed) as name:
+        assert _run(name, cold_client())["ok"]
+        assert fetch(name, "SELECT route_id, cm FROM model.route_daily_scores WHERE lead_day = 0 ORDER BY 1") == \
+            [(900000001, 1.0), (900000002, pytest.approx(1.4))]
+
+
 def test_no_active_conditions_model_keeps_cm_one():
     with migrated_db(seed_sql=_seed() + CLIMATOLOGY) as name:
         out = _run(name, _client(wet_day=D0))
@@ -194,6 +230,29 @@ def test_free_tier_full_falls_back_to_paid_then_refuses():
         out = _run(name, _client(), night_cap=0)
         assert not out["ok"] and out["reason"] == "budget"
         assert fetch(name, "SELECT count(*) FROM model.daily_runs WHERE status = 'failed' AND units_spent = 0") == [(2,)]
+
+
+def test_monthly_caps_hold_after_the_daily_prune():
+    # Run rows are the spend ledger: pruning old daily rows must not forget what this month already spent.
+    with migrated_db(seed_sql=_seed_fitted()) as name:
+        for i in range(17):  # 1 unit a night; the free month cap is 16
+            out = _run(name, _client(), d0=date(2026, 7, 1) + timedelta(days=i), free_month=16)
+            assert out["ok"] is (i < 16), (i, out)
+        assert "no paid key" in out["detail"]
+        assert fetch(name, "SELECT count(*), sum(units_spent) FROM model.daily_runs WHERE status = 'published'") == \
+            [(16, 16.0)]
+        assert fetch(name, "SELECT min(r.run_date) FROM model.route_daily_scores d JOIN model.daily_runs r "
+                           "USING (run_id)")[0][0] >= date(2026, 7, 2)  # daily rows pruned, runs kept
+        # A new month starts a new free budget: July 31 is refused, August 1 gets the free tier again.
+        assert _run(name, _client(), d0=date(2026, 7, 31), free_month=16)["reason"] == "budget"
+        from tests.pgtest import run_sql
+        cols = ("model_version, route_id, type_group, area_id, insufficient, insufficient_reason, rr_mean, rr_q05, "
+                "rr_q95, percentile, pct_q05, pct_q95, conf_level, n_eff_geo, n_eff_feature, per10k_mean, per10k_q05, "
+                "per10k_q95, per10k_reason")
+        run_sql(name, f"INSERT INTO model.route_scores (month, {cols}) SELECT 8, {cols} FROM model.route_scores "
+                      "WHERE month = 7")
+        out = _run(name, _client(), d0=date(2026, 8, 1), free_month=16)
+        assert out["ok"] and out["tier"] == "free" and out["units"] == 1
 
 
 def test_weekly_compression_then_prune():

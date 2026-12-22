@@ -24,6 +24,8 @@ GRANT SELECT ON model.registry, model.route_scores, model.condition_models, mode
 GRANT SELECT (route_id, grid_bucket, point_key, lithology, elevation_m) ON public.route_static_features TO scorer;
 GRANT SELECT (point_key, tz) ON public.feature_points TO scorer;
 GRANT SELECT ON public.cell_climatology TO scorer;
+-- The cell elevation training uses, so the lapse correction is the same at serve time.
+GRANT SELECT (grid_bucket, month, ref_elevation_m) ON public.cell_climate_normals TO scorer;
 -- Writes: forecast and stopgap rows through cell_conditions.upsert_rows (ON CONFLICT needs SELECT, INSERT,
 -- UPDATE); no DELETE, so ERA5 rows and their prune stay ingest's.
 GRANT SELECT, INSERT, UPDATE ON public.cell_daily_conditions TO scorer;

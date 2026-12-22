@@ -22,7 +22,8 @@ INSERT INTO scorer_cols VALUES
   ('public.route_static_features', 'route_id'), ('public.route_static_features', 'grid_bucket'),
   ('public.route_static_features', 'point_key'), ('public.route_static_features', 'lithology'),
   ('public.route_static_features', 'elevation_m'), ('public.feature_points', 'point_key'),
-  ('public.feature_points', 'tz');
+  ('public.feature_points', 'tz'), ('public.cell_climate_normals', 'grid_bucket'),
+  ('public.cell_climate_normals', 'month'), ('public.cell_climate_normals', 'ref_elevation_m');
 
 CREATE TEMP TABLE rels AS
 SELECT c.oid, n.nspname || '.' || c.relname AS tbl, n.nspname AS schema, c.relkind
@@ -41,6 +42,10 @@ INSERT INTO role_checks VALUES
                                         OR has_schema_privilege('scorer', 'model', 'CREATE')
                                         OR has_schema_privilege('scorer', 'internal', 'CREATE'))),
   ('scorer is a member of no role', NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member = to_regrole('scorer'))),
+  ('scorer ERA5 guard trigger exists and is enabled',
+     EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'cell_daily_conditions_scorer_guard'
+             AND tgrelid = 'public.cell_daily_conditions'::regclass AND tgenabled = 'O')),
+  ('scorer connection limit is 4', coalesce((SELECT rolconnlimit = 4 FROM pg_roles WHERE rolname = 'scorer'), false)),
   ('no default privileges grant scorer anything',
      NOT EXISTS (SELECT 1 FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) a
                  WHERE a.grantee = to_regrole('scorer')));

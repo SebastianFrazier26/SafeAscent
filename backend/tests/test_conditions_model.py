@@ -9,30 +9,34 @@ from datetime import date
 import numpy as np
 import pytest
 
-from app.ml.conditions_model import (CM_MAX, FACTORS, FACTOR_BITS, LAPSE_C_PER_M, Adopted, Case, DayValues, Stratum,
-                                     build_strata, cm_for, control_days, estimate, factors_for, fired, fit_clogit,
-                                     holm, indicators)
+from app.ml.conditions_model import (CM_MAX, FACTORS, FACTOR_BITS, LAPSE_C_PER_M, Adopted, Case, ConditionsConfig,
+                                     DayValues, Stratum, build_strata, calendar_doy, cm_for, estimate, factors_for,
+                                     fired, fit_clogit, fit_family, holm, indicators, referent_days, split_years)
 from app.ml.daily import CM_SOURCE_CODES, DayInputs, forecast_confidence, percentile_in, score_day
 
 FACS = factors_for("rock_family")
 COL = {f.name: i for i, f in enumerate(FACS)}
 
 
-def world(n, effects, *, rng, k=12, p=0.2, likely_share=0.0, years=(1995, 2024)):
-    """Strata for the rock family: each factor holds on a day with probability p; the accident day is drawn
-    among the stratum's days with probability proportional to exp(sum of log effects of the factors that hold)."""
+def world(n, effects, *, rng, k=5, p=0.2, likely_share=0.0, years=(1995, 2024), late_effects=None):
+    """Strata for the rock family in the standard design (a case day and its 3-4 same-month referents, k days):
+    each factor holds on a day with probability p; the accident day is drawn among the stratum's days with
+    probability proportional to exp(sum of log effects of the factors that hold). `late_effects` replaces the
+    effects for case years from 2019 on (to test that selection uses only training years)."""
     out = []
-    beta = np.array([math.log(effects.get(f.name, 1.0)) for f in FACS] + [0.0])
+    late = late_effects if late_effects is not None else effects
     for i in range(n):
-        X = np.zeros((k, len(FACS) + 1))
-        X[:, :len(FACS)] = rng.random((k, len(FACS))) < p
+        year = int(rng.integers(*years))
+        eff = late if year >= 2019 else effects
+        beta = np.array([math.log(eff.get(f.name, 1.0)) for f in FACS])
+        X = np.zeros((k, len(FACS)))
+        X[:, :] = rng.random((k, len(FACS))) < p
         X[:, COL["wet_sandstone"]] = 0.0  # dormant: no lithology yet
-        X[:, -1] = rng.integers(-8, 9, size=k) / 10.0
         w = np.exp(X @ beta)
         c = rng.choice(k, p=w / w.sum())
         X[[0, c]] = X[[c, 0]]
         likely = rng.random() < likely_share
-        out.append(Stratum(i, int(rng.integers(*years)), likely, X, 0.5 if likely else 1.0))
+        out.append(Stratum(i, year, likely, X, 0.5 if likely else 1.0))
     return {"rock_family": out, "mountain": []}
 
 
@@ -41,13 +45,15 @@ def by_name(est):
 
 
 def test_recovers_a_known_effect_and_adopts_only_it():
-    est = estimate(world(4000, {"wet_rock": 2.0}, rng=np.random.default_rng(1)))
+    est = estimate(world(5000, {"wet_rock": 2.0}, rng=np.random.default_rng(1)))
     got = by_name(est)
     wet = got["wet_rock"]
     lo, hi = wet.ci
     assert lo < 2.0 < hi and wet.adopted and wet.multiplier == pytest.approx(wet.rr)
     assert not any(f.adopted for name, f in got.items() if name != "wet_rock")
-    assert est.validation["adopted_set_improves_holdout"] is True
+    val = est.validation["rock_family"]
+    assert val["selected_on_training"] == ["wet_rock"] and val["holdout_passed"] is True
+    assert val["holdout"]["ll_gain"] > 0 and val["holdout"]["mean_case_prob"] > val["holdout"]["mean_case_prob_null"]
     assert est.adopted() == {("wet_rock", "rock_family"): pytest.approx(wet.rr)}
 
 
@@ -58,25 +64,26 @@ def test_no_effect_adopts_nothing_so_cm_stays_one():
 
 
 def test_protective_factor_is_never_adopted():
-    est = estimate(world(4000, {"snow_on_rock": 0.5}, rng=np.random.default_rng(3)))
+    est = estimate(world(5000, {"snow_on_rock": 0.5}, rng=np.random.default_rng(3)))
     snow = by_name(est)["snow_on_rock"]
     assert snow.rr < 1 and not snow.adopted and snow.reason == "relative risk not above 1"
 
 
 def test_too_few_exposed_cases_blocks_adoption():
-    est = estimate(world(400, {"wet_rock": 3.0}, rng=np.random.default_rng(4), p=0.05), min_exposed=100)
+    est = estimate(world(400, {"wet_rock": 3.0}, rng=np.random.default_rng(4), p=0.05),
+                   config=ConditionsConfig(min_exposed_cases=100))
     wet = by_name(est)["wet_rock"]
     assert wet.n_exposed_cases < 100 and not wet.adopted
 
 
 def test_multiplier_is_capped():
-    est = estimate(world(3000, {"wet_rock": 6.0}, rng=np.random.default_rng(5)))
+    est = estimate(world(4000, {"wet_rock": 6.0}, rng=np.random.default_rng(5)))
     wet = by_name(est)["wet_rock"]
     assert wet.adopted and wet.rr > CM_MAX and wet.multiplier == CM_MAX
 
 
 def test_likely_dates_are_down_weighted_and_checked():
-    est = estimate(world(4000, {"wet_rock": 2.0}, rng=np.random.default_rng(6), likely_share=0.1))
+    est = estimate(world(5000, {"wet_rock": 2.0}, rng=np.random.default_rng(6), likely_share=0.1))
     wet = by_name(est)["wet_rock"]
     assert wet.beta_exact_only is not None and wet.beta_exact_only > 0 and wet.adopted
 
@@ -99,12 +106,63 @@ def test_holm():
     assert holm([0.01, 0.04, 0.03]) == pytest.approx([0.03, 0.06, 0.06])
 
 
-def test_control_days_share_month_and_weekday_in_other_years():
-    d = date(2015, 7, 14)
-    cs = control_days(d, years=2)
-    assert cs and all(c.month == 7 and c.weekday() == d.weekday() and c.year != 2015 for c in cs)
-    assert {c.year for c in cs} == {2013, 2014, 2016, 2017}
-    assert all(c <= date(2015, 12, 31) for c in control_days(d, years=2, last=date(2015, 12, 31)))
+def test_referents_are_the_same_weekday_in_the_same_month_and_year():
+    d = date(2015, 7, 14)  # a Tuesday
+    same = referent_days(d)
+    assert same == [date(2015, 7, 7), date(2015, 7, 21), date(2015, 7, 28)]
+    cross = referent_days(d, "cross_year", years=2)
+    assert {c.year for c in cross} == {2013, 2014, 2015, 2016, 2017}
+    assert all(c.month == 7 and c.weekday() == d.weekday() and c != d for c in cross)
+    assert all(c <= date(2015, 7, 21) for c in referent_days(d, last=date(2015, 7, 21)))
+
+
+def test_calendar_doy_is_the_climatology_calendar_in_every_year():
+    from app.pipelines.normals import calendar_doy as normals_doy
+
+    for d in (date(2027, 3, 1), date(2028, 3, 1), date(2028, 2, 29), date(2026, 12, 31), date(2026, 1, 1)):
+        assert calendar_doy(d) == normals_doy(d)
+    assert calendar_doy(date(2027, 3, 1)) == 61 and date(2027, 3, 1).timetuple().tm_yday == 60
+
+
+def test_selection_uses_training_years_only():
+    # The effect exists only in the held-out years: training-year selection must not see it.
+    est = estimate(world(5000, {}, rng=np.random.default_rng(8), late_effects={"wet_rock": 3.0}))
+    wet = by_name(est)["wet_rock"]
+    assert not wet.adopted
+    assert est.validation["rock_family"]["selected_on_training"] == []
+    train, test, cut = split_years([Stratum(i, y, False, np.zeros((2, 1))) for i, y in enumerate(range(2000, 2010))],
+                                   0.2)
+    assert cut == 2007 and {s.year for s in test} == {2008, 2009} and len(train) == 8
+
+
+def test_holdout_is_judged_per_family():
+    rock = world(5000, {"wet_rock": 2.0}, rng=np.random.default_rng(9))["rock_family"]
+    mfacs = factors_for("mountain")
+    rng = np.random.default_rng(10)
+    mountain = [Stratum(i, int(rng.integers(1995, 2024)), False, (rng.random((5, len(mfacs))) < 0.2).astype(float))
+                for i in range(2000)]
+    est = estimate({"rock_family": rock, "mountain": mountain})
+    assert set(est.validation) >= {"rock_family", "mountain"}
+    assert est.validation["rock_family"]["holdout_passed"] is True
+    assert est.validation["mountain"]["holdout_passed"] is False and not any(
+        f.adopted for f in est.factors if f.family == "mountain")
+
+
+def test_collinear_factor_is_flagged_and_the_rest_still_fit():
+    ss = world(3000, {"wet_rock": 2.0}, rng=np.random.default_rng(11))["rock_family"]
+    for s in ss:
+        s.X[:, COL["heat"]] = s.X[:, COL["wind"]]  # two identical columns
+    res = {r.factor: r for r in fit_family(ss, "rock_family")}
+    assert "collinear" in res["wind"].reason or "collinear" in res["heat"].reason
+    assert res["wet_rock"].beta is not None and res["wet_rock"].rr == pytest.approx(2.0, rel=0.2)
+
+
+def test_sensitivity_designs_are_recorded_and_never_gate():
+    primary = world(5000, {"wet_rock": 2.0}, rng=np.random.default_rng(12))
+    alt = world(2000, {}, rng=np.random.default_rng(13))
+    est = estimate(primary, sensitivity={"referents_cross_year": alt})
+    wet = by_name(est)["wet_rock"]
+    assert wet.adopted and "referents_cross_year" in wet.sensitivity
 
 
 def _dv(**kw):
@@ -149,6 +207,8 @@ def test_cm_uses_only_adopted_factors_and_their_cis():
     assert (cm, lo) == (1.6, 1.3) and hi == pytest.approx(2.0 * 1.4) and fired(mask) == ["wet_rock"]
     # A measured miss rate under 1% removes that allowance.
     assert cm_for(adopted, "trad", wet, fl, lead=2, miss_rate=lambda f, d: 0.001)[2] == 2.0
+    assert cm_for(adopted, "trad", wet, fl, lead=2, miss_rate=lambda f, d: 0.001, miss_rate_max=0.0005)[2] == \
+        pytest.approx(2.0 * 1.4)
     calm = indicators(_dv(), "trad", 0.0, False, fl)
     assert cm_for(adopted, "trad", calm, fl, lead=0) == (1.0, 1.0, 1.0, 0)
     assert cm_for({}, "trad", wet, fl, lead=3) == (1.0, 1.0, 1.0, 0)
@@ -162,19 +222,21 @@ def test_cm_is_capped():
     assert cm == CM_MAX and lo <= cm <= hi <= CM_MAX
 
 
-def test_build_strata_drops_missing_and_busy_days():
+def test_build_strata_keeps_other_accident_days_and_drops_missing():
     case = Case(1, "rock_family", "trad", date(2010, 6, 15), False, 0.0, False)
-    controls = set(control_days(case.day, years=1))
-    missing = sorted(controls)[0]
-    busy = sorted(controls)[1]
+    refs = referent_days(case.day)
+    missing = refs[0]
 
     def values(c, d):
         return None if d == missing else _dv(precip=8.0 if d == case.day else 0.0)
 
-    s = build_strata([case], values, busy=lambda c, d: d == busy)["rock_family"]
-    assert len(s) == 1 and s[0].X.shape[0] == 1 + len([c for c in control_days(case.day) if c not in (missing, busy)])
+    s = build_strata([case], values)["rock_family"]
+    assert len(s) == 1 and s[0].X.shape == (1 + len(refs) - 1, len(FACS))  # no trend column in the primary design
     assert s[0].X[0, COL["wet_rock"]] == 1.0 and s[0].X[1:, COL["wet_rock"]].sum() == 0
     assert build_strata([case], lambda c, d: None if d == case.day else _dv())["rock_family"] == []
+    cross = build_strata([case], values, scheme="cross_year")["rock_family"]
+    assert cross[0].X.shape[1] == len(FACS) + 1  # the trend term
+    assert build_strata([case], values, config=ConditionsConfig(likely_weight=0.3))["rock_family"][0].weight == 1.0
 
 
 def test_factor_bits_fit_a_smallint():
@@ -183,6 +245,8 @@ def test_factor_bits_fit_a_smallint():
 
 def test_forecast_confidence_by_lead():
     assert [forecast_confidence(i) for i in range(7)] == ["high", "high", "medium", "medium", "low", "low", "low"]
+    assert [forecast_confidence(i, high_max=0, medium_max=5) for i in (0, 1, 5, 6)] == ["high", "medium", "medium",
+                                                                                      "low"]
     with pytest.raises(ValueError):
         forecast_confidence(7)
 
@@ -236,3 +300,10 @@ def test_avalanche_danger_never_doubles_with_snow_factors():
     assert cm_for(adopted, "alpine", snowy, fl, lead=0)[0] == 1.4
     adopted[("avalanche_danger", "mountain")] = Adopted(1.8, 1.4, 2.3)
     assert cm_for(adopted, "alpine", snowy, fl, lead=0)[0] == 1.0  # new snow yields to avalanche danger
+
+
+def test_factor_frequencies_count_only_evaluable_days():
+    from app.ml.conditions_store import factor_frequencies
+
+    freq = factor_frequencies([_dv(precip=8.0), _dv(), _dv(precip=None)])
+    assert freq["wet_rock"] == (1, 2) and "wet_sandstone" not in freq

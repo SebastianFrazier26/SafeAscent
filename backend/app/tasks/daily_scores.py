@@ -27,7 +27,8 @@ from app.celery_app import celery_app
 from app.config import settings
 from app.db.ssl import connect_args_for
 from app.healthchecks import ping
-from app.ml.conditions_model import FAMILY_OF, Adopted, DayValues, Family, cm_for, factors_for, indicators
+from app.ml.conditions_model import (FAMILY_OF, Adopted, DayValues, Family, calendar_doy, cm_for, factors_for,
+                                     indicators)
 from app.ml.conditions_store import load_active
 from app.ml.daily import CM_SOURCE_CODES, N_DAYS, DayInputs, score_day
 from app.pipelines.cell_conditions import DayRow, upsert_rows
@@ -68,11 +69,14 @@ ROUTES_SQL = text(
     "WHERE s.model_version = :v AND s.month = ANY(CAST(:months AS smallint[])) AND NOT s.insufficient "
     "ORDER BY s.route_id, s.month")
 WEATHER_SQL = text(
-    "SELECT c.grid_bucket, c.tz, c.date, c.tmax, c.tmin, c.precip_mm, c.snowfall_cm, c.gust_max_ms, e.elevation_m "
+    "SELECT c.grid_bucket, c.tz, c.date, c.tmax, c.tmin, c.precip_mm, c.snowfall_cm, c.gust_max_ms "
     "FROM cell_daily_conditions c "
-    "LEFT JOIN forecast_cell_extras e ON e.grid_bucket = c.grid_bucket AND e.tz = c.tz AND e.date = c.date "
     "JOIN unnest(CAST(:b AS integer[]), CAST(:t AS text[])) AS k(b, t) ON k.b = c.grid_bucket AND k.t = c.tz "
     "WHERE c.date BETWEEN :s AND :e")
+# The same cell elevation training uses (cell_climate_normals.ref_elevation_m), so the lapse correction is
+# the same at fit and at serve time; the forecast response's own elevation is kept only for the comparison.
+ELEV_SQL = text("SELECT grid_bucket, month, ref_elevation_m FROM cell_climate_normals "
+                "WHERE grid_bucket = ANY(CAST(:b AS integer[])) AND month = ANY(CAST(:m AS smallint[]))")
 CLIM_SQL = text(
     "SELECT grid_bucket, doy, tmax_p90, tmin_p10, precip_p90, gust_p90 FROM cell_climatology "
     "WHERE grid_bucket = ANY(CAST(:b AS integer[])) AND doy = ANY(CAST(:doys AS smallint[]))")
@@ -104,7 +108,9 @@ PRUNE_SQL = (
          "(SELECT run_id FROM model.daily_runs WHERE status IN ('failed', 'superseded'))"),
     text("DELETE FROM model.route_daily_scores d USING (SELECT run_id FROM model.daily_runs WHERE status = 'published' "
          "ORDER BY run_id DESC OFFSET :keep) old WHERE d.run_id = old.run_id AND d.lead_day > 0"),
-    text("DELETE FROM model.daily_runs WHERE run_date < CAST(:d0 AS date) - CAST(:archive AS integer)"),
+    # Run rows stay (a few hundred a year): they are the unit-spend ledger the monthly caps sum.
+    text("DELETE FROM model.route_daily_scores d USING model.daily_runs r WHERE d.run_id = r.run_id "
+         "AND r.run_date < CAST(:d0 AS date) - CAST(:archive AS integer)"),
     text("DELETE FROM forecast_cell_extras WHERE date < CAST(:d0 AS date) - CAST(:extras AS integer)"),
 )
 
@@ -147,34 +153,39 @@ def cells_of(routes: Sequence[RouteRow]) -> list[Location]:
 
 Weather = dict[tuple[int, str, date], tuple[float | None, ...]]
 Clim = dict[tuple[int, int], tuple[float | None, ...]]
+Elev = dict[tuple[int, int], float]
 
 
-async def read_weather(conn: AsyncConnection, cells: Sequence[Location], d0: date) -> tuple[Weather, Clim]:
+async def read_weather(conn: AsyncConnection, cells: Sequence[Location], d0: date) -> tuple[Weather, Clim, Elev]:
     rows = (await conn.execute(WEATHER_SQL, {
         "b": [c.grid_bucket for c in cells], "t": [c.tz for c in cells],
         "s": d0 - timedelta(days=1), "e": d0 + timedelta(days=N_DAYS - 1)})).all()
     weather = {(int(r[0]), str(r[1]), r[2]): tuple(None if v is None else float(v) for v in r[3:]) for r in rows}
-    doys = sorted({(d0 + timedelta(days=i)).timetuple().tm_yday for i in range(-1, N_DAYS)})
+    span = [d0 + timedelta(days=i) for i in range(-1, N_DAYS)]
+    buckets = sorted({c.grid_bucket for c in cells})
     clim = {(int(r[0]), int(r[1])): tuple(None if v is None else float(v) for v in r[2:])
-            for r in (await conn.execute(CLIM_SQL, {"b": sorted({c.grid_bucket for c in cells}), "doys": doys})).all()}
-    return weather, clim
+            for r in (await conn.execute(CLIM_SQL, {"b": buckets,
+                                                    "doys": sorted({calendar_doy(d) for d in span})})).all()}
+    elev = {(int(b), int(m)): float(e) for b, m, e in (await conn.execute(
+        ELEV_SQL, {"b": buckets, "m": sorted({d.month for d in span})})).all() if e is not None}
+    return weather, clim, elev
 
 
-def day_values(weather: Weather, clim: Clim, cell: tuple[int, str], day: date) -> tuple[DayValues | None, float | None]:
-    """The cell's forecast day against its own climatology, and the cell's grid elevation (for the lapse)."""
+def day_values(weather: Weather, clim: Clim, cell: tuple[int, str], day: date) -> DayValues | None:
+    """The cell's forecast day against its own climatology, looked up by calendar_doy as in training."""
     today = weather.get((*cell, day))
     if today is None:
-        return None, None
+        return None
     prev = weather.get((*cell, day - timedelta(days=1)))
-    cl = clim.get((cell[0], day.timetuple().tm_yday), (None, None, None, None))
-    v = DayValues(tmax=today[0], tmin=today[1], precip=today[2], snow=today[3], gust=today[4],
-                  precip_prev=None if prev is None else prev[2], snow_prev=None if prev is None else prev[3],
-                  tmax_p90=cl[0], tmin_p10=cl[1], precip_p90=cl[2], gust_p90=cl[3])
-    return v, today[5]
+    cl = clim.get((cell[0], calendar_doy(day)), (None, None, None, None))
+    return DayValues(tmax=today[0], tmin=today[1], precip=today[2], snow=today[3], gust=today[4],
+                     precip_prev=None if prev is None else prev[2], snow_prev=None if prev is None else prev[3],
+                     tmax_p90=cl[0], tmin_p10=cl[1], precip_p90=cl[2], gust_p90=cl[3])
 
 
-def day_inputs(routes: Sequence[RouteRow], weather: Weather, clim: Clim, ok: set[tuple[int, str]], day: date,
-               lead: int, *, rules_enabled: bool, adopted: dict[tuple[str, Family], Adopted] | None) -> DayInputs:
+def day_inputs(routes: Sequence[RouteRow], weather: Weather, clim: Clim, elev: Elev, ok: set[tuple[int, str]],
+               day: date, lead: int, *, rules_enabled: bool, adopted: dict[tuple[str, Family], Adopted] | None,
+               miss_rate_max: float = 0.01) -> DayInputs:
     todays = [r for r in routes if r.month == day.month]
     n = len(todays)
     cm, lo, hi = np.ones(n), np.ones(n), np.ones(n)
@@ -188,14 +199,15 @@ def day_inputs(routes: Sequence[RouteRow], weather: Weather, clim: Clim, ok: set
             source[i] = CM_SOURCE_CODES["no_model"]
             continue
         # Only cells fetched tonight count as forecast: a stale row from an earlier night is not tonight's.
-        v, cell_elev = day_values(weather, clim, r.cell, day) if r.cell is not None and r.cell in ok else (None, None)
-        if v is None:
+        v = day_values(weather, clim, r.cell, day) if r.cell is not None and r.cell in ok else None
+        if v is None or r.cell is None:
             source[i] = CM_SOURCE_CODES["no_forecast"]
             continue
+        cell_elev = elev.get((r.cell[0], day.month))
         delta = r.elevation_m - cell_elev if r.elevation_m is not None and cell_elev is not None else 0.0
         fl = facs[FAMILY_OF[r.group]]
         cm[i], lo[i], hi[i], mask[i] = cm_for(adopted, r.group, indicators(v, r.group, delta, r.sandstone, fl), fl,
-                                              lead=lead)
+                                              lead=lead, miss_rate_max=miss_rate_max)
         source[i] = CM_SOURCE_CODES["rules"]
     return DayInputs(
         route_id=np.array([r.route_id for r in todays], dtype=np.int64),
@@ -298,10 +310,11 @@ async def _run_locked(engine: AsyncEngine, clients: Clients, *, d0: date, rules_
 
     rows = 0
     async with engine.begin() as conn:
-        weather, clim = await read_weather(conn, cells, d0) if cells else ({}, {})
+        weather, clim, elev = await read_weather(conn, cells, d0) if cells else ({}, {}, {})
         for lead, day in enumerate(days_for(d0)):
             rows += await insert_day(conn, run_id, day, lead, day_inputs(
-                routes, weather, clim, outcome.ok, day, lead, rules_enabled=rules_enabled, adopted=adopted))
+                routes, weather, clim, elev, outcome.ok, day, lead, rules_enabled=rules_enabled, adopted=adopted,
+                miss_rate_max=settings.CM_MISS_RATE_MAX))
 
     publish = rows > 0 and (share >= MIN_CELL_SHARE or not rules_enabled or not adopted)
     reasons: defaultdict[str, int] = defaultdict(int)

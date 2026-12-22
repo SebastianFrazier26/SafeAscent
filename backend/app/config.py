@@ -90,6 +90,15 @@ class Settings(BaseSettings):
     OPEN_METEO_FREE_DAY_CAP: int = 9_000
     OPEN_METEO_FREE_MONTH_CAP: int = 270_000
     DAILY_ARCHIVE_DAYS: int = 14
+    # Conditions model OWNER DECISIONS (spec 2026-12-22 §1.6); the values are the spec's, not tuned.
+    CM_LIKELY_WEIGHT: float = 0.5
+    CM_REFERENT_SCHEME: Literal["same_month", "cross_year"] = "same_month"
+    CM_CROSS_YEAR_YEARS: int = 8
+    CM_MIN_EXPOSED_CASES: int = 100
+    CM_HOLDOUT_SHARE: float = 0.2
+    CM_MISS_RATE_MAX: float = 0.01
+    FORECAST_CONFIDENCE_HIGH_MAX_LEAD: int = 1
+    FORECAST_CONFIDENCE_MEDIUM_MAX_LEAD: int = 3
 
     model_config = SettingsConfigDict(
         env_file=".env",

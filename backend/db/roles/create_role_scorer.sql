@@ -37,5 +37,7 @@ SELECT length(:'scorer_password') >= 32
   DO $$ BEGIN RAISE EXCEPTION 'SCORER_PASSWORD must be a plaintext password of at least 32 characters, not a SCRAM or md5 verifier'; END $$;
 \endif
 
+-- CONNECTION LIMIT 4: a run holds 2 (its advisory-lock connection and one writer; fetch_all serializes
+-- writes), so a redelivered task that exits on the lock and a manual run still fit.
 CREATE ROLE scorer LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT CONNECTION LIMIT 4 PASSWORD :'scorer_password';
 \echo 'role scorer created'

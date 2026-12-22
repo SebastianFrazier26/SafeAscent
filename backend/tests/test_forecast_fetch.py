@@ -187,3 +187,26 @@ def test_unit_bucket_waits_when_the_minute_is_spent():
     assert slept and sum(slept) == pytest.approx(30.0)
     with pytest.raises(ValueError):
         asyncio.run(UnitBucket(10).take(11))
+
+
+def test_writes_are_serialized_while_fetches_overlap():
+    cells = [Location(4023947 + i, 40.2, -105.3 + i / 10, "America/Denver") for i in range(8)]
+    active = {"now": 0, "max": 0}
+
+    async def write(days, extras):
+        active["now"] += 1
+        active["max"] = max(active["max"], active["now"])
+        await asyncio.sleep(0.01)
+        active["now"] -= 1
+        return len(days)
+
+    async def go():
+        c = ForecastClient("k", transport=transport([]), sleep=_nosleep)
+        try:
+            return await fetch_all(c, cells, D0, bucket=UnitBucket(600, sleep=_nosleep), write=write,
+                                   report=ValidationReport(source="t"), max_in_flight=4, batch_size=1)
+        finally:
+            await c.aclose()
+
+    out = asyncio.run(go())
+    assert len(out.ok) == 8 and out.units == 8 and active["max"] == 1

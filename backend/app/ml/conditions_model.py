@@ -1,15 +1,13 @@
-"""The conditions model (spec 2026-12-22 rev 2, owner ruling of 2026-12-22): every weather multiplier is a
-relative risk estimated from our own accidents, never a hand-set number. Accident days are compared with
-control days at the same place (time-stratified case-crossover): same cell, same calendar month, same
-weekday, other years. Within a stratum the place, season and weekday are fixed, so a factor's odds ratio
-is how much more often accidents happen on days with that weather than on that place's ordinary days of
-the same season. Factors are defined as anomalies against the cell's own climatology (ETCCDI-style
-percentile indices) or as physical states (freeze-thaw, measurable snow), never as tuned thresholds.
+"""The conditions model (spec 2026-12-22 rev 3; owner ruling 2026-12-22): every weather multiplier is a
+relative risk estimated from our own accidents, never a hand-set number.
 
-A factor is adopted only if, with Holm control over every factor tested, its relative risk is above 1,
-it has at least MIN_EXPOSED_CASES exposed accident days, its direction holds without the 'likely'-dated
-accidents, and the adopted set improves held-out conditional log-likelihood on the latest years. With
-nothing adopted CM is 1. Pure here: the DB reader and writer live in conditions_store."""
+Primary design: the standard time-stratified case-crossover (Janes, Sheppard & Lumley 2005, Epidemiology
+16:717-726). The referents of an accident day are the other days with the same weekday in the same calendar
+month and year at the same cell, in fixed strata, other accident days included (dropping them biases the
+relative risk upward). Fitted by conditional logistic regression. A cross-year referent scheme is kept as a
+sensitivity analysis only. Factors are anomalies against the cell's own day-of-year climatology or physical
+states. Selection happens on the training years only and is then checked on held-out years, per family.
+Pure here: the DB reader and writer live in conditions_store."""
 
 from __future__ import annotations
 
@@ -36,14 +34,26 @@ LAPSE_C_PER_M: Final = 0.0065
 WET_DAY_MM: Final = 1.0
 MEASURABLE_SNOW_CM: Final = 1.0
 CM_MAX: Final = 3.0
-# The Phase 3 spec's v2.3 gate ("at least 100 exposed cases per replaced rule"): below it a relative risk
-# of ~1.5 is not reliably separable from 1 at 1:10 matching (approximate power, spec rev 2 §1.5).
-MIN_EXPOSED_CASES: Final = 100
 ALPHA: Final = 0.05
-LIKELY_WEIGHT: Final = 0.5
-CONTROL_YEARS: Final = 8
-HOLDOUT_SHARE: Final = 0.2
 Z975: Final = 1.959963984540054
+ReferentScheme = Literal["same_month", "cross_year"]
+
+
+@dataclass(frozen=True)
+class ConditionsConfig:
+    """Every value here is an OWNER DECISION listed in the spec (§1.6); app.config carries the settings that
+    set them, and the defaults below are the values the spec states. None of them sets a multiplier."""
+
+    likely_weight: float = 0.5
+    referent_scheme: ReferentScheme = "same_month"
+    cross_year_years: int = 8
+    # The Phase 3 spec's v2.3 gate ("at least 100 exposed cases per replaced rule"); power in spec §1.3.
+    min_exposed_cases: int = 100
+    holdout_share: float = 0.2
+    alpha: float = ALPHA
+
+
+DEFAULT_CONFIG: Final = ConditionsConfig()
 
 
 @dataclass(frozen=True)
@@ -69,6 +79,13 @@ Indicator = Callable[[DayValues, float, bool], "bool | None"]
 
 def _lapse(t: float | None, delta_m: float) -> float | None:
     return None if t is None else t - LAPSE_C_PER_M * delta_m
+
+
+def calendar_doy(day: date) -> int:
+    """cell_climatology's day-of-year: a leap-year calendar, so 1 March is 61 in every year. The same mapping
+    as app.pipelines.normals.calendar_doy (a test pins them equal), copied so the worker image need not import
+    the normals job. Training and serving both look climatology up with this, never tm_yday."""
+    return date(2000, day.month, day.day).timetuple().tm_yday
 
 
 def _wet(v: DayValues, delta_m: float, sandstone: bool) -> bool | None:
@@ -136,7 +153,8 @@ class FactorDef:
 ROCK, MOUNTAIN = frozenset({"sport", "trad", "rock"}), frozenset({"alpine", "ice", "mixed"})
 # Bit order is part of the stored rule_mask: append only, never reorder.
 FACTORS: Final[tuple[FactorDef, ...]] = (
-    FactorDef("wet_rock", ROCK, _wet, "precip >= max(1 mm, cell doy p90) and lapse-adjusted tmax > 0", "owner_candidate"),
+    FactorDef("wet_rock", ROCK, _wet, "precip >= max(1 mm, the cell's 90th percentile of all-day precipitation for that calendar "
+              "day) and lapse-adjusted tmax > 0", "owner_candidate"),
     FactorDef("wet_sandstone", ROCK, _wet_sandstone, "sandstone route and a wet day (>= 1 mm) on D-1 or D",
               "owner_candidate"),
     FactorDef("snow_on_rock", ROCK, _snow48, "measurable snowfall (>= 1 cm) on D-1 or D", "owner_candidate"),
@@ -150,10 +168,10 @@ FACTORS: Final[tuple[FactorDef, ...]] = (
 )
 FACTOR_BITS: Final = {f.name: i for i, f in enumerate(FACTORS)}
 # Not estimable from the archive yet (no history): thunderstorm (lightning/weather-code history), nws_alert
-# (no alerts history), avalanche_danger (no data access; spec §1.7). Listed so the model card says so.
+# (no alerts history), avalanche_danger (no data access; spec §1.5). Listed so the model card says so.
 NOT_ESTIMABLE: Final = {"thunderstorm": "no lightning or weather-code history in cell_daily_conditions",
                         "nws_alert": "no NWS alert history stored",
-                        "avalanche_danger": "avalanche.org API needs written permission (spec §1.7)"}
+                        "avalanche_danger": "avalanche.org API needs written permission (spec §1.5)"}
 
 
 # Owner Q7: avalanche danger and new snow measure overlapping hazards; when both are adopted for a family the
@@ -188,56 +206,56 @@ class Stratum:
     case_id: int
     year: int
     likely: bool
-    X: F64  # row 0 is the case day; columns are the family's factors then the year-trend term
+    X: F64  # row 0 is the case day; columns are the family's factors, then the trend term for cross_year
     weight: float = 1.0
 
 
-def control_days(day: date, years: int = CONTROL_YEARS, last: date | None = None) -> list[date]:
-    """Same calendar month and weekday, up to `years` years either side (time-stratified referent)."""
+def referent_days(day: date, scheme: ReferentScheme = "same_month", *, years: int = 8,
+                  last: date | None = None) -> list[date]:
+    """same_month (primary, Janes et al. 2005): every other day with the same weekday in the same calendar
+    month and year, so 3 or 4 referents. cross_year (sensitivity): the same weekday in the same calendar month
+    of up to `years` other years either side."""
+    years_span = [day.year] if scheme == "same_month" else [day.year + dy for dy in range(-years, years + 1)]
     out = []
-    for dy in range(-years, years + 1):
-        if dy == 0:
-            continue
-        y = day.year + dy
+    for y in years_span:
         for d in range(1, 32):
             try:
                 c = date(y, day.month, d)
             except ValueError:
                 break
-            if c.weekday() == day.weekday() and (last is None or c <= last):
+            if c != day and c.weekday() == day.weekday() and (last is None or c <= last):
                 out.append(c)
     return out
 
 
 def build_strata(cases: Iterable[Case], values: Callable[[Case, date], DayValues | None], *,
-                 likely_weight: float = LIKELY_WEIGHT, busy: Callable[[Case, date], bool] = lambda c, d: False,
+                 config: ConditionsConfig = DEFAULT_CONFIG, scheme: ReferentScheme | None = None,
                  last: date | None = None) -> dict[Family, list[Stratum]]:
-    """A control day with any missing factor input is dropped (missing is not 'no exposure'); a case whose own
-    day is missing drops its stratum; a stratum needs at least one control. `busy` drops a control day on
-    which another accident happened at the same cell (it would be a case, not a referent)."""
+    """A referent with any missing factor input is dropped (missing is not 'no exposure'); a case whose own
+    day is missing drops its stratum; a stratum needs at least one referent. Other accident days stay as
+    referents (the standard design; excluding them biases the estimate). The cross_year scheme adds a
+    year-offset trend term, because its referents span years."""
+    scheme = scheme or config.referent_scheme
     out: dict[Family, list[Stratum]] = {"rock_family": [], "mountain": []}
     for c in cases:
         facs = factors_for(c.family)
         rows: list[list[float]] = []
-        for i, d in enumerate([c.day, *control_days(c.day, last=last)]):
-            if i > 0 and busy(c, d):
-                continue
+        ok = True
+        for i, d in enumerate([c.day, *referent_days(c.day, scheme, years=config.cross_year_years, last=last)]):
             v = values(c, d)
-            if v is None:
+            ind = None if v is None else indicators(v, c.group, c.delta_m, c.sandstone, facs)
+            if ind is None or any(x is None for x in ind):
                 if i == 0:
+                    ok = False
                     break
                 continue
-            ind = indicators(v, c.group, c.delta_m, c.sandstone, facs)
-            if any(x is None for x in ind):
-                if i == 0:
-                    break
-                continue
-            rows.append([float(bool(x)) for x in ind] + [(d.year - c.day.year) / 10.0])
-        else:
-            if len(rows) >= 2:
-                out[c.family].append(Stratum(c.case_id, c.day.year, c.likely, np.array(rows),
-                                             likely_weight if c.likely else 1.0))
-            continue
+            row = [float(bool(x)) for x in ind]
+            if scheme == "cross_year":
+                row.append((d.year - c.day.year) / 10.0)
+            rows.append(row)
+        if ok and len(rows) >= 2:
+            out[c.family].append(Stratum(c.case_id, c.day.year, c.likely, np.array(rows),
+                                         config.likely_weight if c.likely else 1.0))
     return out
 
 
@@ -250,21 +268,30 @@ class Fit:
 
 
 def _loglik_grad_hess(strata: Sequence[Stratum], beta: F64) -> tuple[float, F64, F64, list[F64]]:
+    """Weighted conditional log-likelihood, gradient, Hessian and per-stratum scores, vectorized over strata of
+    equal size (the standard design has strata of 4 or 5 days)."""
     p = beta.shape[0]
     ll, g, h = 0.0, np.zeros(p), np.zeros((p, p))
-    scores = []
-    for s in strata:
-        eta = s.X @ beta
-        m = eta.max()
-        w = np.exp(eta - m)
-        pr = w / w.sum()
-        xbar = pr @ s.X
-        ll += s.weight * (eta[0] - m - math.log(w.sum()))
-        sc = s.X[0] - xbar
-        scores.append(s.weight * sc)
-        g += s.weight * sc
-        xc = s.X - xbar
-        h -= s.weight * (xc.T * pr) @ xc
+    by_size: dict[int, list[int]] = {}
+    for idx, s in enumerate(strata):
+        by_size.setdefault(s.X.shape[0], []).append(idx)
+    scores: list[F64] = [np.zeros(p)] * len(strata)
+    for idxs in by_size.values():
+        X = np.stack([strata[i].X for i in idxs])  # (n, m, p)
+        w = np.array([strata[i].weight for i in idxs])
+        eta = X @ beta  # (n, m)
+        mx = eta.max(axis=1, keepdims=True)
+        e = np.exp(eta - mx)
+        tot = e.sum(axis=1)
+        pr = e / tot[:, None]
+        xbar = np.einsum("nm,nmp->np", pr, X)
+        ll += float(np.sum(w * (eta[:, 0] - mx[:, 0] - np.log(tot))))
+        sc = X[:, 0, :] - xbar
+        g += (w[:, None] * sc).sum(axis=0)
+        xc = X - xbar[:, None, :]
+        h -= np.einsum("n,nm,nmp,nmq->pq", w, pr, xc, xc)
+        for k, i in enumerate(idxs):
+            scores[i] = w[k] * sc[k]
     return ll, g, h, scores
 
 
@@ -272,6 +299,8 @@ def fit_clogit(strata: Sequence[Stratum], p: int, *, max_iter: int = 50, tol: fl
     """Weighted conditional logit by Newton-Raphson with step halving. The variance is the robust sandwich
     (weights are precision weights, not frequencies), clustered by stratum."""
     beta = np.zeros(p)
+    if p == 0:
+        return Fit(beta, np.zeros((0, 0)), _loglik_grad_hess(strata, beta)[0], True)
     ll, g, h, _ = _loglik_grad_hess(strata, beta)
     converged = False
     for _ in range(max_iter):
@@ -328,6 +357,7 @@ class FactorResult:
     p_holm: float | None = None
     adopted: bool = False
     reason: str = ""
+    sensitivity: dict[str, float | None] = field(default_factory=dict)
 
     @property
     def rr(self) -> float | None:
@@ -353,33 +383,54 @@ class ConditionsEstimate:
         return {(f.factor, f.family): m for f in self.factors if (m := f.multiplier) is not None}
 
 
-def _usable_columns(strata: Sequence[Stratum], k: int) -> list[int]:
-    """Factor columns that vary inside at least one stratum; others carry no information in a conditional fit."""
-    return [j for j in range(k) if any(np.ptp(s.X[:, j]) > 0 for s in strata)]
+def independent_columns(strata: Sequence[Stratum], cols: Sequence[int]) -> tuple[list[int], list[int]]:
+    """Columns that carry within-stratum information and are not linear combinations of earlier ones (a
+    conditional fit sees only within-stratum contrasts, so that is the design to check). Returns (kept,
+    collinear); a column with no within-stratum variation is in neither."""
+    centered = np.vstack([s.X - s.X.mean(axis=0) for s in strata]) if strata else np.zeros((0, 0))
+    kept: list[int] = []
+    collinear: list[int] = []
+    for j in cols:
+        if not np.any(np.abs(centered[:, j]) > 1e-12):
+            continue
+        trial = centered[:, [*kept, j]]
+        if np.linalg.matrix_rank(trial) > len(kept):
+            kept.append(j)
+        else:
+            collinear.append(j)
+    return kept, collinear
 
 
-def _fit_family(strata: Sequence[Stratum], family: Family) -> list[FactorResult]:
+def _sub(strata: Iterable[Stratum], use: Sequence[int]) -> list[Stratum]:
+    return [Stratum(s.case_id, s.year, s.likely, s.X[:, list(use)], s.weight) for s in strata]
+
+
+def fit_family(strata: Sequence[Stratum], family: Family) -> list[FactorResult]:
+    """One conditional fit of all the family's estimable factors together (plus the trend term when the
+    strata carry one). A factor without within-stratum variation, or collinear with another, is reported
+    and left out; the rest are still fitted."""
     facs = factors_for(family)
     k = len(facs)
-    cols = _usable_columns(strata, k)
     exposed = [int(sum(s.X[0, j] for s in strata)) for j in range(k)]
-    results = [FactorResult(f.name, family, None, None, None, len(strata), exposed[j], reason="no within-stratum "
-                            "variation") for j, f in enumerate(facs)]
+    results = [FactorResult(f.name, family, None, None, None, len(strata), exposed[j],
+                            reason="no within-stratum variation") for j, f in enumerate(facs)]
+    if not strata:
+        return results
+    has_trend = strata[0].X.shape[1] > k
+    cols, collinear = independent_columns(strata, range(k))
+    for j in collinear:
+        results[j].reason = "collinear with other factors in this family; not estimable separately"
     if not cols:
         return results
-    use = [*cols, k]
-
-    def sub(ss: Iterable[Stratum]) -> list[Stratum]:
-        return [Stratum(s.case_id, s.year, s.likely, s.X[:, use], s.weight) for s in ss]
-
-    fit = fit_clogit(sub(strata), len(use))
+    use = [*cols, k] if has_trend else list(cols)
+    fit = fit_clogit(_sub(strata, use), len(use))
     exact = [s for s in strata if not s.likely]
-    exact_fit = fit_clogit(sub(exact), len(use)) if len(exact) >= 2 and len(exact) < len(strata) else fit
+    exact_fit = fit_clogit(_sub(exact, use), len(use)) if 2 <= len(exact) < len(strata) else fit
     for i, j in enumerate(cols):
         r = results[j]
         se = math.sqrt(fit.cov[i, i]) if fit.converged and fit.cov[i, i] > 0 else None
         if se is None:
-            r.reason = "fit did not converge or separation"
+            r.reason = "fit did not converge (separation)"
             continue
         r.beta, r.se, r.p_value = float(fit.beta[i]), se, _p_two_sided(float(fit.beta[i]) / se)
         r.beta_exact_only = float(exact_fit.beta[i]) if exact_fit.converged else None
@@ -387,9 +438,7 @@ def _fit_family(strata: Sequence[Stratum], family: Family) -> list[FactorResult]
     return results
 
 
-def estimate(strata: dict[Family, list[Stratum]], *, alpha: float = ALPHA,
-             min_exposed: int = MIN_EXPOSED_CASES, holdout_share: float = HOLDOUT_SHARE) -> ConditionsEstimate:
-    results = [r for fam, ss in strata.items() if ss for r in _fit_family(ss, fam)]
+def _gate(results: list[FactorResult], config: ConditionsConfig) -> None:
     tested = [r for r in results if r.p_value is not None]
     for r, p in zip(tested, holm([r.p_value for r in tested if r.p_value is not None])):
         r.p_holm = p
@@ -399,71 +448,94 @@ def estimate(strata: dict[Family, list[Stratum]], *, alpha: float = ALPHA,
         lo, _ = r.ci
         if r.beta is None or r.beta <= 0:
             r.reason = "relative risk not above 1"
-        elif r.p_holm is None or r.p_holm >= alpha:
+        elif r.p_holm is None or r.p_holm >= config.alpha:
             r.reason = f"not significant after Holm (p_holm={r.p_holm:.3g})"
-        elif r.n_exposed_cases < min_exposed:
-            r.reason = f"{r.n_exposed_cases} exposed cases < {min_exposed}"
+        elif r.n_exposed_cases < config.min_exposed_cases:
+            r.reason = f"{r.n_exposed_cases} exposed cases < {config.min_exposed_cases}"
         elif r.beta_exact_only is None or r.beta_exact_only <= 0:
             r.reason = "direction not confirmed without likely-dated accidents"
         elif lo is None or lo <= 1.0:
             r.reason = "95% CI includes 1"
         else:
             r.adopted, r.reason = True, "adopted"
-    est = ConditionsEstimate(results)
-    est.validation = validate(strata, est, holdout_share)
-    if est.validation.get("adopted_set_improves_holdout") is False:
-        for r in results:
-            if r.adopted:
-                r.adopted, r.reason = False, "adopted set did not improve held-out log-likelihood"
-    return est
 
 
-def validate(strata: dict[Family, list[Stratum]], est: ConditionsEstimate, share: float) -> dict[str, object]:
-    """Refit the adopted factors on all but the latest `share` of case years and score the held-out strata:
-    conditional log-likelihood against the null (every day equally likely) and the mean probability the model
-    gives the true accident day (null: 1 / stratum size)."""
-    out: dict[str, object] = {}
-    adopted = est.adopted()
-    if not adopted:
-        out["adopted_set_improves_holdout"] = None
-        return out
-    gain_total = 0.0
+def split_years(strata: Sequence[Stratum], share: float) -> tuple[list[Stratum], list[Stratum], int | None]:
+    """Training and held-out strata: the latest `share` of the distinct case years are held out."""
+    years = sorted({s.year for s in strata})
+    if len(years) < 2:
+        return list(strata), [], None
+    n_hold = max(1, int(round(len(years) * share)))
+    cut = years[-n_hold - 1]
+    return [s for s in strata if s.year <= cut], [s for s in strata if s.year > cut], cut
+
+
+def heldout_score(train: Sequence[Stratum], test: Sequence[Stratum], cols: Sequence[int]) -> dict[str, float | int]:
+    """Refit `cols` on the training strata and score the held-out ones: conditional log-likelihood against the
+    null (every day of a stratum equally likely), and the mean probability given to the true accident day."""
+    fit = fit_clogit(_sub(train, cols), len(cols))
+    tst = _sub(test, cols)
+    ll_model = _loglik_grad_hess(tst, fit.beta)[0]
+    ll_null = _loglik_grad_hess(tst, np.zeros(len(cols)))[0]
+    probs = []
+    for s in tst:
+        eta = s.X @ fit.beta
+        w = np.exp(eta - eta.max())
+        probs.append(float(w[0] / w.sum()))
+    return {"n_strata": len(tst), "ll_model": float(ll_model), "ll_null": float(ll_null),
+            "ll_gain": float(ll_model - ll_null), "mean_case_prob": float(np.mean(probs)),
+            "mean_case_prob_null": float(np.mean([1 / s.X.shape[0] for s in tst]))}
+
+
+def estimate(strata: dict[Family, list[Stratum]], *, config: ConditionsConfig = DEFAULT_CONFIG,
+             sensitivity: dict[str, dict[Family, list[Stratum]]] | None = None) -> ConditionsEstimate:
+    """Per family: select factors with every gate on the training years only; score the selected set on the
+    held-out years; adopt a family's selected factors only when that family's held-out log-likelihood gain is
+    positive, with the multiplier refitted on all years and required to pass the gates there too. Sensitivity
+    designs (cross-year referents, ...) are recorded per factor and never gate."""
+    results: list[FactorResult] = []
+    validation: dict[str, object] = {"selection": "training years only; held-out per family"}
     for fam, ss in strata.items():
-        facs = factors_for(fam)
-        cols = [j for j, f in enumerate(facs) if (f.name, fam) in adopted]
-        if not cols or not ss:
+        if not ss:
             continue
-        years = sorted({s.year for s in ss})
-        cut = years[max(1, int(len(years) * (1 - share))) - 1] if len(years) > 1 else years[0]
-        use = [*cols, len(facs)]
-        train = [Stratum(s.case_id, s.year, s.likely, s.X[:, use], s.weight) for s in ss if s.year <= cut]
-        test = [Stratum(s.case_id, s.year, s.likely, s.X[:, use], s.weight) for s in ss if s.year > cut]
-        if not train or not test:
-            out[f"{fam}_holdout"] = "too few years to hold out"
-            continue
-        fit = fit_clogit(train, len(use))
-        ll_model = _loglik_grad_hess(test, fit.beta)[0]
-        ll_null = _loglik_grad_hess(test, np.zeros(len(use)))[0]
-        probs = []
-        for s in test:
-            eta = s.X @ fit.beta
-            w = np.exp(eta - eta.max())
-            probs.append(float(w[0] / w.sum()))
-        out[f"{fam}_holdout"] = {"cut_year": cut, "n_strata": len(test), "ll_model": float(ll_model), "ll_null": float(ll_null),
-                                 "mean_case_prob": float(np.mean(probs)),
-                                 "mean_case_prob_null": float(np.mean([1 / s.X.shape[0] for s in test]))}
-        gain_total += ll_model - ll_null
-    out["holdout_ll_gain"] = float(gain_total)
-    out["adopted_set_improves_holdout"] = bool(gain_total > 0)
-    return out
+        train, test, cut = split_years(ss, config.holdout_share)
+        selected = fit_family(train, fam)
+        _gate(selected, config)
+        chosen = [j for j, r in enumerate(selected) if r.adopted]
+        final = fit_family(ss, fam)
+        _gate(final, config)
+        fam_val: dict[str, object] = {"cut_year": cut, "selected_on_training": [selected[j].factor for j in chosen]}
+        passed = False
+        if chosen and test:
+            score = heldout_score(train, test, chosen)
+            fam_val["holdout"] = score
+            passed = score["ll_gain"] > 0
+        elif chosen:
+            fam_val["holdout"] = "too few case years to hold out"
+        fam_val["holdout_passed"] = passed
+        validation[fam] = fam_val
+        for j, r in enumerate(final):
+            if r.adopted and not (j in chosen and passed):
+                r.adopted = False
+                r.reason = ("not selected on the training years" if j not in chosen
+                            else "selected set did not improve held-out log-likelihood")
+        results.extend(final)
+    for name, alt in (sensitivity or {}).items():
+        for fam, ss in alt.items():
+            for r in fit_family(ss, fam):
+                for target in results:
+                    if target.factor == r.factor and target.family == fam:
+                        target.sensitivity[name] = r.beta
+    return ConditionsEstimate(results, validation)
 
 
 def definitions() -> dict[str, object]:
     return {"factors": {f.name: {"groups": sorted(f.groups), "definition": f.definition, "tier": f.tier}
                         for f in FACTORS},
-            "not_estimable": NOT_ESTIMABLE, "lapse_c_per_m": LAPSE_C_PER_M, "control_years": CONTROL_YEARS,
-            "referent": "same cell, calendar month and weekday; other years; days with another accident at the "
-                        "cell dropped", "trend": "linear year offset / 10 as a nuisance term"}
+            "not_estimable": NOT_ESTIMABLE, "lapse_c_per_m": LAPSE_C_PER_M,
+            "referent": "time-stratified (Janes et al. 2005): same cell, weekday, calendar month and year; other "
+                        "accident days kept as referents", "sensitivity": "cross-year referents with a year trend",
+            "climatology": "cell_climatology: trailing 10 complete ERA5 years, each calendar day pooled +-7 days"}
 
 
 def data_hash(strata: dict[Family, list[Stratum]]) -> str:
@@ -484,13 +556,14 @@ class Adopted:
 
 def cm_for(adopted: dict[tuple[str, Family], Adopted], group: str, ind: Sequence[bool | None],
            factors: Sequence[FactorDef], *, lead: int,
-           miss_rate: Callable[[str, int], float | None] = lambda f, lead: None) -> tuple[float, float, float, int]:
+           miss_rate: Callable[[str, int], float | None] = lambda f, lead: None,
+           miss_rate_max: float = 0.01) -> tuple[float, float, float, int]:
     """(CM, CM_lo, CM_hi, mask) for one route-day from the adopted factors only. A factor that holds
     multiplies CM by its fitted relative risk and the range by its 95% CI. A factor that does not hold, or
     whose inputs are missing, cannot raise CM (unknown is not exposure) but can raise CM_hi: on day 0 the
     forecast is taken as the day, on later days a factor the forecast does not show may still happen, so
-    its upper bound joins CM_hi unless a measured miss rate for that lead day says it almost never does
-    (miss_rate below 1%, from the forecast-vs-ERA5 comparison). Everything is capped at CM_MAX."""
+    its upper bound joins CM_hi unless a measured miss rate for that lead day is below `miss_rate_max` (an
+    owner decision, default 1%; from the forecast-vs-ERA5 comparison). Everything is capped at CM_MAX."""
     fam = FAMILY_OF[group]
     cm = lo = hi = 1.0
     mask = 0
@@ -506,7 +579,7 @@ def cm_for(adopted: dict[tuple[str, Family], Adopted], group: str, ind: Sequence
             mask |= 1 << FACTOR_BITS[f.name]
         elif x is None or lead > 0:
             r = miss_rate(f.name, lead) if x is not None else None
-            if r is None or r >= 0.01:
+            if r is None or r >= miss_rate_max:
                 hi *= max(a.ci_hi, a.multiplier)
     cm = min(cm, CM_MAX)
     return cm, min(lo, cm), max(min(hi, CM_MAX), cm), mask

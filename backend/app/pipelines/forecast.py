@@ -277,12 +277,16 @@ Writer = Callable[[Sequence[DayRow], Sequence[ExtraRow]], Awaitable[int]]
 
 
 async def fetch_all(client: ForecastClient, cells: Sequence[Location], d0: date, *, bucket: UnitBucket,
-                    write: Writer, report: ValidationReport, max_in_flight: int = MAX_IN_FLIGHT) -> FetchOutcome:
+                    write: Writer, report: ValidationReport, max_in_flight: int = MAX_IN_FLIGHT,
+                    batch_size: int = BATCH_LOCATIONS) -> FetchOutcome:
     """Fetches every cell and hands each batch's validated rows to `write` (one transaction per batch, the
     caller's). A batch that fails to fetch, parse or write marks its cells failed and the run goes on.
     Units count every request sent, retries excluded (Open-Meteo bills the successful call)."""
     outcome = FetchOutcome()
     sem = asyncio.Semaphore(max_in_flight)
+    # Fetches overlap, writes do not: one write transaction at a time keeps the job inside the scorer role's
+    # connection limit (lock connection + one writer), whatever max_in_flight is.
+    write_lock = asyncio.Lock()
 
     async def one(batch: list[Location]) -> None:
         keys = [(c.grid_bucket, c.tz) for c in batch]
@@ -304,12 +308,13 @@ async def fetch_all(client: ForecastClient, cells: Sequence[Location], d0: date,
                     days.extend(rows)
                     extras.extend(extra_rows(loc, resp, report))
                     cell_ok.append((loc.grid_bucket, loc.tz))
-                outcome.rows += await write(days, extras)
+                async with write_lock:
+                    outcome.rows += await write(days, extras)
                 outcome.ok.update(cell_ok)
             except ForecastError as exc:
                 for k in keys:
                     outcome.failed[k] = str(exc)
 
-    await asyncio.gather(*(one(b) for b in batches(cells)))
+    await asyncio.gather(*(one(b) for b in batches(cells, batch_size)))
     return outcome
 
