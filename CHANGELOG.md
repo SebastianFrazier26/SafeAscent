@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Severity: owner-reviewed death counts for story records (migration 0015) - 2026-12-22
+
+- Owner ruling 2026-12-22: "An agent reads the ~52 stories and tags those that clearly say two or more died." 0014 counts deaths from park-service records only; AAC and avalanche-centre records state them only in their text. Migration `0015_story_death_tags` adds `internal.story_death_tags` (`accident_id`, `deaths` >= 2, `decided_by` 'owner', `rule_version`) and `accidents_clean.death_count` becomes the larger of the park-service count and the largest tag in the accident's r5 group (the row's own tag outside a group). With no tags the views answer exactly as 0014. The downgrade refuses while any tag exists, then restores 0014's view in place.
+- `python -m app.data.repair mf-tags-import --review-file <csv> [--apply] [--overwrite]` (`mf-tags-v1`): every row needs the owner's `owner_check` (`ok` takes the agent's verdict, else `tag` or `no`; an `unclear` verdict needs `tag` or `no`); `owner_deaths` overrides the count. Story records only; a changed or withdrawn tag needs `--overwrite`. The dry run writes inside a savepoint it rolls back, so it reports the exact `multi_fatal` count the apply leaves.
+- Grants: block 0015 in `grants_phase2.sql`/`verify_roles_phase2.sql` (ingest SELECT, INSERT, UPDATE, DELETE on the tag table; trainer reads the view only).
+- Agent sheet (gitignored `data/review/multi_fatal_story_tags_2026-12-22.csv`): 97 story records in `accidents_clean` (on `r5v4-rehearsal`) whose text mentions several deaths, read one by one: 53 tag, 34 no, 10 unclear. Runbook `2026-12-21-0014-multi-fatal.md` gains section 0015 (after the r5-v4 runbook's P3b and 0014).
+
 ### Migration 0016: trigram indexes for the typeahead search - 2026-12-21
 
 - `0016_search_trgm_indexes` adds GIN `gin_trgm_ops` indexes on `mp_routes.name` and `mp_locations.name`, so the search box's `ILIKE '%term%'` stops scanning every row. On 165,000 synthetic routes (emulated local PostGIS) an 8-row search went from 1,129 ms (seq scan) to 30 ms (bitmap index scan). Terms under three characters have no trigram and still scan.

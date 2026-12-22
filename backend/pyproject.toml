@@ -132,6 +132,7 @@ module = [
     "app.data.repair.geocode",
     "app.data.repair.activity",
     "app.data.repair.dedupe",
+    "app.data.repair.death_tags",
     "app.data.repair.experience",
     "app.data.repair.area_weekly",
     "app.data.repair.legacy_links",
