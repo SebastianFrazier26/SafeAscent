@@ -67,6 +67,11 @@ BEGIN
   IF p_year >= extract(year FROM current_date)::integer - 3 THEN
     RAISE EXCEPTION 'prune_archived_year: % is inside the 3-year window', p_year USING ERRCODE = 'check_violation';
   END IF;
+  -- Locked before the check, so no writer can change a row between the check and the delete.
+  PERFORM 1 FROM public.cell_daily_conditions c
+  WHERE c.grid_bucket = p_bucket AND c.tz = p_tz AND c.date >= y0 AND c.date < y1 FOR UPDATE;
+  PERFORM 1 FROM internal.weather_archive a
+  WHERE a.grid_bucket = p_bucket AND a.tz = p_tz AND a.year = p_year FOR UPDATE;
   SELECT count(*) INTO n FROM public.cell_daily_conditions c
   WHERE c.grid_bucket = p_bucket AND c.tz = p_tz AND c.record_kind = 'era5' AND c.date >= y0 AND c.date < y1;
   IF n <> y1 - y0 THEN
@@ -89,9 +94,12 @@ END $fn$
 PRUNE_STALE_CONDITIONS = """
 CREATE FUNCTION internal.prune_stale_conditions(p_cutoff date) RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
-DECLARE n integer;
+DECLARE
+  n integer;
+  -- Clamped, as prune_archived_year refuses: a later cutoff never reaches into the 3-year window.
+  cutoff date := least(p_cutoff, make_date(extract(year FROM current_date)::integer - 3, 1, 1));
 BEGIN
-  DELETE FROM public.cell_daily_conditions WHERE date < p_cutoff AND record_kind IN ('stopgap', 'forecast');
+  DELETE FROM public.cell_daily_conditions WHERE date < cutoff AND record_kind IN ('stopgap', 'forecast');
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n;
 END $fn$

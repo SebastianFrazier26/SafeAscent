@@ -6,11 +6,13 @@ from datetime import date, timedelta
 
 import httpx
 import numpy as np
+import pytest
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.pipelines import era5_window, normals, weather_archive
 from app.pipelines.grid import grid_bucket
 from app.pipelines.era5_fill import INCIDENT_START_DEFAULT, SeriesCoverage
+from sqlalchemy import text
 from app.pipelines.normals import BucketPlan, doy_climatology, monthly_normals, normals_due, plan_buckets, run
 from app.pipelines.open_meteo import DAILY_VARS, ArchiveClient, LocationResponse
 from app.pipelines.pro_window import Budget, ProWindow, units_spent
@@ -420,3 +422,134 @@ def test_a_year_that_does_not_match_the_archive_is_refused_and_kept(monkeypatch)
     assert log == [("rejected",)]
     assert (f"{B1}:{TZ}:2021", "archive_not_verified") in quarantined
     assert span == [(date(2020, 1, 1),)]
+
+
+def test_coverage_after_move_starts_spans_after_the_last_moved_year_or_clears_them():
+    from app.pipelines.era5_fill import OldYear, coverage_after_move
+
+    cov = [SeriesCoverage(1, "A", date(2019, 7, 1), date(2026, 9, 23), False),
+           SeriesCoverage(2, "A", date(2015, 1, 1), date(2020, 12, 31), False),
+           SeriesCoverage(3, "A", date(1989, 12, 26), date(2026, 9, 23), True)]
+    years = [OldYear(1, "A", 2019, False), OldYear(1, "A", 2020, True), OldYear(1, "A", 2021, True),
+             OldYear(2, "A", 2015, True), OldYear(2, "A", 2020, True)]
+    assert coverage_after_move(cov, years) == [
+        SeriesCoverage(1, "A", date(2022, 1, 1), date(2026, 9, 23), False),
+        SeriesCoverage(2, "A", None, None, False),
+        cov[2],
+    ]
+
+
+@requires_pg
+def test_prune_stale_conditions_never_reaches_into_the_3_year_window():
+    seed = (f"INSERT INTO cell_daily_conditions (grid_bucket, tz, date, record_kind, is_forecast, source) VALUES "
+            f"({B1}, '{TZ}', '2020-06-01', 'stopgap', false, 'open_meteo_forecast'), "
+            f"({B1}, '{TZ}', '2024-06-01', 'stopgap', false, 'open_meteo_forecast'), "
+            f"({B1}, '{TZ}', '2026-06-01', 'forecast', true, 'open_meteo_forecast');")
+    with migrated_db(seed_sql=seed) as name:
+        url = sa_url(name)
+        async def call() -> list[tuple[object, ...]]:
+            engine = create_async_engine(url)
+            try:
+                async with engine.begin() as conn:
+                    return [tuple(r) for r in (await conn.execute(
+                        text("SELECT internal.prune_stale_conditions('2099-01-01')"))).all()]
+            finally:
+                await engine.dispose()
+
+        deleted = asyncio.run(call())
+        left = asyncio.run(_fetch(url, "SELECT date FROM cell_daily_conditions ORDER BY date"))
+    # A far-future cutoff is clamped to 1 January three years back: only the 2020 row goes.
+    assert deleted == [(1,)]
+    assert left == [(date(2024, 6, 1),), (date(2026, 6, 1),)]
+
+
+@requires_pg
+def test_prune_archived_year_waits_for_a_writer_holding_the_year():
+    seed = _route_series(B1, "2020-01-01", "2026-09-23")
+
+    async def scenario(url: str) -> str:
+        writer, pruner = create_async_engine(url), create_async_engine(url)
+        try:
+            async with writer.connect() as w:
+                await w.execute(text(f"UPDATE cell_daily_conditions SET tmax = tmax WHERE grid_bucket = {B1} "
+                                     "AND date = '2021-03-01'"))
+                async with pruner.connect() as p:
+                    await p.execute(text("SET lock_timeout = '300ms'"))
+                    await weather_archive.derive_from_conditions(p, [(B1, TZ)], 2021, 2021, None)
+                    try:
+                        await p.execute(text(f"SELECT internal.prune_archived_year({B1}, '{TZ}', 2021)"))
+                    except Exception as exc:  # noqa: BLE001
+                        return str(exc)
+                    return "no wait"
+        finally:
+            await writer.dispose()
+            await pruner.dispose()
+
+    with migrated_db(seed_sql=seed) as name:
+        url = sa_url(name)
+        outcome = asyncio.run(scenario(url))
+        left = asyncio.run(_fetch(url, OLD_SQL.format(b=B1)))
+    assert "lock timeout" in outcome
+    assert left[1] == (2021, 365)
+
+
+@requires_pg
+def test_an_unexpected_error_marks_the_archive_prune_run_failed(monkeypatch):
+    from app.pipelines import era5_fill
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr(era5_fill.weather_archive, "derive_from_conditions", boom)
+    with migrated_db(seed_sql=_route_series(B1, "2020-01-01", "2026-09-23")) as name:
+        url = sa_url(name)
+        with pytest.raises(RuntimeError, match="disk on fire"):
+            asyncio.run(_move(url))
+        log = asyncio.run(_fetch(url, "SELECT status, validation_report->>'problems' FROM source_ingest_log "
+                                      "WHERE source = 'era5_archive_prune'"))
+        left = asyncio.run(_fetch(url, OLD_SQL.format(b=B1)))
+    assert log[0][0] == "failed" and "RuntimeError" in log[0][1]
+    assert left[0] == (2020, 366)
+
+
+@requires_pg
+def test_the_dry_run_prices_the_fill_after_the_prune_moves_a_stale_span():
+    # A route series bought 2015-2020 and never since: run moves 2015-2020 to the archive, clears the span, and
+    # the fill buys a fresh 3 years. The dry run must price that, not a forward gap from 2020.
+    from tests.test_era5_window import _clock, _routes_seed, _Recorder
+
+    january, january_day = ProWindow(date(2027, 1, 10)), date(2027, 1, 15)
+    stale = grid_bucket(40.15, -105.25)
+    seed = _routes_seed([40.15]) + _route_series(stale, "2015-01-01", "2020-12-31")
+
+    async def dry(url: str) -> dict[str, object]:
+        engine = create_async_engine(url)
+        try:
+            async with engine.connect() as conn:
+                return await era5_window.topup_dry_run(conn, today=january_day, incident_start=date(2025, 1, 1),
+                                                       batch=50, years_per_chunk=5, window=january, max_units=10_000)
+        finally:
+            await engine.dispose()
+
+    async def register(url: str) -> None:
+        from app.pipelines.localday import register_logged
+
+        engine = create_async_engine(url)
+        try:
+            await register_logged(engine)
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=seed) as name:
+        url = sa_url(name)
+        asyncio.run(register(url))  # as the runbook does: register, then the dry run
+        priced = asyncio.run(dry(url))
+        rec = _Recorder()
+        result = asyncio.run(era5_window.run_window(
+            lambda: create_async_engine(url), rec.client(), window=january, today=january_day,
+            clock=_clock(january_day), max_units=10_000, batch=50, years_per_chunk=5, incident_start=date(2025, 1, 1)))
+        fill_billed = asyncio.run(_fetch(url, "SELECT coalesce(sum(cost_units), 0) FROM source_ingest_log "
+                                              "WHERE source = 'era5_fill'"))
+    assert result["prune"]["archive"]["years_moved"] == 6  # type: ignore[index]
+    assert ("40.1", "2020-10-03", "2020-12-31") not in rec.requests and any(s == "2024-01-01" for _, s, _ in rec.requests)
+    assert priced["fill_units"] == fill_billed[0][0]

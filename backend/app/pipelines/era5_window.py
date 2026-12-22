@@ -169,10 +169,10 @@ async def topup_dry_run(
     window: ProWindow,
     max_units: int,
 ) -> dict[str, object]:
-    """Read-only: the unit cost of `topup` (= run) now. Unregistered points are not counted (run registers
-    them first; `plan` estimates them)."""
+    """Read-only: the unit cost of `topup` (= run) now, with the prune's span changes applied as plan_report
+    does. Unregistered points are not counted (run registers them first; `plan` estimates them)."""
     _check_incident_start(incident_start)
-    coverage = await load_coverage(conn)
+    coverage = era5_fill.coverage_after_move(await load_coverage(conn), await era5_fill.old_years(conn, today=today))
     chunks = plan_fill(coverage, today=today, incident_start=incident_start, batch=batch,
                        years_per_chunk=years_per_chunk, window=window)
     due = await normals.normals_due(conn, today=today)
@@ -200,14 +200,17 @@ async def plan_report(
     years_per_chunk: int,
     window: ProWindow | None,
 ) -> dict[str, object]:
-    """Read-only, so run register first. The prune no longer changes spans (it deletes only stopgap and
-    forecast rows), so the fill planned here is the fill run buys. normals_units is the old upper bound (every
-    due bucket buys its whole window); normals_units_expected counts only the years neither the weather archive
-    nor the stored series will hold once this fill has succeeded."""
+    """Read-only, so run register first. run prunes before planning: stopgap/forecast rows go, and a route
+    series' complete ERA5 years older than 3 years move to the weather archive, which moves its span start (or
+    clears a span with nothing left, so the fill buys its 3 years again). This report applies the same span
+    changes to the coverage (era5_fill.coverage_after_move, assuming every old year verifies), so the fill
+    planned here is the fill run buys. normals_units is the old upper bound (every due bucket buys its whole
+    window); normals_units_expected counts only the years neither the weather archive nor the stored series
+    will hold once this fill has succeeded."""
     _check_incident_start(incident_start)
     if window is not None and window.initial:
         await require_initial_allowed(conn, window)
-    coverage = await load_coverage(conn)
+    coverage = era5_fill.coverage_after_move(await load_coverage(conn), await era5_fill.old_years(conn, today=today))
     chunks, plain = (plan_fill(coverage, today=today, incident_start=incident_start, batch=batch,
                                years_per_chunk=years_per_chunk, window=window, refresh=r) for r in (True, False))
     due = await normals.normals_due(conn, today=today)

@@ -471,6 +471,34 @@ async def old_years(conn: AsyncConnection, *, today: date, history_years: int = 
             for b, tz, y, n in rows]
 
 
+_SPAN_AFTER_MOVE = text(
+    "UPDATE grid_bucket_series SET "
+    "first_era5_date = CASE WHEN last_era5_date >= :start THEN :start END, "
+    "last_era5_date = CASE WHEN last_era5_date >= :start THEN last_era5_date END "
+    "WHERE grid_bucket = :b AND tz = :tz AND first_era5_date < :start"
+)
+
+
+def coverage_after_move(coverage: Sequence[SeriesCoverage], years: Sequence[OldYear]) -> list[SeriesCoverage]:
+    """The spans move_old_years_to_archive leaves, assuming every complete old year verifies: a series that moved
+    years starts on 1 January after the last one, or has no span when nothing is left after it (the fill then buys
+    its 3 years again). Planning and dry runs read coverage before the prune runs, so they apply this."""
+    last_moved: dict[tuple[int, str], int] = {}
+    for y in years:
+        if y.complete:
+            key = (y.grid_bucket, y.tz)
+            last_moved[key] = max(last_moved.get(key, y.year), y.year)
+    out: list[SeriesCoverage] = []
+    for s in coverage:
+        moved = last_moved.get((s.grid_bucket, s.tz))
+        if moved is not None and s.first is not None and s.last is not None and s.first < date(moved + 1, 1, 1):
+            start = date(moved + 1, 1, 1)
+            s = SeriesCoverage(s.grid_bucket, s.tz, start if s.last >= start else None,
+                               s.last if s.last >= start else None, s.incident)
+        out.append(s)
+    return out
+
+
 async def move_old_years_to_archive(
     engine: AsyncEngine, *, today: date, history_years: int = HISTORY_YEARS,
 ) -> dict[str, object]:
@@ -483,42 +511,43 @@ async def move_old_years_to_archive(
     async with engine.connect() as conn:
         years = await old_years(conn, today=today, history_years=history_years)
     report = ValidationReport(ARCHIVE_PRUNE_SOURCE)
-    moved: dict[tuple[int, str], int] = {}
     deleted = refused = partial = 0
     async with engine.begin() as conn:
         run_id = await start_run(conn, source=ARCHIVE_PRUNE_SOURCE, window_start=None, window_end=None,
                                  content_sha256=None)
-    for y in years:
-        report.rows_in += 1
-        if not y.complete:
-            partial += 1
-            continue
-        try:
-            async with engine.begin() as conn:
-                await weather_archive.derive_from_conditions(conn, [(y.grid_bucket, y.tz)], y.year, y.year, run_id)
-                n = (await conn.execute(text("SELECT internal.prune_archived_year(:b, :tz, :y)"),
-                                        {"b": y.grid_bucket, "tz": y.tz, "y": y.year})).scalar_one()
-        except DBAPIError as exc:
-            if "prune_archived_year" not in str(exc.orig):
-                raise
-            refused += 1
-            report.quarantine(f"{y.grid_bucket}:{y.tz}:{y.year}", "archive_not_verified")
-            continue
-        report.accept()
-        deleted += int(n)
-        moved[(y.grid_bucket, y.tz)] = max(moved.get((y.grid_bucket, y.tz), y.year), y.year)
-    async with engine.begin() as conn:
-        for (b, tz), last_moved in moved.items():
-            start = date(last_moved + 1, 1, 1)
-            await conn.execute(text(
-                "UPDATE grid_bucket_series SET "
-                "first_era5_date = CASE WHEN last_era5_date >= :start THEN :start END, "
-                "last_era5_date = CASE WHEN last_era5_date >= :start THEN last_era5_date END "
-                "WHERE grid_bucket = :b AND tz = :tz AND first_era5_date < :start"
-            ), {"b": b, "tz": tz, "start": start})
-        await write_quarantine(conn, run_id, report)
-        await finish_run(conn, run_id, status="rejected" if refused else "ok", report=report, rows_upserted=deleted,
-                         problems=[f"{refused} series-years not verified in the archive; kept"] if refused else None)
+    try:
+        for y in years:
+            report.rows_in += 1
+            if not y.complete:
+                partial += 1
+                continue
+            try:
+                async with engine.begin() as conn:
+                    await weather_archive.derive_from_conditions(conn, [(y.grid_bucket, y.tz)], y.year, y.year, run_id)
+                    n = (await conn.execute(text("SELECT internal.prune_archived_year(:b, :tz, :y)"),
+                                            {"b": y.grid_bucket, "tz": y.tz, "y": y.year})).scalar_one()
+                    # In the delete's transaction, so a span never claims days that are gone.
+                    await conn.execute(_SPAN_AFTER_MOVE, {"b": y.grid_bucket, "tz": y.tz,
+                                                          "start": date(y.year + 1, 1, 1)})
+            except DBAPIError as exc:
+                if "prune_archived_year" not in str(exc.orig):
+                    raise
+                refused += 1
+                report.quarantine(f"{y.grid_bucket}:{y.tz}:{y.year}", "archive_not_verified")
+                continue
+            report.accept()
+            deleted += int(n)
+        async with engine.begin() as conn:
+            await write_quarantine(conn, run_id, report)
+            await finish_run(conn, run_id, status="rejected" if refused else "ok", report=report, rows_upserted=deleted,
+                             problems=[f"{refused} series-years not verified in the archive; kept"] if refused else None)
+    except Exception as exc:
+        # The run row must not stay 'running': rows already moved are committed, and the log says how far it got.
+        async with engine.begin() as conn:
+            await write_quarantine(conn, run_id, report)
+            await finish_run(conn, run_id, status="failed", report=report, rows_upserted=deleted,
+                             problems=[f"unexpected error: {type(exc).__name__}"])
+        raise
     return {"years_moved": report.accepted, "rows_deleted": deleted, "years_refused": refused,
             "partial_years_kept": partial}
 

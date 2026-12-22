@@ -52,7 +52,13 @@ non-incident ERA5 rows older than 3 years.
   six arrays); otherwise it raises, the transaction rolls back and the year stays (quarantined
   `archive_not_verified`, run `rejected`, window exit status 1). A partial year is never deleted. A series that
   lost its head starts at its first kept year; one with nothing left in the window is reset and the fill buys its
-  3 years again. Incident series are never moved. Rerun: nothing left to move, nothing rewritten.
+  3 years again; the span change commits with the delete. `prune_archived_year` locks the year's rows (and the
+  archive row) FOR UPDATE before it compares, so nothing changes between the check and the delete;
+  `prune_stale_conditions` clamps its cutoff to 1 January three years back, so no cutoff reaches the readers'
+  window. An unexpected error marks the `era5_archive_prune` run `failed` (years already moved stay committed) and
+  re-raises. `plan`/`topup --dry-run` apply the same span changes (`coverage_after_move`), so a stale route span
+  is priced as the fresh 3 years the fill will buy. Incident series are never moved. Rerun: nothing left to move,
+  nothing rewritten.
 - **Readers of old ERA5 years (checked 2026-12-22): kept the 3-year window, no reader reads the archive.**
   `accident_conditions` and the conditions model (`conditions_store` CASES/DAYS, on `feat/daily-scores`) read
   incident series, which are never moved. The exposure seasons (`exposure_components.season_window`) read
