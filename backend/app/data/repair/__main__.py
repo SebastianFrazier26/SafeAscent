@@ -38,6 +38,7 @@ STEPS: dict[str, Step] = {
     "r4-review-import": activity.run_r4_review_import,
     "r5": dedupe.run_r5,
     "r5-import": dedupe.run_r5_import,
+    "r5-same-day-export": dedupe.run_r5_same_day_export,
     "r12": experience.run_r12,
     "r12-golden-export": experience.run_r12_golden_export,
     "r7": area_weekly.run_r7,
