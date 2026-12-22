@@ -11,6 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, text, or_, and_, not_
 import logging
+import asyncio
 import calendar
 import math
 
@@ -687,7 +688,7 @@ async def get_mp_route(
     lon = route.longitude or loc_lon
     if lat and lon:
         from app.services.elevation_service import fetch_elevation
-        elevation = fetch_elevation(lat, lon)
+        elevation = await run_in_threadpool(fetch_elevation, lat, lon)
         route_data.elevation_meters = elevation
         # Also ensure lat/lon are set in response
         route_data.latitude = lat
@@ -751,7 +752,7 @@ async def get_route_forecast(
     # Fetch elevation for the route location
     elevation_meters = None
     if route.latitude and route.longitude:
-        elevation_meters = fetch_elevation(route.latitude, route.longitude)
+        elevation_meters = await run_in_threadpool(fetch_elevation, route.latitude, route.longitude)
 
     forecast_days = []
     days = [start_date + timedelta(days=i) for i in range(7)]
@@ -760,15 +761,18 @@ async def get_route_forecast(
     month_scores = {m: await model_scores.get_score(db, mp_route_id, m)
                     for m in sorted({model_scores.stored_row_month(d) for d in days})}
 
-    for target_date in days:
+    # The seven days' fetches run side by side in the threadpool; a failed day stays that day's error.
+    weathers = await asyncio.gather(
+        *(run_in_threadpool(fetch_current_weather_pattern, latitude=route.latitude, longitude=route.longitude,
+                            target_date=d) for d in days),
+        return_exceptions=True,
+    )
+
+    for target_date, weather in zip(days, weathers):
         stored = month_scores[model_scores.stored_row_month(target_date)]
         try:
-            # Fetch weather for this date
-            weather = fetch_current_weather_pattern(
-                latitude=route.latitude,
-                longitude=route.longitude,
-                target_date=target_date
-            )
+            if isinstance(weather, BaseException):
+                raise weather
 
             # Extract weather details (last day of pattern is target date)
             if weather and len(weather.temperature) > 0:
@@ -844,6 +848,57 @@ async def get_route_forecast(
     }
 
 
+# Day 0 of the accident's stored series: its own local day, joined on (cell, crag tz, date) by the
+# view. An accident the view does not cover (untrusted point, no known day, before 1990) has none.
+ACCIDENT_WEATHER_SQL = text("""
+    SELECT accident_id, tmax, tmin, precip_mm, wind_max_ms
+    FROM accident_conditions
+    WHERE day_offset = 0 AND accident_id = ANY(CAST(:ids AS bigint[]))
+""")
+
+
+async def _stored_accident_weather(db: AsyncSession, accident_ids: list[int]) -> dict[int, tuple]:
+    if not accident_ids:
+        return {}
+    rows = (await db.execute(ACCIDENT_WEATHER_SQL, {"ids": [int(i) for i in accident_ids]})).fetchall()
+    return {int(r.accident_id): (r.tmax, r.tmin, r.precip_mm, r.wind_max_ms) for r in rows}
+
+
+def _accident_weather(stored: Optional[tuple]) -> Optional[dict]:
+    if stored is None:
+        return None
+    tmax, tmin, precip, wind = (None if v is None else float(v) for v in stored)
+    if tmax is None and tmin is None and precip is None and wind is None:
+        return None
+    # The (tmax + tmin) / 2 daily mean, as climatological normals define it; the table holds no tmean.
+    temp_avg = (tmax + tmin) / 2 if tmax is not None and tmin is not None else None
+
+    conditions = []
+    if temp_avg is not None:
+        if temp_avg < -10:
+            conditions.append("Extreme Cold")
+        elif temp_avg < 0:
+            conditions.append("Freezing")
+        elif temp_avg < 10:
+            conditions.append("Cold")
+    if precip is not None and precip > 10:
+        conditions.append("Heavy Precip")
+    elif precip is not None and precip > 2:
+        conditions.append("Rain/Snow")
+    if wind is not None and wind > 15:
+        conditions.append("High Winds")
+    elif wind is not None and wind > 10:
+        conditions.append("Windy")
+
+    return {
+        "temp": f"{round(tmin) if tmin is not None else '?'}-{round(tmax) if tmax is not None else '?'}°C",
+        "temp_avg": round(temp_avg, 1) if temp_avg is not None else None,
+        "wind_speed": round(wind, 1) if wind is not None else None,
+        "precipitation": round(precip, 1) if precip is not None else None,
+        "conditions": ", ".join(conditions) if conditions else "Moderate",
+    }
+
+
 @router.get("/mp-routes/{mp_route_id}/accidents")
 async def get_route_accidents(
     mp_route_id: int,
@@ -860,14 +915,12 @@ async def get_route_accidents(
     - distance_km / impact_score: null when either the accident or the route has no
       coordinates (never a guessed distance)
     - same_route: True only when accidents.mp_route_id is this route
-    - weather: historical conditions on the accident date, when available
+    - weather: the stored conditions (cell_daily_conditions, through accident_conditions) for the
+      accident's local day; null when none are stored. Never fetched from Open-Meteo here.
     - nearby_search: False when the route has no coordinates, so only linked rows could
       be listed; an empty list then means "not searched", not "no accidents nearby"
     - total_accidents: all matching rows, not capped by limit
     """
-    import requests
-    import math
-
     # Fetch route with location coordinates
     route = await get_route_with_location_coords(db, mp_route_id)
 
@@ -927,6 +980,7 @@ async def get_route_accidents(
     )
     accidents = accidents_result.fetchall()
     total_accidents = int(accidents[0].total_count) if accidents else 0
+    weather_by_id = await _stored_accident_weather(db, [a.accident_id for a in accidents])
 
     # Format accident data with weather and relevance scoring
     accidents_data = []
@@ -946,72 +1000,7 @@ async def get_route_accidents(
         # (e.g. "X" vs "X Direct") as this route.
         same_route = acc_mp_route_id is not None and int(acc_mp_route_id) == mp_route_id
 
-        # Fetch historical weather for accident date
-        weather_data = None
-        if acc_date and acc_lat and acc_lon:
-            try:
-                params = {
-                    "latitude": acc_lat,
-                    "longitude": acc_lon,
-                    "start_date": acc_date.isoformat(),
-                    "end_date": acc_date.isoformat(),
-                    "daily": [
-                        "temperature_2m_mean",
-                        "temperature_2m_min",
-                        "temperature_2m_max",
-                        "precipitation_sum",
-                        "wind_speed_10m_max",
-                    ],
-                    "temperature_unit": "celsius",
-                    "wind_speed_unit": "ms",
-                    "precipitation_unit": "mm",
-                }
-
-                response = requests.get(
-                    "https://archive-api.open-meteo.com/v1/archive",
-                    params=params,
-                    timeout=5
-                )
-
-                if response.status_code == 200:
-                    data = response.json()
-                    daily = data.get("daily", {})
-
-                    if daily and len(daily.get("temperature_2m_mean", [])) > 0:
-                        temp_avg = daily["temperature_2m_mean"][0]
-                        temp_min = daily["temperature_2m_min"][0]
-                        temp_max = daily["temperature_2m_max"][0]
-                        precip = daily["precipitation_sum"][0]
-                        wind = daily["wind_speed_10m_max"][0]
-
-                        conditions = []
-                        if temp_avg is not None:
-                            if temp_avg < -10:
-                                conditions.append("Extreme Cold")
-                            elif temp_avg < 0:
-                                conditions.append("Freezing")
-                            elif temp_avg < 10:
-                                conditions.append("Cold")
-
-                        if precip and precip > 10:
-                            conditions.append("Heavy Precip")
-                        elif precip and precip > 2:
-                            conditions.append("Rain/Snow")
-
-                        if wind and wind > 15:
-                            conditions.append("High Winds")
-                        elif wind and wind > 10:
-                            conditions.append("Windy")
-
-                        weather_data = {
-                            "temp": f"{round(temp_min) if temp_min else '?'}-{round(temp_max) if temp_max else '?'}°C",
-                            "temp_avg": round(temp_avg, 1) if temp_avg else None,
-                            "wind_speed": round(wind, 1) if wind else None,
-                            "precipitation": round(precip, 1) if precip else None,
-                            "conditions": ", ".join(conditions) if conditions else "Moderate",
-                        }
-            except Exception as e:
-                logger.warning(f"Failed to fetch weather for accident {accident_id}: {e}")
+        weather_data = _accident_weather(weather_by_id.get(accident_id))
 
         accidents_data.append({
             "accident_id": accident_id,
@@ -1178,7 +1167,7 @@ async def get_time_of_day_analysis(
         if OPEN_METEO_API_KEY:
             params["apikey"] = OPEN_METEO_API_KEY
 
-        response = requests.get(WEATHER_API_URL, params=params, timeout=10)
+        response = await run_in_threadpool(requests.get, WEATHER_API_URL, params=params, timeout=10)
         response.raise_for_status()
         hourly = response.json()["hourly"]
     except Exception as e:
@@ -1306,7 +1295,8 @@ async def _weather_volatility(route, mp_route_id: int, reference_date: date) -> 
         )
 
         if weather_stats and weather_stats.get("monthly_volatility"):
-            current_weather = fetch_current_weather_pattern(
+            current_weather = await run_in_threadpool(
+                fetch_current_weather_pattern,
                 latitude=route.latitude,
                 longitude=route.longitude,
                 target_date=reference_date,

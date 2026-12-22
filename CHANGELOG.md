@@ -13,6 +13,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `GZipMiddleware` (level 6, responses of 1 KB or more) on every response; one that already carries `Content-Encoding` passes through.
 - `model_scores.stored_row_month(date)` is now the only place a date picks its stored row (every endpoint goes through it), so daily rows replace one function.
 - Measured on synthetic local data (117,858 rock routes, emulated PostGIS container): `map-with-safety` 57.6 MB, 6.8-12.9 s, not compressed before; 3.0 MB gzipped after (still ~9 s to build). Compact: 25.3 MB raw / 2.1 MB gzipped; 6.3 s on a cold build, 2-13 ms from the cache; 304 revalidation 2 ms.
+### API: no request blocks the event loop on an outbound call - 2026-12-21
+
+- `/mp-routes/{id}/accidents` no longer calls the Open-Meteo archive at request time (up to 50 sequential calls, each blocking every other request; it also broke the rule that the app reads historical weather only from our own database). Each accident's weather is now its stored local day from `accident_conditions` (day 0), in one query for the whole list. An accident the view does not cover (untrusted point, no known day, before 1990, no `tz`, or no stored row) has `weather: null`, never fetched. `temp_avg` is (tmax + tmin) / 2, since the table holds no daily mean; a 0 °C reading now shows as 0, not `?`.
+- The remaining outbound calls (forecast weather and elevation, route-detail elevation, time-of-day hourly weather, weather-volatility archive and current pattern) run in the threadpool. The forecast's seven daily fetches run side by side; a failed day is still that day's `Forecast unavailable` entry.
+- `WEB_CONCURRENCY` sets uvicorn's worker processes on `backend` (documented in `DEPLOYMENT.md`; unset stays 1).
+- Still open: weather volatility and the forecast still call Open-Meteo live (forecast is legitimately live; volatility's multi-year archive read should move to `cell_climatology`/normals, a separate change).
 
 ### R5 rule r5-v4: same-day park-service records with no story merge automatically - 2026-12-21
 
