@@ -7,8 +7,8 @@ needs no log lookup: the next run recomputes the gaps from the span, so a unit i
 bought twice for the same day. Replacing stopgap rows is just the forward gap.
 
 Whether a series is an incident series is recomputed from the accidents every run: a series
-whose incident point moved away is an ordinary series again: its bought history is kept (never deleted,
-owner ruling 2026-12-22) and never back-filled further.
+whose incident point moved away is an ordinary series again: its years before the 3-year window move to the
+weather archive (owner ruling 2026-12-22), and it is never back-filled.
 """
 
 from __future__ import annotations
@@ -21,8 +21,10 @@ from datetime import date, timedelta
 from typing import Literal
 
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from app.pipelines import weather_archive
 from app.pipelines.cell_conditions import DayRow, day_rows, upsert_rows
 from app.pipelines.grid import bucket_center, grid_bucket_sql
 from app.pipelines.ingest_log import RunStatus, finish_run, last_ok_rows_in, sha256_rows, start_run, write_quarantine
@@ -420,9 +422,8 @@ class PruneRefused(Exception):
 async def prune(conn: AsyncConnection, *, today: date, history_years: int = HISTORY_YEARS) -> tuple[int, int]:
     """Delete stopgap and forecast rows older than the 3-year window; return (incident series kept, rows deleted).
 
-    ERA5 rows are never deleted (owner ruling 2026-12-22: nothing bought is deleted), so spans are left as they
-    are: a non-incident series keeps whatever history it was bought, and a stale one continues forward from its
-    span's end, buying years the normals window would otherwise buy. Only the short-lived Forecast-API rows go.
+    ERA5 rows are not deleted here: move_old_years_to_archive moves a non-incident series' old complete years
+    into the weather archive and deletes them only once verified there (owner ruling 2026-12-22).
 
     The incident guard stays: an empty set or one that shrank sharply since the last successful prune (a broken
     view, a lost tz backfill) points at broken inputs the window should not buy against, so refuse instead, before
@@ -436,10 +437,86 @@ async def prune(conn: AsyncConnection, *, today: date, history_years: int = HIST
         raise PruneRefused("no incident series found; refusing to prune", kept)
     if previous and kept < (1 - MAX_INCIDENT_DROP) * previous:
         raise PruneRefused(f"incident series dropped from {previous} to {kept}; refusing to prune", kept)
-    deleted = (await conn.execute(text(
-        "DELETE FROM cell_daily_conditions WHERE date < :cutoff AND record_kind IN ('stopgap', 'forecast')"
-    ), {"cutoff": cutoff})).rowcount
+    # ingest has no DELETE on cell_daily_conditions (0021): the function deletes only stopgap and forecast rows.
+    deleted = (await conn.execute(text("SELECT internal.prune_stale_conditions(:cutoff)"), {"cutoff": cutoff})).scalar_one()
     return kept, int(deleted)
+
+
+ARCHIVE_PRUNE_SOURCE = "era5_archive_prune"
+
+
+@dataclass(frozen=True)
+class OldYear:
+    grid_bucket: int
+    tz: str
+    year: int
+    complete: bool
+
+
+async def old_years(conn: AsyncConnection, *, today: date, history_years: int = HISTORY_YEARS) -> list[OldYear]:
+    """Each non-incident series' ERA5 years before the 3-year window, and whether the series holds the year whole.
+    Incident series are never moved: accident_conditions and the conditions model read them in place."""
+    inc = _incident_keys_sql()
+    rows = (await conn.execute(text(
+        f"WITH inc AS ({inc}) SELECT c.grid_bucket, c.tz, extract(year FROM c.date)::int AS y, count(*) "
+        "FROM cell_daily_conditions c WHERE c.record_kind = 'era5' AND c.date < :cutoff "
+        "AND NOT EXISTS (SELECT 1 FROM inc WHERE inc.grid_bucket = c.grid_bucket AND inc.tz = c.tz) "
+        "GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
+    ), {"cutoff": history_start(today, history_years)})).all()
+    return [OldYear(int(b), str(tz), int(y), int(n) == (date(int(y) + 1, 1, 1) - date(int(y), 1, 1)).days)
+            for b, tz, y, n in rows]
+
+
+async def move_old_years_to_archive(
+    engine: AsyncEngine, *, today: date, history_years: int = HISTORY_YEARS,
+) -> dict[str, object]:
+    """Owner ruling 2026-12-22: a non-incident series' complete ERA5 years older than the 3-year window move into
+    internal.weather_archive, then leave cell_daily_conditions. One transaction per series-year: copy the year
+    into the archive, then internal.prune_archived_year deletes it only if the archive row holds every day with
+    identical values, and raises (rolling the copy back too) otherwise. A partial year is never deleted (it
+    cannot be archived whole). A series whose span lost its head starts at the first kept year; one with nothing
+    left in the window is reset, as the old prune did, and the fill buys its 3 years again."""
+    async with engine.connect() as conn:
+        years = await old_years(conn, today=today, history_years=history_years)
+    report = ValidationReport(ARCHIVE_PRUNE_SOURCE)
+    moved: dict[tuple[int, str], int] = {}
+    deleted = refused = partial = 0
+    async with engine.begin() as conn:
+        run_id = await start_run(conn, source=ARCHIVE_PRUNE_SOURCE, window_start=None, window_end=None,
+                                 content_sha256=None)
+    for y in years:
+        report.rows_in += 1
+        if not y.complete:
+            partial += 1
+            continue
+        try:
+            async with engine.begin() as conn:
+                await weather_archive.derive_from_conditions(conn, [(y.grid_bucket, y.tz)], y.year, y.year, run_id)
+                n = (await conn.execute(text("SELECT internal.prune_archived_year(:b, :tz, :y)"),
+                                        {"b": y.grid_bucket, "tz": y.tz, "y": y.year})).scalar_one()
+        except DBAPIError as exc:
+            if "prune_archived_year" not in str(exc.orig):
+                raise
+            refused += 1
+            report.quarantine(f"{y.grid_bucket}:{y.tz}:{y.year}", "archive_not_verified")
+            continue
+        report.accept()
+        deleted += int(n)
+        moved[(y.grid_bucket, y.tz)] = max(moved.get((y.grid_bucket, y.tz), y.year), y.year)
+    async with engine.begin() as conn:
+        for (b, tz), last_moved in moved.items():
+            start = date(last_moved + 1, 1, 1)
+            await conn.execute(text(
+                "UPDATE grid_bucket_series SET "
+                "first_era5_date = CASE WHEN last_era5_date >= :start THEN :start END, "
+                "last_era5_date = CASE WHEN last_era5_date >= :start THEN last_era5_date END "
+                "WHERE grid_bucket = :b AND tz = :tz AND first_era5_date < :start"
+            ), {"b": b, "tz": tz, "start": start})
+        await write_quarantine(conn, run_id, report)
+        await finish_run(conn, run_id, status="rejected" if refused else "ok", report=report, rows_upserted=deleted,
+                         problems=[f"{refused} series-years not verified in the archive; kept"] if refused else None)
+    return {"years_moved": report.accepted, "rows_deleted": deleted, "years_refused": refused,
+            "partial_years_kept": partial}
 
 
 async def log_prune(conn: AsyncConnection, *, status: RunStatus, kept: int, deleted: int, problem: str | None) -> None:

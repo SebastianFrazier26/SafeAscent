@@ -160,7 +160,7 @@ INSERT INTO ingest_privs VALUES
   ('internal.duplicate_decisions', 'UPDATE'),
   -- Plan 3 (0007): conditions (DELETE for the stopgap/forecast prune), series registry, normals, read views.
   ('public.cell_daily_conditions', 'SELECT'), ('public.cell_daily_conditions', 'INSERT'),
-  ('public.cell_daily_conditions', 'UPDATE'), ('public.cell_daily_conditions', 'DELETE'),
+  ('public.cell_daily_conditions', 'UPDATE'),
   ('public.grid_bucket_series', 'SELECT'), ('public.grid_bucket_series', 'INSERT'),
   ('public.grid_bucket_series', 'UPDATE'),
   ('public.cell_normals_status', 'SELECT'), ('public.cell_normals_status', 'INSERT'),
@@ -209,6 +209,9 @@ INSERT INTO ingest_privs VALUES
   ('public.supplemental_areas', 'UPDATE'),
   ('public.supplemental_routes', 'SELECT'), ('public.supplemental_routes', 'INSERT'),
   ('public.supplemental_routes', 'UPDATE');
+-- Until 0021 the 3-year prune deletes directly; from 0021 only through 0021's functions (owner ruling 2026-12-22).
+INSERT INTO ingest_privs
+SELECT 'public.cell_daily_conditions', 'DELETE' WHERE NOT (SELECT active FROM blocks WHERE rev = '0021');
 -- Plan 3 reads the 0006 clean views. R7: area_weekly_weather SELECT is table-level; UPDATE is
 -- column-level (longitude only), checked below.
 INSERT INTO ingest_privs
@@ -424,6 +427,24 @@ SELECT 'r10_unresolved keep-decisions trigger exists and is enabled',
                WHERE n.nspname = 'internal' AND c.relname = 'r10_unresolved'
                AND t.tgname = 'r10_unresolved_keep_decisions' AND t.tgenabled = 'O' AND NOT t.tgisinternal)
 FROM blocks WHERE rev = '0010' AND present;
+
+-- 0021's prune functions: ingest alone may run them, never PUBLIC (a default EXECUTE grant would let any role
+-- delete through them); they run as their owner, migrator. Looked up in the catalog by name, not to_regprocedure,
+-- which needs USAGE on internal.
+CREATE TEMP TABLE prune_fns AS
+SELECT p.oid, p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS sig, p.prosecdef, p.proowner,
+       p.proacl
+FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'internal' AND p.proname IN ('prune_archived_year', 'prune_stale_conditions');
+INSERT INTO role_checks
+SELECT 'prune function ' || sig || ' is SECURITY DEFINER, owned by migrator, executable by ingest only',
+       prosecdef AND pg_get_userbyid(proowner) = 'migrator' AND has_function_privilege('ingest', oid, 'EXECUTE')
+       AND NOT EXISTS (SELECT 1 FROM aclexplode(coalesce(proacl, acldefault('f', proowner))) a
+                       WHERE a.privilege_type = 'EXECUTE' AND a.grantee NOT IN (proowner, to_regrole('ingest')))
+FROM prune_fns WHERE (SELECT active FROM blocks WHERE rev = '0021');
+INSERT INTO role_checks
+SELECT 'block 0021 prune functions exist', (SELECT count(*) FROM prune_fns) = 2
+WHERE (SELECT active FROM blocks WHERE rev = '0021');
 
 SELECT check_name, ok FROM role_checks ORDER BY ok, check_name;
 

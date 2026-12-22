@@ -44,11 +44,25 @@ non-incident ERA5 rows older than 3 years.
   years the planned fill completes counted as free (`normals_after_fill`); `fits_max_units` compares spend so far
   plus that total with `--max-units`. `plan` also reports `normals_units_expected` and `normals_years_to_buy` next
   to the old upper bound `normals_units`.
-- **Prune (`era5_fill.prune`).** Deletes only `stopgap` and `forecast` rows older than the 3-year window. ERA5 rows
-  and spans are never touched: a stale non-incident span continues forward from its end (years the normals would buy
-  anyway). The incident-set guard stays.
+- **Prune (owner-approved 2026-12-22: move into the archive).** `era5_fill.prune` deletes stopgap and forecast rows
+  older than the 3-year window (through `internal.prune_stale_conditions`). `era5_fill.move_old_years_to_archive`,
+  run by the window right after it, takes each non-incident series' ERA5 years before the window: a year the
+  series holds whole is copied into the archive and, in the same transaction, `internal.prune_archived_year`
+  deletes its rows only if the archive row holds every day with identical values (`IS NOT DISTINCT FROM` on all
+  six arrays); otherwise it raises, the transaction rolls back and the year stays (quarantined
+  `archive_not_verified`, run `rejected`, window exit status 1). A partial year is never deleted. A series that
+  lost its head starts at its first kept year; one with nothing left in the window is reset and the fill buys its
+  3 years again. Incident series are never moved. Rerun: nothing left to move, nothing rewritten.
+- **Readers of old ERA5 years (checked 2026-12-22): kept the 3-year window, no reader reads the archive.**
+  `accident_conditions` and the conditions model (`conditions_store` CASES/DAYS, on `feat/daily-scores`) read
+  incident series, which are never moved. The exposure seasons (`exposure_components.season_window`) read
+  `SEASON_YEARS` (3) whole years ending last 31 December, inside the window the prune keeps, and the moved series'
+  span starts exactly at the window. The nightly scorer reads recent forecast/stopgap days. Training reads the
+  normals and climatology, which come from the archive.
 - **Grants.** `ingest`: SELECT, INSERT, UPDATE on the archive (no DELETE, no TRUNCATE; block `0021` in
-  `grants_phase2.sql`/`verify_roles_phase2.sql`). `trainer`: SELECT (`grants_phase3.sql`, once the table exists).
+  `grants_phase2.sql`/`verify_roles_phase2.sql`). From `0021`, no DELETE on `cell_daily_conditions` either: EXECUTE
+  on the two SECURITY DEFINER functions (owned by migrator, PUBLIC revoked) is its only delete path, and
+  `prune_archived_year` also refuses any year inside the 3-year window of the database's own date. `trainer`: SELECT (`grants_phase3.sql`, once the table exists).
   `analyst`: SELECT through the schema-wide grant. `app`: nothing in `internal`. `scorer` (daily scores, not on
   `main` yet): no USAGE on `internal` (`verify_roles_daily.sql`), and `grants_phase3.sql` revokes anything on the
   archive where the role exists; `verify_roles_phase3.sql` fails if it holds any privilege there.
@@ -66,8 +80,8 @@ schema `internal` and `0007`'s tables, so the weather run does not wait for Stag
 - Archive: 6,740 bytes/row (table, TOAST and primary key), measured on PG16 with realistic synthetic values
   (temperatures to 0.1 C, 70% dry days, 85% snow-free days). Full run: 4,100 due buckets x 10 years = 41,000 rows,
   about **276 MB**; each yearly top-up adds about 4,114 rows, **~28 MB/year**.
-- `cell_daily_conditions` no longer sheds ERA5 rows: 189 bytes/row measured, about **284 MB/year** for 4,114
-  series. This is the larger cost of "nothing bought is deleted"; see "Open" below.
+- `cell_daily_conditions` (189 bytes/row) keeps about 3 years per route series plus the incident series' history;
+  older route years move to the archive at about 1/10 of the size.
 - Production's logical size today: 3.9 GB.
 
 ## Unit cost (read on Neon branch `archive-rehearsal`, reset from production 2026-12-22, free reads)
@@ -81,9 +95,5 @@ schema `internal` and `0007`'s tables, so the weather run does not wait for Stag
 
 ## Open (owner)
 
-- Keeping ERA5 rows in `cell_daily_conditions` duplicates what the archive holds at about 10x the size. An
-  alternative that still deletes nothing bought: the prune moves a non-incident series' complete years older than
-  3 years into the archive, then deletes the conditions rows. Not built; the coordinator's 2026-12-22 instruction was
-  to stop pruning ERA5 rows.
 - A bought year's last months may be ERA5T (preliminary) when bought in January; the archive keeps them unless the
   stored series later holds the year whole, in which case the derived copy replaces them. Unchanged from before.

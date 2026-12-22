@@ -41,10 +41,68 @@ def upgrade() -> None:
         sa.CheckConstraint(DAYS_CHECK, name="weather_archive_days_check"),
         schema="internal",
     )
+    op.execute(PRUNE_ARCHIVED_YEAR)
+    op.execute(PRUNE_STALE_CONDITIONS)
+    for fn in FUNCTIONS:
+        op.execute(f"REVOKE ALL ON FUNCTION {fn} FROM PUBLIC")
+
+
+# Owner ruling 2026-12-22: the prune moves a non-incident series' complete ERA5 years older than the 3-year window into
+# the archive and only then deletes them. ingest holds no DELETE on cell_daily_conditions from 0021 on: every delete
+# goes through these two functions, and the first deletes an ERA5 year only when the archive row holds every one of
+# its days with identical values, in the caller's transaction. SECURITY DEFINER (owned by migrator) rather than a
+# grant, because a grant cannot say "only ERA5 rows already archived". The year guard keeps the readers' window
+# (exposure seasons, Jan 1 of year-3 onward) out of reach whatever the caller passes.
+_VERIFY_COLS = ", ".join(f"a.{c}" for c in ARRAYS)
+_AGG_COLS = ", ".join(f"array_agg(c.{c} ORDER BY c.date)" for c in ARRAYS)
+PRUNE_ARCHIVED_YEAR = f"""
+CREATE FUNCTION internal.prune_archived_year(p_bucket integer, p_tz text, p_year integer) RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+DECLARE
+  y0 date := make_date(p_year, 1, 1);
+  y1 date := make_date(p_year + 1, 1, 1);
+  n integer;
+  same boolean;
+BEGIN
+  IF p_year >= extract(year FROM current_date)::integer - 3 THEN
+    RAISE EXCEPTION 'prune_archived_year: % is inside the 3-year window', p_year USING ERRCODE = 'check_violation';
+  END IF;
+  SELECT count(*) INTO n FROM public.cell_daily_conditions c
+  WHERE c.grid_bucket = p_bucket AND c.tz = p_tz AND c.record_kind = 'era5' AND c.date >= y0 AND c.date < y1;
+  IF n <> y1 - y0 THEN
+    RAISE EXCEPTION 'prune_archived_year: % % % holds % of % ERA5 days', p_bucket, p_tz, p_year, n, y1 - y0
+      USING ERRCODE = 'check_violation';
+  END IF;
+  SELECT ({_VERIFY_COLS}) IS NOT DISTINCT FROM (SELECT ({_AGG_COLS}) FROM public.cell_daily_conditions c
+          WHERE c.grid_bucket = p_bucket AND c.tz = p_tz AND c.record_kind = 'era5' AND c.date >= y0 AND c.date < y1)
+  INTO same FROM internal.weather_archive a WHERE a.grid_bucket = p_bucket AND a.tz = p_tz AND a.year = p_year;
+  IF same IS NOT TRUE THEN
+    RAISE EXCEPTION 'prune_archived_year: % % % is not verified in the archive', p_bucket, p_tz, p_year
+      USING ERRCODE = 'check_violation';
+  END IF;
+  DELETE FROM public.cell_daily_conditions c
+  WHERE c.grid_bucket = p_bucket AND c.tz = p_tz AND c.record_kind = 'era5' AND c.date >= y0 AND c.date < y1;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $fn$
+"""
+PRUNE_STALE_CONDITIONS = """
+CREATE FUNCTION internal.prune_stale_conditions(p_cutoff date) RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+DECLARE n integer;
+BEGIN
+  DELETE FROM public.cell_daily_conditions WHERE date < p_cutoff AND record_kind IN ('stopgap', 'forecast');
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $fn$
+"""
+FUNCTIONS = ("internal.prune_archived_year(integer, text, integer)", "internal.prune_stale_conditions(date)")
 
 
 def downgrade() -> None:
     n = op.get_bind().exec_driver_sql("SELECT count(*) FROM internal.weather_archive").scalar_one()
     if n:
         raise RuntimeError(f"refusing to downgrade 0021: internal.weather_archive has {n} rows (paid ERA5 data)")
+    for fn in FUNCTIONS:
+        op.execute(f"DROP FUNCTION {fn}")
     op.drop_table("weather_archive", schema="internal")

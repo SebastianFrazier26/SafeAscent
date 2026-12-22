@@ -144,8 +144,8 @@ GRANT UPDATE (mp_route_id) ON public.accidents TO ingest;
 -- at 0007, so their grants on the older accidents, area_weekly_weather and the id sequence wait for
 -- 0007 too, never earlier.
 \if :at_0007
--- DELETE on cell_daily_conditions is only for the prune of stopgap and forecast rows older than 3
--- years (era5_window; ERA5 rows are never deleted, owner ruling 2026-12-22); the registry and normals are upserted, never deleted. app and analyst
+-- DELETE on cell_daily_conditions is only for the 3-year prune (era5_window), and only until 0021: from
+-- 0021 block 0021 revokes it and the prune deletes through 0021's two functions; the registry and normals are upserted, never deleted. app and analyst
 -- read the new tables and view through migrator's default privileges; trainer gets nothing.
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.cell_daily_conditions TO ingest;
 GRANT SELECT, INSERT, UPDATE ON public.grid_bucket_series, public.cell_normals_status,
@@ -265,6 +265,12 @@ GRANT SELECT, INSERT, UPDATE ON public.supplemental_areas, public.supplemental_r
 \if :at_0021
 REVOKE DELETE, TRUNCATE ON internal.weather_archive FROM ingest;
 GRANT SELECT, INSERT, UPDATE ON internal.weather_archive TO ingest;
+-- Owner ruling 2026-12-22: old ERA5 years leave cell_daily_conditions only once verified in the archive. No
+-- table DELETE: internal.prune_archived_year deletes one verified year, internal.prune_stale_conditions only
+-- stopgap/forecast rows (both SECURITY DEFINER, owned by migrator, PUBLIC revoked by 0021).
+REVOKE DELETE ON public.cell_daily_conditions FROM ingest;
+GRANT EXECUTE ON FUNCTION internal.prune_archived_year(integer, text, integer),
+  internal.prune_stale_conditions(date) TO ingest;
 \endif
 
 RESET ROLE;

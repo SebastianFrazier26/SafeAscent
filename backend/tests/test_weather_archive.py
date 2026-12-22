@@ -9,6 +9,7 @@ import numpy as np
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.pipelines import era5_window, normals, weather_archive
+from app.pipelines.grid import grid_bucket
 from app.pipelines.era5_fill import INCIDENT_START_DEFAULT, SeriesCoverage
 from app.pipelines.normals import BucketPlan, doy_climatology, monthly_normals, normals_due, plan_buckets, run
 from app.pipelines.open_meteo import DAILY_VARS, ArchiveClient, LocationResponse
@@ -324,3 +325,98 @@ def test_topup_dry_run_prices_the_january_window_exactly_and_buys_no_normals_yea
     assert after - before == priced["total_units"] == priced["fill_units"] > 0
     assert years == [(y, "bought") for y in range(2016, 2023)] + [(y, "derived") for y in range(2023, 2027)]
     assert (rerun["total_units"], rerun["normals_buckets_due"]) == (0, 0)
+
+
+# The archive prune (owner ruling 2026-12-22). prune_archived_year refuses any year inside the 3-year window of
+# the database's own date, so these tests use years well before it.
+PRUNE_TODAY = date(2026, 9, 28)  # window from 2023-01-01
+OLD_SQL = ("SELECT extract(year FROM date)::int, count(*) FROM cell_daily_conditions WHERE grid_bucket = {b} "
+           "AND record_kind = 'era5' GROUP BY 1 ORDER BY 1")
+
+
+def _route_series(b: int, first: str, last: str) -> str:
+    return (f"INSERT INTO grid_bucket_series (grid_bucket, tz, first_era5_date, last_era5_date) "
+            f"VALUES ({b}, '{TZ}', '{first}', '{last}');" + _stored_varied(b, first, last))
+
+
+async def _move(url: str) -> dict[str, object]:
+    from app.pipelines.era5_fill import move_old_years_to_archive
+
+    engine = create_async_engine(url)
+    try:
+        return await move_old_years_to_archive(engine, today=PRUNE_TODAY)
+    finally:
+        await engine.dispose()
+
+
+@requires_pg
+def test_old_route_years_move_into_the_archive_verified_then_leave_the_conditions_table():
+    from tests.test_era5_fill import _accident
+
+    incident_b = grid_bucket(40.05, -105.25)
+    seed = (_route_series(B1, "2019-07-01", "2026-09-23")
+            + _accident(1, "2020-06-01", 40.05, -105.25) + _route_series(incident_b, "2019-01-01", "2026-09-23"))
+    with migrated_db(seed_sql=seed) as name:
+        url = sa_url(name)
+        stored = asyncio.run(_fetch(url, "SELECT year, " + ", ".join(weather_archive.COLUMNS) + " FROM ("
+                                    "SELECT extract(year FROM date)::int AS year, "
+                                    + ", ".join(f"array_agg({c} ORDER BY date) AS {c}" for c in weather_archive.COLUMNS)
+                                    + f" FROM cell_daily_conditions WHERE grid_bucket = {B1} AND date < '2023-01-01' "
+                                    "GROUP BY 1) s WHERE year >= 2020 ORDER BY 1"))
+        result = asyncio.run(_move(url))
+        archived = asyncio.run(_fetch(url, "SELECT year, " + ", ".join(weather_archive.COLUMNS)
+                                      + f" FROM internal.weather_archive WHERE grid_bucket = {B1} ORDER BY year"))
+        left = asyncio.run(_fetch(url, OLD_SQL.format(b=B1)))
+        incident_left = asyncio.run(_fetch(url, OLD_SQL.format(b=incident_b)))
+        span = asyncio.run(_fetch(url, f"SELECT first_era5_date, last_era5_date FROM grid_bucket_series "
+                                       f"WHERE grid_bucket = {B1}"))
+        log = asyncio.run(_fetch(url, "SELECT status, rows_upserted FROM source_ingest_log "
+                                      "WHERE source = 'era5_archive_prune'"))
+        incident_view = asyncio.run(_fetch(url, "SELECT count(*) FROM accident_conditions WHERE accident_id = 1"))
+        again = asyncio.run(_move(url))
+        archived_again = asyncio.run(_fetch(url, f"SELECT count(*), count(DISTINCT run_id) FROM internal.weather_archive "
+                                                 f"WHERE grid_bucket = {B1}"))
+    # 2019 is partial (from 1 July): kept, never deleted. 2020-2022 moved; 1096 rows left the table.
+    assert result == {"years_moved": 3, "rows_deleted": 366 + 365 + 365, "years_refused": 0, "partial_years_kept": 1}
+    assert archived == stored
+    assert left == [(2019, 184), (2023, 365), (2024, 366), (2025, 365), (2026, 266)]
+    # The incident series is never moved: accident_conditions still reads its days in place.
+    assert incident_left[0] == (2019, 365)
+    assert incident_view and incident_view[0][0] > 0
+    # The span starts at the first kept year, so the 3-year readers (exposure seasons) still find whole years.
+    assert span == [(date(2023, 1, 1), date(2026, 9, 23))]
+    from app.pipelines.exposure_components import season_window
+    window = season_window(span[0][0], span[0][1], today=PRUNE_TODAY)
+    assert window is not None and window[0] >= span[0][0]
+    assert log == [("ok", 1096)]
+    # Idempotent: nothing left to move, nothing rewritten.
+    assert again == {"years_moved": 0, "rows_deleted": 0, "years_refused": 0, "partial_years_kept": 1}
+    assert archived_again == [(3, 1)]
+
+
+@requires_pg
+def test_a_year_that_does_not_match_the_archive_is_refused_and_kept(monkeypatch):
+    from app.pipelines import era5_fill
+
+    seed = _route_series(B1, "2020-01-01", "2026-09-23") + (
+        "INSERT INTO internal.weather_archive (grid_bucket, tz, year, tmax, tmin, precip_mm, snowfall_cm, wind_max_ms, "
+        f"gust_max_ms, origin, model) SELECT {B1}, '{TZ}', 2021, a, a, a, a, a, a, 'bought', 'era5_seamless' "
+        "FROM (SELECT array_fill(99::real, ARRAY[365]) AS a) s;")
+
+    async def no_copy(*args, **kwargs):  # the copy step fails silently: the delete must still refuse
+        return 0
+
+    monkeypatch.setattr(era5_fill.weather_archive, "derive_from_conditions", no_copy)
+    with migrated_db(seed_sql=seed) as name:
+        url = sa_url(name)
+        result = asyncio.run(_move(url))
+        left = asyncio.run(_fetch(url, OLD_SQL.format(b=B1)))
+        log = asyncio.run(_fetch(url, "SELECT status FROM source_ingest_log WHERE source = 'era5_archive_prune'"))
+        quarantined = asyncio.run(_fetch(url, "SELECT row_ref, reason FROM internal.ingest_quarantine"))
+        span = asyncio.run(_fetch(url, f"SELECT first_era5_date FROM grid_bucket_series WHERE grid_bucket = {B1}"))
+    # 2020 and 2022 have no archive row at all, 2021's differs: all three refused, every row kept.
+    assert (result["years_moved"], result["years_refused"], result["rows_deleted"]) == (0, 3, 0)
+    assert [y for y, _ in left][:3] == [2020, 2021, 2022]
+    assert log == [("rejected",)]
+    assert (f"{B1}:{TZ}:2021", "archive_not_verified") in quarantined
+    assert span == [(date(2020, 1, 1),)]

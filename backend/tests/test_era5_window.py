@@ -136,6 +136,7 @@ def test_a_key_only_in_the_env_file_is_refused(monkeypatch):
     ("normals", {"failed": 0, "rejected": 1}),
     ("fill", {"failed": 0, "rejected": 0, "stopped_after_failures": True}),
     ("prune", {"refused": "no incident series found"}),
+    ("prune", {"deleted_rows": 0, "archive": {"years_refused": 1}}),
 ])
 def test_exit_status_is_1_for_any_failed_or_rejected_part(part, value):
     ok: dict[str, object] = {"fill": {"failed": 0, "rejected": 0}, "normals": {"failed": 0, "rejected": 0},
@@ -279,7 +280,8 @@ def test_a_stale_non_incident_span_is_kept_and_continued_forward():
     # The forward gap from 2021 starts with the once-per-window 90-day re-fetch behind the span's end.
     starts = {start for _, start, _ in rec.requests}
     assert "2020-10-03" in starts
-    assert result["prune"] == {"incident_series_kept": 1, "deleted_rows": 0}
+    assert result["prune"] == {"incident_series_kept": 1, "deleted_rows": 0, "archive": {
+        "years_moved": 0, "rows_deleted": 0, "years_refused": 0, "partial_years_kept": 0}}
     assert tuple(span) == (date(2015, 1, 1), date(2027, 1, 10))  # type: ignore[arg-type]
 
 

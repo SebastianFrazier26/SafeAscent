@@ -3,7 +3,8 @@
 Standard excludes the archive API, so every ERA5 call happens inside a declared 30-day
 Professional window (January, on or after the 10th; the first window may start any day).
 One run, under the window lock for its whole length: register new points, prune stopgap and
-forecast rows older than 3 years (ERA5 rows are never deleted), fill every series' ERA5 gaps (the prior year's days replace stopgap
+forecast rows older than 3 years and move non-incident ERA5 years older than that into the weather
+archive (deleted only once verified there), fill every series' ERA5 gaps (the prior year's days replace stopgap
 rows, plus a 90-day re-fetch behind each span's end; new series get 3 years; incident series
 reach back to --incident-start), then rebuild normals for buckets that are pending or out of
 period, buying only the years the weather archive and the stored series lack. --max-units caps the window's
@@ -296,11 +297,13 @@ async def _prune(engine: AsyncEngine, today: date) -> dict[str, object]:
         async with engine.begin() as conn:
             kept, deleted = await era5_fill.prune(conn, today=today)
             await era5_fill.log_prune(conn, status="ok", kept=kept, deleted=deleted, problem=None)
-        return {"incident_series_kept": kept, "deleted_rows": deleted}
     except era5_fill.PruneRefused as exc:
         async with engine.begin() as conn:
             await era5_fill.log_prune(conn, status="rejected", kept=exc.kept, deleted=0, problem=str(exc))
         return {"refused": str(exc)}
+    # After the incident guard passed: which series are incident series decides what may move.
+    moved = await era5_fill.move_old_years_to_archive(engine, today=today)
+    return {"incident_series_kept": kept, "deleted_rows": deleted, "archive": moved}
 
 
 async def run_window(
@@ -356,14 +359,17 @@ async def run_window(
 
 def exit_status(result: dict[str, object]) -> int:
     """1 when any chunk or batch failed or was rejected, a breaker stopped the window, the window
-    closed mid-run, or the prune refused."""
+    closed mid-run, the prune refused, or an old year could not be verified in the archive (it was kept)."""
     for part in ("fill", "normals"):
         value = result.get(part)
         if isinstance(value, dict) and (value.get("failed") or value.get("rejected")
                                         or value.get("stopped_after_failures") or value.get("stopped_window_closed")):
             return 1
     pruned = result.get("prune")
-    return 1 if isinstance(pruned, dict) and "refused" in pruned else 0
+    if isinstance(pruned, dict) and ("refused" in pruned or (isinstance(pruned.get("archive"), dict)
+                                                             and pruned["archive"].get("years_refused"))):
+        return 1
+    return 0
 
 
 async def _main(args: argparse.Namespace) -> tuple[dict[str, object], int]:
