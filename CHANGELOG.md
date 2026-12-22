@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Frontend: map and weather credits - 2026-12-22
+
+- Owner ruling 2026-12-22. The Mapbox logo shows again (the CSS that hid it is gone) and Mapbox's own attribution control replaces the hand-made "© Mapbox | © OpenStreetMap" box.
+- Open-Meteo credit per its CC BY 4.0 licence: "Weather data by Open-Meteo.com" linking https://open-meteo.com/, a licence link and "adapted", in the map attribution and under every analytics tab that shows weather or weather-derived numbers (forecast, accident reports, risk breakdown, risk trends, time of day).
+- Copernicus notice for the ERA5 reanalysis: "Contains modified Copernicus Climate Change Service information 2026" plus the European Commission/ECMWF disclaimer (`utils/credits.ts`). The licence PDF Open-Meteo links returned 404 on 2026-12-22, so the wording is from the Copernicus product licence as known, pending the owner's review.
+
 ### Frontend: optional Sentry error reporting, no personal data - 2026-12-22
 
 - `@sentry/react`, on only when the `VITE_SENTRY_DSN` build arg is set (`.env.example`, `frontend/Dockerfile`, `test_env_example_parity.py`). The SDK is a separate chunk (51 KB gzip) loaded after start-up, so a build without the DSN ships none of it and the entry chunk is unchanged.

@@ -289,6 +289,7 @@ import { SCORE_UNAVAILABLE_MESSAGE } from '../services/api';
 import RiskScoreSummary from './RiskScoreSummary';
 import AscentsHeadline from './AscentsHeadline';
 import RiskSwatch from './RiskSwatch';
+import WeatherCredit from './WeatherCredit';
 import { readableTextOn } from '../utils/color';
 import {
   LOGGED_ASCENTS_NOTE,
@@ -876,6 +877,7 @@ export default function RouteAnalyticsModal({ open, onClose, routeData, selected
             routeData={routeData}
             routeDetails={data.routeDetails}
           />
+          <WeatherCredit />
         </TabPanel>
 
         {/* Tab 1: Route Characteristics */}
@@ -894,6 +896,7 @@ export default function RouteAnalyticsModal({ open, onClose, routeData, selected
             loading={loading.accidents}
             routeData={routeData}
           />
+          <WeatherCredit />
         </TabPanel>
 
         {/* Tab 3: Risk Score Breakdown */}
@@ -903,6 +906,7 @@ export default function RouteAnalyticsModal({ open, onClose, routeData, selected
             loading={loading.breakdown}
             routeData={routeData}
           />
+          <WeatherCredit />
         </TabPanel>
 
         {/* Tab 4: Risk Trends (Historical) */}
@@ -913,6 +917,7 @@ export default function RouteAnalyticsModal({ open, onClose, routeData, selected
             routeData={routeData}
             selectedDate={selectedDate}
           />
+          <WeatherCredit />
         </TabPanel>
 
         {/* Tab 5: Time of Day Analysis */}
@@ -923,6 +928,7 @@ export default function RouteAnalyticsModal({ open, onClose, routeData, selected
             routeData={routeData}
             selectedDate={selectedDate}
           />
+          <WeatherCredit />
         </TabPanel>
 
         {/* Tab 6: Ascent Analytics */}
