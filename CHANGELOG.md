@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Review fixes on #54 - 2026-12-22
+
+- The C3 run sheet's 4a gate (C3-4 and the sheet block) accepts only `0010s_supplemental_catalog`, so the weather window cannot start before the D3 owner session; the owner confirms the changed revision.
+- `d3-links`: a kept link already cleared counts as this step's own only when its D3 link to the same added route exists (otherwise `kept_link_moved`); an identical rerun writes nothing (`legacy_links_unchanged`), and a non-D3 link appearing mid-run still stops it.
+- Postgres tests for `d3-links`/`d3-states` (every refusal, clear-then-link to an added route, `no_link`, reruns) and role tamper cases (`UPDATE (state)` revoked at 0010, `DELETE` on the supplemental tables at 0010s). Runbook: accurate block 8 labels, the rerun counts, the C3 gate, and a non-snapshot rollback order. Merged `main` (#47-#51) and #53's head.
+
 ### Third links page: owner answers, migration order, rehearsal again - 2026-12-22
 
 - Owner ruling 2026-12-21 (mig-order): the supplemental catalog migration is `0010s_supplemental_catalog`, chained straight after `0010` (production's head), and `0011_exposure_index` now follows it, so the added routes and their links reach production before the weather run. Grants/verify key its block `0010s`, compared as text ('0010' < '0010s' < '0011'), and accept an `NNNNs_` revision. `tests/test_migration_chain.py` pins one head and the order 0010 -> 0010s -> 0011 -> ... -> 0014.

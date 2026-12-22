@@ -79,7 +79,7 @@ ALL_GATES = ("gates_era5w1_prod/owner_purchase_confirmed", "gates_era5w1_prod/ow
              "gates_2a4_prod/verified_2a4", "gates_mpc2_prod/c2_epqs")
 
 
-def _run_4a(tmp_path, *, cur="0010_accident_route_links", missing=(), routes_exit="RUNBOOK_EXIT=0",
+def _run_4a(tmp_path, *, cur="0010s_supplemental_catalog", missing=(), routes_exit="RUNBOOK_EXIT=0",
             ingest_url="postgresql+asyncpg://u:p@ep-direct.example/db?ssl=verify-full", spent="20000\n"):
     backend, review = tmp_path / "backend", tmp_path / "data/review"
     (backend / "scripts").mkdir(parents=True)
@@ -99,7 +99,7 @@ def _run_4a(tmp_path, *, cur="0010_accident_route_links", missing=(), routes_exi
     return out, (review / "gates_era5w1_prod/prod_ready.ok").exists()
 
 
-@pytest.mark.parametrize("cur", ["0010_accident_route_links", "0010_accident_route_links (head)"])
+@pytest.mark.parametrize("cur", ["0010s_supplemental_catalog", "0010s_supplemental_catalog (head)"])
 def test_4a_passes_only_with_every_dependency(tmp_path, cur):
     out, ready = _run_4a(tmp_path, cur=cur)
     assert out.returncode == 0 and ready, out.stderr
@@ -109,8 +109,10 @@ def test_4a_passes_only_with_every_dependency(tmp_path, cur):
 @pytest.mark.parametrize(
     "kwargs, message",
     [
-        ({"cur": "0007_cell_daily_conditions (head)"}, "prod is not at 0010_accident_route_links"),
-        ({"cur": "0011_exposure_index"}, "prod is not at 0010_accident_route_links"),
+        ({"cur": "0007_cell_daily_conditions (head)"}, "prod is not at 0010s_supplemental_catalog"),
+        # Before the D3 owner session (owner sequencing 2026-12-21: routes and links first, then the window).
+        ({"cur": "0010_accident_route_links"}, "run the D3 owner session first"),
+        ({"cur": "0011_exposure_index"}, "prod is not at 0010s_supplemental_catalog"),
         ({"cur": ""}, ""),
         ({"missing": ("gates_era5w1_prod/owner_purchase_confirmed",)}, "gate owner_purchase_confirmed has not passed"),
         ({"missing": ("gates_era5w1_prod/owner_units_confirmed_branch",)}, "gate owner_units_confirmed_branch has not passed"),

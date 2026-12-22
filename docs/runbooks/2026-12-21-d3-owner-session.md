@@ -84,8 +84,9 @@ ANALYSTMOD app.data.repair.held_links_v2 --out $R/d3_held_prod.csv --kept-out $R
 cmp $R/chain2_held.csv $R/d3_held_prod.csv && cmp $R/chain2_kept.csv $R/d3_kept_prod.csv
 ```
 
-Expected: 463 rows: `link/high 319` (278 to added routes), `leave_unlinked/high 11` (the owner's place-only
-answers), `leave_unlinked/low 1` (2818, no place found: stays held), `deferred_foreign/high 132`; `routes_to_add 0`.
+Expected: 463 rows: `link/high 319` (278 to added routes), `leave_unlinked/high 11` (11 of the owner's 12
+place-only answers, each with its area), `leave_unlinked/low 1` (the twelfth, 2818: no area matches, so it stays
+held), `deferred_foreign/high 132`; `routes_to_add 0`.
 Both `cmp` silent; a difference is a STOP.
 
 **9. Links (#50/#54, `d3-links`).**
@@ -102,6 +103,7 @@ ING r10
 Expected dry run: `held {link_mp 41, link_supplemental 278, area_only 11, left_held_deferred_foreign_high 132,
 left_held_leave_unlinked_low 1}`, `kept {pass_mp 27, pass_supplemental 1, keep 4}` (k2777, k2783, k3220, k4574),
 `proposed_total 28`. Apply: `applied 28`, `legacy_links_written 331`. Rerun: `applied 0, already_recorded 28`,
+`legacy_links_written 0`, `legacy_links_unchanged 331` (identical rows are left as they are, `run_id` included),
 `held_linked_before 330`, `held_now 133`. Then `owner|d3-held-v2|330|319|11`, `owner|d3-kept-v1|1|1|0`;
 `accident_route_links` 746 -> `1076|1065|11`. `r10`: `d3_decided 331`, `r3_unlinked 35`, `r3_unlinked_mismatch 98`,
 `links {}`, `unresolved {}`. The 133 still held: 132 outside the US (deferred, owner) and accident 2818 (no route,
@@ -114,8 +116,10 @@ any other failure is a STOP.
 
 ## Then the weather plan (C3 run sheet)
 
-After block 10, the C3 run sheet (`2026-11-15-prod-rollout.md`, "C3 run sheet", with #49's register step 4c) runs
-as written. On the branch after block 9:
+After block 10, the C3 run sheet (`2026-11-15-prod-rollout.md`, "C3 run sheet", with #49's register step 4c). Its
+4a gate (C3-4) now accepts only `0010s_supplemental_catalog` (changed 2026-12-22 from `0010_accident_route_links`, so
+the window cannot start before this session); the owner confirms that changed revision when 4a runs, as C3-4 says.
+Otherwise the sheet is unchanged. On the branch after block 9:
 
 - before register: `era5_window plan --window-start <W> --initial-window` `total_units 1,733,720`, 2 unregistered
   route buckets (about 730 units, the added routes; production before this session showed 9 buckets, the border rule's);
@@ -126,7 +130,18 @@ as written. On the branch after block 9:
 
 ## Rollback
 
-Restore from `pre-d3`. Finer, by rule version: `d3-state-v1` and `d3-kept-v1` revisions in
-`internal.accident_revisions` hold every old value; D3's links are the `accident_legacy_links` rows with
-`method = 'owner' AND r10_version LIKE 'd3-%'`; before block 7, the supplemental runbook's rollback (delete the
-supplemental rows, then `MIG downgrade 0010_accident_route_links`).
+Primary: restore production from the `pre-d3` snapshot (Neon Console, as every prod stage).
+
+Without the snapshot, in this order (as `migrator`, each a reviewed statement, owner present):
+
+1. Delete D3's links: `DELETE FROM accident_legacy_links WHERE method = 'owner' AND r10_version LIKE 'd3-%'`.
+2. Put the kept links back: for each `internal.accident_revisions` row with `field = 'mp_route_id'` and
+   `rule_version = 'd3-kept-v1'`, set `accidents.mp_route_id` to its `old_value`; then restore `accidents.state`
+   from the `d3-state-v1` rows' `old_value` (NULL) the same way. The revision rows stay as the audit trail.
+3. Delete the supplemental rows (`feature_points` is keyed by point, not area: block 7's new points can stay,
+   unused): `DELETE FROM canonical_routes WHERE route_id >= 8000000000; DELETE FROM
+   canonical_areas WHERE area_id >= 8000000000; DELETE FROM supplemental_routes; DELETE FROM supplemental_areas;`.
+4. `MIG downgrade 0010_accident_route_links` (refuses while any supplemental row remains), then the grants and
+   verify scripts.
+
+#52's merges have their own rollback order in its runbook.
