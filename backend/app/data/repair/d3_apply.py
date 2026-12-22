@@ -162,6 +162,8 @@ UPSERT_LINK_SQL = text(
     "VALUES (:a, :r, :ar, 'owner', :v, :run) ON CONFLICT (accident_id) DO UPDATE SET route_id = EXCLUDED.route_id, "
     "area_id = EXCLUDED.area_id, r10_version = EXCLUDED.r10_version, run_id = EXCLUDED.run_id, updated_at = now() "
     "WHERE accident_legacy_links.method = 'owner' AND accident_legacy_links.r10_version LIKE 'd3-%' "
+    "AND (accident_legacy_links.route_id, accident_legacy_links.area_id, accident_legacy_links.r10_version) "
+    "IS DISTINCT FROM (EXCLUDED.route_id, EXCLUDED.area_id, EXCLUDED.r10_version) "
     "RETURNING accident_id"
 )
 
@@ -211,6 +213,10 @@ async def run_d3_links(conn: AsyncConnection, args: argparse.Namespace) -> dict[
         if not (m == "owner" and str(v).startswith("d3-"))}
     if others:
         raise ValueError(f"accidents {sorted(others)[:10]} already carry a non-D3 legacy link; refusing to replace it")
+    d3_links = {int(a): (None if r is None else int(r), None if ar is None else int(ar), str(v))
+                for a, r, ar, v in (await conn.execute(text(
+                    "SELECT accident_id, route_id, area_id, r10_version FROM accident_legacy_links "
+                    "WHERE method = 'owner' AND r10_version LIKE 'd3-%'"))).all()}
     current = {int(a): (None if r is None else int(r)) for a, r in (await conn.execute(text(
         "SELECT accident_id, mp_route_id FROM accidents WHERE accident_id = ANY(CAST(:ids AS integer[]))"),
         {"ids": [k.accident_id for k in kept]})).all()}
@@ -219,7 +225,8 @@ async def run_d3_links(conn: AsyncConnection, args: argparse.Namespace) -> dict[
     kept_links: list[HeldLink] = []
     for k in kept:
         now = current.get(k.accident_id)
-        if now == k.route_id or (now is None and k.route_id >= SUPPLEMENTAL_ID_FLOOR):
+        # A cleared link counts as this step's own only when its D3 link to the same added route is there.
+        if now == k.route_id or (now is None and d3_links.get(k.accident_id) == (k.route_id, None, KEPT_VERSION)):
             report.accept()
         elif now != k.old_route_id:
             report.quarantine(str(k.accident_id), "kept_link_moved")
@@ -240,14 +247,18 @@ async def run_d3_links(conn: AsyncConnection, args: argparse.Namespace) -> dict[
     if not args.apply:
         return summary
     run_id = uuid.UUID(str(result["run_id"]))
-    written = 0
+    written = unchanged = 0
     for x, version in [*((x, HELD_LINK_VERSION) for x in links), *((x, KEPT_VERSION) for x in kept_links)]:
         got = (await conn.execute(UPSERT_LINK_SQL, {"a": x.accident_id, "r": x.route_id, "ar": x.area_id, "v": version,
                                                     "run": run_id})).first()
-        if got is None:
+        if got is not None:
+            written += 1
+        elif d3_links.get(x.accident_id) == (x.route_id, x.area_id, version):
+            unchanged += 1
+        else:
             raise ValueError(f"accident {x.accident_id}: a non-D3 legacy link appeared while this ran")
-        written += 1
     deleted = (await conn.execute(text(
         "DELETE FROM accident_legacy_links WHERE accident_id = ANY(CAST(:ids AS integer[])) AND method = 'owner' "
         "AND r10_version LIKE 'd3-%'"), {"ids": no_link})).rowcount if no_link else 0
-    return summary | {"legacy_links_written": written, "legacy_links_removed": deleted}
+    return summary | {"legacy_links_written": written, "legacy_links_unchanged": unchanged,
+                      "legacy_links_removed": deleted}
