@@ -153,6 +153,8 @@ def test_a_row_with_no_state_keeps_its_google_point():
     ((40.51, -105.51), [], None),
     ((40.51, -105.51), [("latlon", "r3-review-pick-v1")], "owner_decided"),
     ((40.5, -105.5), [("coord_source", "r3o-review-v1")], "owner_decided"),
+    ((40.5, -105.5), [("coord_source", "r3o-agent-review-v1")], "agent_decided"),
+    ((40.5, -105.5), [("latlon", "r3o-agent-review-v1"), ("latlon", "r3o-review-v1")], "owner_decided"),
     ((40.5, -105.5), [("latlon", "r3-v7")], "point_moved"),
     ((40.5, -105.5), [], "point_moved"),
     ((40.5, -105.5), [("latlon", "r3-v7"), ("latlon", "r3o-v1")], None),
@@ -572,10 +574,10 @@ def test_owner_review_round_trip_freezes_the_row_against_r3o(tmp_path, monkeypat
                 w.writerow(rows[1] | {"pick": "gnis:10"})
             async with engine.begin() as conn:
                 with pytest.raises(ValueError):
-                    await op.run_r3o_review_import(conn, _args(cache, review_file=str(bad), apply=False))
-                dry = await op.run_r3o_review_import(conn, _args(cache, review_file=str(picks), apply=False))
+                    await op.run_r3o_review_import(conn, _args(cache, review_file=str(bad), reviewer="owner", apply=False))
+                dry = await op.run_r3o_review_import(conn, _args(cache, review_file=str(picks), reviewer="owner", apply=False))
                 assert dry["mode"] == "dry_run"
-                done = await op.run_r3o_review_import(conn, _args(cache, review_file=str(picks), apply=True))
+                done = await op.run_r3o_review_import(conn, _args(cache, review_file=str(picks), reviewer="owner", apply=True))
                 assert (done["applied"], done["unchanged"], done["kept_google"]) == (4, 1, 1)
             async with engine.begin() as conn:
                 rerun = await op.run_r3o(conn, _args(cache, apply=True))
@@ -583,6 +585,68 @@ def test_owner_review_round_trip_freezes_the_row_against_r3o(tmp_path, monkeypat
                 got = await _rows(conn, "SELECT accident_id, latitude, longitude, geocode_method, coord_source FROM accidents "
                                         "WHERE accident_id IN (5, 7) ORDER BY 1")
             assert got == [(5, 39.0, -106.0, "owner_open_pick", "gnis"), (7, 40.5300001, -105.5300001, None, "google_fallback")]
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=SEED) as name:
+        asyncio.run(scenario(sa_url(name)))
+
+
+def _picks_file(path, rows):
+    with path.open("w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    return path
+
+
+def test_import_needs_a_reviewer_and_an_agent_file_never_imports_as_the_owner(tmp_path):
+    agent = _picks_file(tmp_path / "a.csv", [{"accident_id": "5", "pick": "gnis:11", "reviewer": "agent"}])
+    plain = _picks_file(tmp_path / "p.csv", [{"accident_id": "5", "pick": "gnis:11"}])
+    with pytest.raises(ValueError, match="--reviewer"):
+        op.file_reviewer(plain, None)
+    with pytest.raises(ValueError, match="agent"):
+        op.file_reviewer(agent, "owner")
+    assert op.file_reviewer(agent, "agent") == "agent"
+    assert op.file_reviewer(plain, "owner") == "owner"
+
+
+def test_agent_picks_never_carry_an_owner_method():
+    d = op.Decision(5, "review", candidates=(op.Candidate("gnis:11", "Twin Knob", "CO", 39.0, -106.0, 3.0),))
+    for pick in ("gnis:11", op.KEEP_GOOGLE):
+        methods = {c.method for c in op.owner_pick_changes(d, pick, "agent")}
+        assert methods and all(m.startswith("agent_") for m in methods)
+
+
+@requires_pg
+def test_agent_review_is_recorded_apart_from_the_owner_and_freezes_the_row(tmp_path, monkeypatch):
+    monkeypatch.setattr(review, "REVIEW_DIR", tmp_path)
+    cache = tmp_path / "nominatim.json"
+    _write_cache(cache, CACHE)
+
+    async def scenario(url):
+        engine = create_async_engine(url)
+        try:
+            async with engine.begin() as conn:
+                await op.run_r3o(conn, _args(cache, apply=True))
+            picks = _picks_file(tmp_path / "agent.csv", [
+                {"accident_id": "5", "pick": "gnis:11", "reviewer": "agent"},
+                {"accident_id": "7", "pick": "google_fallback", "reviewer": "agent"},
+            ])
+            async with engine.begin() as conn:
+                with pytest.raises(ValueError):
+                    await op.run_r3o_review_import(conn, _args(cache, review_file=str(picks), reviewer="owner", apply=True))
+                done = await op.run_r3o_review_import(conn, _args(cache, review_file=str(picks), reviewer="agent", apply=True))
+                assert (done["reviewer"], done["kept_google"]) == ("agent", 1)
+            async with engine.begin() as conn:
+                rerun = await op.run_r3o(conn, _args(cache, apply=True))
+                assert rerun["skipped"]["agent_decided"] == 2
+                audit = await _rows(conn, "SELECT DISTINCT rule_version, method FROM internal.accident_revisions "
+                                          "WHERE accident_id IN (5, 7) AND rule_version LIKE 'r3o-%review%' ORDER BY 1, 2")
+                got = await _rows(conn, "SELECT accident_id, geocode_method, coord_source FROM accidents "
+                                        "WHERE accident_id IN (5, 7) ORDER BY 1")
+            assert audit == [("r3o-agent-review-v1", "agent_keep_google"), ("r3o-agent-review-v1", "agent_open_pick")]
+            assert got == [(5, "agent_open_pick", "gnis"), (7, None, "google_fallback")]
         finally:
             await engine.dispose()
 

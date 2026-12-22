@@ -28,12 +28,13 @@ Each qualifying row takes, in order:
 4. otherwise the Google point stays, coord_source google_fallback. Rows with any candidate from 2
    or 3 also go to the owner's review export (r3o-review-export / r3o-review-import).
 
-Never decided again: rows with an owner decision (r3-review-*, r3o-review-*) and rows whose point
-another rule or a hand edit has moved since the snapshot."""
+Never decided again: rows with an owner decision (r3-review-*, r3o-review-*) or an agent review
+(r3o-agent-review-*), and rows whose point another rule or a hand edit has moved since the snapshot."""
 
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import math
 import re
@@ -60,6 +61,16 @@ from app.pipelines.validate import ValidationReport
 # put the snapshot (Google) point back on its next run.
 R3O_VERSION = "r3o-v1"
 R3O_REVIEW_VERSION = "r3o-review-v1"
+# An agent's review (owner ruling 2026-12-22: "Have an agent review it") is recorded apart from the
+# owner's, so the audit never shows an agent pick as an owner decision. Both freeze the row against r3o.
+R3O_AGENT_REVIEW_VERSION = "r3o-agent-review-v1"
+AGENT_PREFIXES = ("r3o-agent-review-",)
+Reviewer = Literal["owner", "agent"]
+REVIEWERS: dict[str, tuple[str, str, str]] = {
+    # reviewer -> (rule_version, method for a pick, method for a keep-Google answer)
+    "owner": (R3O_REVIEW_VERSION, "owner_open_pick", "owner_keep_google"),
+    "agent": (R3O_AGENT_REVIEW_VERSION, "agent_open_pick", "agent_keep_google"),
+}
 OWNER_PREFIXES = ("r3-review-", "r3o-review-")
 COORD_SOURCES = ("catalog", "gnis", "mp_area", "nominatim", "google_fallback")
 # R3's POINT_STATE_KM. The feasibility check (2026-12-22) put the median name match 3.9 km from
@@ -267,8 +278,8 @@ def decide(
     return Decision(a, "google_fallback", reason=reason or "no_open_match", query=query)
 
 
-def changes_for(d: Decision, *, owner: bool = False) -> list[Change]:
-    method = "owner_open_pick" if owner else METHODS[d.outcome]
+def changes_for(d: Decision, *, method: str | None = None) -> list[Change]:
+    method = method or METHODS[d.outcome]
     out: list[Change] = []
     if d.point is not None:
         out += [
@@ -285,6 +296,8 @@ def skip_reason(
 ) -> str | None:
     if any(v.startswith(OWNER_PREFIXES) for _, v in history):
         return "owner_decided"
+    if any(v.startswith(AGENT_PREFIXES) for _, v in history):
+        return "agent_decided"
     last_move = next((v for f, v in reversed(history) if f == LOCATION), None)
     if live_point == raw_point or (last_move is not None and last_move.startswith("r3o-v")):
         return None
@@ -482,18 +495,34 @@ async def run_r3o_review_export(conn: AsyncConnection, args: argparse.Namespace)
     }
 
 
-def owner_pick_changes(d: Decision, pick: str) -> list[Change]:
+def owner_pick_changes(d: Decision, pick: str, reviewer: Reviewer = "owner") -> list[Change]:
+    _, pick_method, keep_method = REVIEWERS[reviewer]
     if pick == KEEP_GOOGLE:
-        return changes_for(Decision(d.accident_id, "google_fallback"), owner=True)
+        return changes_for(Decision(d.accident_id, "google_fallback"), method=keep_method)
     chosen = [c for c in d.candidates if _token(c) == pick]
     if not chosen:
         raise ValueError(f"accident {d.accident_id}: {pick!r} is not one of its candidates")
     c = chosen[0]
     source: Outcome = "gnis" if pick.startswith("gnis:") else "mp_area" if pick.startswith("mp:") else "nominatim"
-    return changes_for(Decision(d.accident_id, source, (c.lat, c.lon), "area", c.km), owner=True)
+    return changes_for(Decision(d.accident_id, source, (c.lat, c.lon), "area", c.km), method=pick_method)
+
+
+def file_reviewer(path: Path, declared: str | None) -> Reviewer:
+    """--reviewer is required, and a file's own `reviewer` column (an agent's picks carry one) must
+    agree on every row: an agent's file can never be imported as the owner's."""
+    if declared not in REVIEWERS:
+        raise ValueError("r3o-review-import needs --reviewer owner or --reviewer agent")
+    with path.open(newline="", encoding="utf-8-sig") as fh:
+        rows = list(csv.DictReader(fh))
+    named = {(r.get("reviewer") or "").strip().lower() for r in rows if "reviewer" in r}
+    if named and named != {declared}:
+        raise ValueError(f"{path.name} says reviewer {sorted(named)}, not {declared!r}")
+    return "agent" if declared == "agent" else "owner"
 
 
 async def run_r3o_review_import(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, object]:
+    reviewer = file_reviewer(Path(args.review_file), getattr(args, "reviewer", None))
+    rule_version, _, keep_method = REVIEWERS[reviewer]
     _, pool = await _review_pool(conn, args)
     allowed = frozenset({KEEP_GOOGLE} | {_token(c) for d in pool.values() for c in d.candidates})
     picks = review.read_decisions(Path(args.review_file), key="accident_id", decision_column="pick", allowed=allowed)
@@ -507,9 +536,9 @@ async def run_r3o_review_import(conn: AsyncConnection, args: argparse.Namespace)
             report.quarantine(str(a), KEEP_GOOGLE)
         else:
             report.accept()
-        changes += owner_pick_changes(pool[a], pick)
+        changes += owner_pick_changes(pool[a], pick, reviewer)
     summary = await run_step(
-        conn, step="r3o-review", rule_version=R3O_REVIEW_VERSION, changes=changes, report=report, apply=args.apply
+        conn, step="r3o-review", rule_version=rule_version, changes=changes, report=report, apply=args.apply
     )
     kept = sorted(a for a, pick in picks.items() if pick == KEEP_GOOGLE)
     if args.apply and kept:
@@ -518,9 +547,9 @@ async def run_r3o_review_import(conn: AsyncConnection, args: argparse.Namespace)
         await conn.execute(
             text(
                 "INSERT INTO internal.accident_revisions (accident_id, field, old_value, new_value, method, rule_version, run_id) "
-                "SELECT a, 'coord_source', :v, :v, 'owner_keep_google', :rv, CAST(:run AS uuid) "
+                "SELECT a, 'coord_source', :v, :v, :method, :rv, CAST(:run AS uuid) "
                 "FROM unnest(CAST(:ids AS integer[])) AS a ON CONFLICT ON CONSTRAINT accident_revisions_key DO NOTHING"
             ),
-            {"v": KEEP_GOOGLE, "rv": R3O_REVIEW_VERSION, "run": summary["run_id"], "ids": kept},
+            {"v": KEEP_GOOGLE, "method": keep_method, "rv": rule_version, "run": summary["run_id"], "ids": kept},
         )
-    return summary | {"kept_google": len(kept)}
+    return summary | {"kept_google": len(kept), "reviewer": reviewer}

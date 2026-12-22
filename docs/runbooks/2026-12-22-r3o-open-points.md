@@ -42,7 +42,7 @@ Owner rulings 2026-12-22: keep Google points as the fallback; training `"use"`; 
 | agent verdicts: open point / keep Google / unsure | 255 (200 GNIS, 49 MP area, 6 OSM) / 23 / 7 |
 | practice-copy totals after import and `r3o --apply` | gnis 524, mp_area 497, nominatim 24, google_fallback 513 |
 
-`r3o-review-import` records the agent's picks under `r3o-review-v1` with method `owner_open_pick`, so on production they would read as owner picks; the owner delegated this review, but say so in the session.
+`r3o-review-import` now needs `--reviewer owner|agent`. The agent's picks file carries `reviewer=agent` on every row and imports only with `--reviewer agent`: rule version `r3o-agent-review-v1`, methods `agent_open_pick`/`agent_keep_google`, never an owner method. Those rows are frozen against `r3o` (`skipped.agent_decided`). Step 6's owner import adds `--reviewer owner`.
 
 ## Owner decisions
 
@@ -72,7 +72,7 @@ Owner rulings 2026-12-22: keep Google points as the fallback; training `"use"`; 
 
 **5. Dry run again, then the review export.** `ING r3o` should now show `nominatim_pending_queries: 0`. `ING r3o-review-export --out ../data/review/r3o_review.csv`: per row the place text, state, Google point and the candidates (`gnis:…`, `mp:…`, `osm:…`, with name, state, point and distance). No narrative, no person names. **OWNER-REVIEW**: `pick` = the candidate the record names, or `google_fallback`; delete undecided rows.
 
-**6. Import, then apply.** `ING r3o-review-import --review-file … ` (dry run), then with `--apply`; then `ING r3o --apply`. Either order works: an owner pick (or a `google_fallback` answer) is recorded under `r3o-review-v1` and r3o never decides that row again. `r3o --apply` refuses while any Nominatim query is uncached; `--without-nominatim` overrides that (those rows stay `google_fallback`).
+**6. Import, then apply.** `ING r3o-review-import --reviewer owner --review-file … ` (dry run; the agent's file goes in with `--reviewer agent`), then with `--apply`; then `ING r3o --apply`. Either order works: an owner pick (or a `google_fallback` answer) is recorded under `r3o-review-v1` and r3o never decides that row again. `r3o --apply` refuses while any Nominatim query is uncached; `--without-nominatim` overrides that (those rows stay `google_fallback`).
 
 **7. Training switch (OWNER decision).** `app/ml/dataset.py` `GOOGLE_FALLBACK_POINTS`: `"use"` (default, today's behaviour), `"drop_point"` (ignore the Google point: a linked row still places by its link, an unlinked one at state level) or `"drop_row"` (leave the incident out). Counts both ways are above; rerun them on the branch.
 

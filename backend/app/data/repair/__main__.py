@@ -71,6 +71,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--without-nominatim", action="store_true",
         help="r3o*: leave Nominatim out (rows it would have asked about stay google_fallback) instead of refusing while queries are uncached",
     )
+    parser.add_argument(
+        "--reviewer", choices=["owner", "agent"],
+        help="r3o-review-import (required): who decided the picks; an agent's are recorded apart from the owner's",
+    )
     parser.add_argument("--nominatim-cache", help="r3o*: Nominatim cache file (default data/geocode_cache/nominatim.json)")
     return parser
 
