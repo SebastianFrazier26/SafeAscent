@@ -615,6 +615,9 @@ async def get_mp_routes_with_safety_compact(
     """
     if target_date is None:
         target_date = date.today()
+    if abs((target_date - date.today()).days) > map_payload.MAX_DATE_OFFSET_DAYS:
+        raise HTTPException(status_code=422,
+                            detail=f"target_date must be within {map_payload.MAX_DATE_OFFSET_DAYS} days of today")
     version = await model_scores.active_version(db)
     key = map_payload.MapKey(model_version=version, score_date=target_date, season=season)
 
@@ -631,13 +634,17 @@ async def get_mp_routes_with_safety_compact(
         return payload
 
     payload = await map_payload.cache.get_or_build(key, build)
-    headers = {"ETag": payload.etag, "Cache-Control": map_payload.CACHE_CONTROL, "Vary": "Accept-Encoding"}
-    if map_payload.etag_matches(request.headers.get("if-none-match"), payload.etag):
+    gzipped = "gzip" in request.headers.get("accept-encoding", "")
+    etag = payload.gzip_etag if gzipped else payload.etag
+    headers = {"ETag": etag, "Cache-Control": map_payload.CACHE_CONTROL, "Vary": "Accept-Encoding"}
+    if map_payload.etag_matches(request.headers.get("if-none-match"), etag):
         return Response(status_code=304, headers=headers)
-    if "gzip" in request.headers.get("accept-encoding", ""):
+    if gzipped:
         return Response(payload.gzipped, media_type="application/json",
                         headers={**headers, "Content-Encoding": "gzip"})
-    return Response(gzip.decompress(payload.gzipped), media_type="application/json", headers=headers)
+    # Rare (every browser accepts gzip); inflating ~25 MB still stays off the event loop.
+    body = await run_in_threadpool(gzip.decompress, payload.gzipped)
+    return Response(body, media_type="application/json", headers=headers)
 
 
 @router.get("/mp-routes/{mp_route_id}", response_model=MpRouteDetail)

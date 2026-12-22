@@ -27,6 +27,10 @@ TTL_SECONDS = 600
 MAX_ENTRIES = 8
 GZIP_LEVEL = 6
 CACHE_CONTROL = "public, max-age=300"
+# Bounds the cache key space: any date outside this many days of today is refused, not built. Stored
+# scores are per month today and per day for a short horizon once daily scores land; a year either
+# side covers both.
+MAX_DATE_OFFSET_DAYS = 366
 
 Season = Literal["rock", "winter"]
 
@@ -43,6 +47,12 @@ class MapPayload:
     gzipped: bytes
     etag: str
     raw_size: int
+
+    @property
+    def gzip_etag(self) -> str:
+        # The gzipped bytes are a different representation of the same body, so they get their own
+        # strong validator (RFC 9110 8.8.3); the identity form keeps the body hash.
+        return self.etag[:-1] + '-gz"'
 
 
 def compact_safety(stored: model_scores.StoredScore | None) -> dict[str, Any] | None:
@@ -109,6 +119,10 @@ class PayloadCache:
         self._entries: OrderedDict[MapKey, tuple[float, MapPayload]] = OrderedDict()
         self._locks: dict[MapKey, asyncio.Lock] = {}
 
+    def _prune_locks(self) -> None:
+        for key in [k for k, lock in self._locks.items() if k not in self._entries and not lock.locked()]:
+            del self._locks[key]
+
     def clear(self) -> None:
         self._entries.clear()
         self._locks.clear()
@@ -120,6 +134,9 @@ class PayloadCache:
         built_at, payload = hit
         if self._clock() - built_at > self._ttl:
             del self._entries[key]
+            lock = self._locks.get(key)
+            if lock is not None and not lock.locked():
+                del self._locks[key]
             return None
         self._entries.move_to_end(key)
         return payload
@@ -131,15 +148,18 @@ class PayloadCache:
         # One build per key at a time: concurrent first loads wait for it instead of each running
         # the multi-second query.
         lock = self._locks.setdefault(key, asyncio.Lock())
-        async with lock:
-            payload = self._fresh(key)
-            if payload is None:
-                payload = await build()
-                self._entries[key] = (self._clock(), payload)
-                self._entries.move_to_end(key)
-                while len(self._entries) > self._max:
-                    evicted, _ = self._entries.popitem(last=False)
-                    self._locks.pop(evicted, None)
+        try:
+            async with lock:
+                payload = self._fresh(key)
+                if payload is None:
+                    payload = await build()
+                    self._entries[key] = (self._clock(), payload)
+                    self._entries.move_to_end(key)
+                    while len(self._entries) > self._max:
+                        self._entries.popitem(last=False)
+        finally:
+            # Locks of evicted, expired or failed keys go once nobody holds them.
+            self._prune_locks()
         return payload
 
 
