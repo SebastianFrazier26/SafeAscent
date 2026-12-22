@@ -12,6 +12,7 @@ import logging
 import calendar
 import math
 
+from app.api.v1.search import SEARCH_MAX_LENGTH, SEARCH_MAX_LIMIT, SEARCH_MIN_LENGTH, contains_pattern
 from app.db.session import get_db
 from app.models.mp_route import MpRoute
 from app.models.mp_location import MpLocation
@@ -282,55 +283,23 @@ async def get_route_with_location_coords(db: AsyncSession, mp_route_id: int):
 
 @router.get("/mp-routes", response_model=MpRouteListResponse)
 async def list_mp_routes(
-    search: Optional[str] = Query(None, description="Search route name"),
-    location_id: Optional[int] = Query(None, description="Filter by location ID"),
-    route_type: Optional[str] = Query(None, description="Filter by route type"),
-    grade: Optional[str] = Query(None, description="Filter by grade (e.g., '5.10')"),
-    limit: int = Query(50, ge=1, le=500, description="Number of results to return"),
-    offset: int = Query(0, ge=0, description="Number of results to skip"),
+    search: str = Query(..., min_length=SEARCH_MIN_LENGTH, max_length=SEARCH_MAX_LENGTH,
+                        description="Search route name (case-insensitive)"),
+    limit: int = Query(8, ge=1, le=SEARCH_MAX_LIMIT, description="Number of results to return"),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    List and search MP routes with optional filters.
-
-    - **search**: Search in route name
-    - **location_id**: Filter by specific location
-    - **route_type**: Filter by type (rock, ice, mixed, etc.)
-    - **grade**: Filter by grade
-    - **limit**: Number of results (max 500)
-    - **offset**: Pagination offset
+    Typeahead search over route names. Not a listing: a search term is required, there is no
+    paging, and total is the number returned (owner ruling 2026-12-22), so no count(*) runs.
     """
-    query = select(MpRoute)
-
-    # Apply filters
-    if search:
-        query = query.where(MpRoute.name.ilike(f"%{search}%"))
-    if location_id is not None:
-        query = query.where(MpRoute.location_id == location_id)
-    if route_type:
-        query = query.where(MpRoute.type.ilike(f"%{route_type}%"))
-    if grade:
-        query = query.where(MpRoute.grade.ilike(f"%{grade}%"))
-
-    # Order by name
-    query = query.order_by(MpRoute.name)
-
-    # Get total count
-    count_query = select(func.count()).select_from(query.subquery())
-    total_result = await db.execute(count_query)
-    total = total_result.scalar() or 0
-
-    # Apply pagination
-    query = query.limit(limit).offset(offset)
-
-    # Execute query
-    result = await db.execute(query)
-    routes = result.scalars().all()
-
-    return MpRouteListResponse(
-        total=total,
-        data=[MpRouteResponse.model_validate(r) for r in routes]
+    query = (
+        select(MpRoute)
+        .where(MpRoute.name.ilike(contains_pattern(search), escape="\\"))
+        .order_by(MpRoute.name)
+        .limit(limit)
     )
+    routes = (await db.execute(query)).scalars().all()
+    return MpRouteListResponse(total=len(routes), data=[MpRouteResponse.model_validate(r) for r in routes])
 
 
 @router.get("/mp-routes/map", response_model=MpRouteMapResponse)
