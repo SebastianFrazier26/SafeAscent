@@ -34,7 +34,8 @@ PROFILE_PSEUDOCOUNT = 0.5
 INCIDENTS_SQL = """
 SELECT a.accident_id, a.date, a.date_precision, a.year_lo, a.year_hi, a.state, a.geocode_precision,
        a.latitude, a.longitude, a.inclusion_flag, l.method, l.route_id, l.area_id,
-       r.area_id AS route_area_id, r.type_group AS route_type_group, r.scorable AS route_scorable, a.year
+       r.area_id AS route_area_id, r.type_group AS route_type_group, r.scorable AS route_scorable, a.year,
+       a.date_confidence
 FROM accidents_clean a
 LEFT JOIN accident_route_links l ON l.accident_id = a.accident_id
 LEFT JOIN canonical_routes r ON r.route_id = l.route_id
@@ -64,6 +65,32 @@ CROSS JOIN generate_series(1, 12) AS m(month)
 LEFT JOIN scoring_unit_features u ON u.unit_kind = 'route' AND u.unit_id = s.route_id AND u.month = m.month
 GROUP BY s.area_id, m.month
 """
+
+
+@dataclass(frozen=True)
+class DatePolicy:
+    """How repaired AAC days count (owner rulings 2026-12-22). likely_weight scales a 'likely'
+    lookup day (1.0 counts it in full, 0.0 drops it). mid_month_daily is for daily-weather
+    estimation only: an 'assumed_mid_month' row is a month row, so month-level counting always
+    has it, and accidents_clean_daily (what localday registers and accident_conditions joins)
+    never does; turning this on needs those series registered first."""
+
+    likely_weight: float = 1.0
+    mid_month_daily: bool = False
+
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.likely_weight <= 1.0:
+            raise ValueError("likely_weight must lie in [0, 1]")
+
+
+DEFAULT_DATE_POLICY = DatePolicy()
+
+
+def daily_eligible(date_precision: str | None, date_confidence: str | None, policy: DatePolicy) -> bool:
+    """Whether an incident's date may be read as one day for daily weather under `policy`."""
+    if date_precision == "day":
+        return not (date_confidence == "likely" and policy.likely_weight == 0.0)
+    return policy.mid_month_daily and date_precision == "month" and date_confidence == "assumed_mid_month"
 
 
 class MissingAreas(RuntimeError):
@@ -170,14 +197,15 @@ def _component(proxy: Mapping[str, Any], key: str) -> Mapping[str, Any] | None:
     return comp
 
 
-async def read_incidents(conn: AsyncConnection) -> list[IncidentRow]:
+async def read_incidents(conn: AsyncConnection, policy: DatePolicy = DEFAULT_DATE_POLICY) -> list[IncidentRow]:
     rows = (await conn.execute(text(INCIDENTS_SQL))).all()
     return [
         IncidentRow(
             accident_id=int(r[0]), date=r[1], date_precision=r[2], year_lo=_int(r[3]), year_hi=_int(r[4]),
             state=r[5], geocode_precision=r[6], lat=_num(r[7]), lon=_num(r[8]), inclusion_flag=r[9],
             link_method=r[10], link_route_id=_int(r[11]), link_area_id=_int(r[12]), route_area_id=_int(r[13]),
-            route_type_group=r[14], route_scorable=r[15], year=_int(r[16]),
+            route_type_group=r[14], route_scorable=r[15], year=_int(r[16]), date_confidence=r[17],
+            weight=policy.likely_weight if r[17] == "likely" else 1.0,
         )
         for r in rows
     ]

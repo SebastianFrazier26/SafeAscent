@@ -180,3 +180,12 @@ def test_flags_carry_ski_approach_and_llm_link():
     p = place(row(inclusion_flag="ski_approach_best_effort", link_method="llm", link_route_id=900000009,
                   route_area_id=900000120, route_type_group="ice", route_scorable=True), AREAS)
     assert p.flags == frozenset({"ski_approach", "llm_link"})
+
+
+def test_flags_carry_the_date_confidence_tags_and_the_weight_rides_along():
+    likely = place(row(date_confidence="likely", weight=0.5), AREAS)
+    assert likely.flags == frozenset({"likely_date"}) and likely.weight == 0.5
+    mid = place(row(date=date(1998, 3, 15), date_precision="month", date_confidence="assumed_mid_month"), AREAS)
+    # Still a month placement: the 15th is never read as the day.
+    assert mid.flags == frozenset({"assumed_mid_month"}) and (mid.lo, mid.hi) == (date(1998, 3, 1), date(1998, 4, 1))
+    assert place(row(date_confidence="exact"), AREAS).flags == frozenset()

@@ -43,6 +43,9 @@ from app.pipelines.validate import ValidationReport
 R1_VERSION = "r1-v1"
 R1V2_VERSION = "r1-v2"
 R2_VERSION = "r2-v1"
+# date_lookups' rules. Defined here so R1/R2 reruns can leave R2l's sourced days alone.
+R2L_VERSION = "r2-lookup-v1"
+R2M_VERSION = "r2-midmonth-v1"
 SUSPECT_FROM_YEAR = 2019
 NEIGHBOURS = 10
 MIN_SIDE = 5
@@ -399,6 +402,8 @@ async def run_r2r1(conn: AsyncConnection, args: argparse.Namespace) -> dict[str,
     # (that key was never written when the date was already right) under a lifted exclusion.
     # It is counted only as superseded, never as r1-v1's year_unverified.
     superseded = await accident_ids_with_revisions(conn, R1V2_VERSION) & fixes.keys()
+    # A day R2l took from a reviewed source is not R1/R2's to put back (D10's undo, R2's month).
+    lookup_dated = await accident_ids_with_revisions(conn, R2L_VERSION)
     r1_changes: list[Change] = []
     r2_changes: list[Change] = []
     r1_report, r2_report = ValidationReport("repair:r1"), ValidationReport("repair:r2")
@@ -409,7 +414,7 @@ async def run_r2r1(conn: AsyncConnection, args: argparse.Namespace) -> dict[str,
         year = _as_year(r["year"])
         live_excluded = _as_str(current[a]["excluded_reason"])
         excluded_elsewhere = live_excluded not in (None, YEAR_UNVERIFIED)
-        if a in superseded:
+        if a in superseded or a in lookup_dated:
             continue
         if a in fixes:
             fix = fixes[a]
@@ -467,6 +472,7 @@ async def run_r2r1(conn: AsyncConnection, args: argparse.Namespace) -> dict[str,
         # Only when non-zero: Task 12's prod dry run must equal branch evidence saved before
         # r1-v2 existed, key for key, and before r1-v2 is applied this is always 0.
         **({"superseded_by_r1v2": len(superseded)} if superseded else {}),
+        **({"dated_by_r2l": len(lookup_dated & current.keys())} if lookup_dated else {}),
     }
 
 
@@ -503,7 +509,7 @@ async def run_r1v2(conn: AsyncConnection, args: argparse.Namespace) -> dict[str,
     await require_r1v1(conn)
     snap = await load_snapshot(conn)
     fixes = r1v2_year_fixes(snap.aac)
-    blocked = await decided_elsewhere(conn)
+    blocked = await decided_elsewhere(conn) | await accident_ids_with_revisions(conn, R2L_VERSION)
     # changes_for only sees the live value: an owner or another rule that set year_unverified
     # itself would read as R1's own exclusion and be lifted.
     exclusion_owned = await decided_elsewhere(conn, ("excluded_reason",))

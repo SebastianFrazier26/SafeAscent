@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.data.repair import activity, area_weekly, dates, dedupe, experience, geocode, legacy_links, severity
+from app.data.repair import activity, area_weekly, date_lookups, dates, dedupe, experience, geocode, legacy_links, severity
 
 Step = Callable[[AsyncConnection, argparse.Namespace], Awaitable[dict[str, object]]]
 STEPS: dict[str, Step] = {
@@ -19,6 +19,9 @@ STEPS: dict[str, Step] = {
     "r9-import": severity.run_r9_import,
     "r1-export": severity.run_r1_export,
     "r1-import": severity.run_r1_import,
+    "r2l": date_lookups.run_r2l,
+    "r2l-export": date_lookups.run_r2l_export,
+    "r2m": date_lookups.run_r2m,
     "r1v2": dates.run_r1v2,
     "r1v2-backtest": dates.run_r1v2_backtest,
     "r1v2-export": severity.run_r1v2_export,
@@ -52,7 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m app.data.repair")
     parser.add_argument("step", choices=sorted(STEPS))
     parser.add_argument("--apply", action="store_true", help="write changes (default: dry run)")
-    parser.add_argument("--review-file", help="decisions CSV for *-import steps")
+    parser.add_argument("--review-file", help="decisions CSV for *-import steps; r2l/r2l-export: the reviewed date-lookup CSV")
     parser.add_argument("--out", help="output path for *-export steps")
     parser.add_argument(
         "--overwrite", action="store_true", help="*-export (and r5 --apply): replace an existing file (it may hold filled decisions); r5-import: replace earlier owner decisions"

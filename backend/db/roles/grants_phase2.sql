@@ -234,6 +234,14 @@ REVOKE UPDATE ON internal.exposure_index FROM ingest;
 GRANT SELECT, INSERT, DELETE ON internal.exposure_index TO ingest;
 \endif
 
+-- Date confidence (0019). A column, not a relation, so it is gated on the column itself, not on
+-- the block list. r2l/r2m write it through the repair framework like every repair column.
+SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.accidents'::regclass
+               AND attname = 'date_confidence' AND NOT attisdropped) AS at_0019 \gset
+\if :at_0019
+GRANT UPDATE (date_confidence) ON public.accidents TO ingest;
+\endif
+
 RESET ROLE;
 COMMIT;
 \echo 'phase 2 grants applied'

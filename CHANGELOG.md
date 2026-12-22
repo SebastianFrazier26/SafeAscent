@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### R2l/R2m: accident days from the reviewed date lookups, then the mid-month stand-in - 2026-12-22
+
+- Owner rulings 2026-12-22: lookup days are applied, `likely` ones counted and tagged; after the lookups a month-only AAC record keeps its stored 15th, tagged. New repair steps `r2l --review-file <lookups> [--apply]` (rule `r2-lookup-v1`), `r2l-export` (owner review list) and `r2m [--apply]` (rule `r2-midmonth-v1`, refuses until an `r2l` apply is logged), in `app/data/repair/date_lookups.py`. A found day is written only when it agrees with the stored month and year (a year row: R1's range, else its year; an unknown row: R1's range); `year_check`/`shared_event`/`candidate_in_note` rows, contradictions and owner-decided rows go to the export. The lookup URL is never stored. `r2r1` and `r1v2` reruns skip rows R2l dated.
+- Migration `0019_accident_date_confidence` (not applied anywhere; down_revision points at main's 0013 until 0014-0018 merge, then `0018_route_daily_scores`): `accidents.date_confidence` (`exact`/`likely`/`assumed_mid_month`, a mid-month tag only on a month row at its 15th), appended to `accidents_clean` and `accidents_clean_daily`; the daily view still keeps day rows only. `grants_phase2.sql` grants ingest `UPDATE (date_confidence)` once the column exists; `verify_roles_phase2.sql` expects it.
+- Training: placements carry `likely_date`/`assumed_mid_month` flags; `dataset.DatePolicy` (`likely_weight`, default 1.0; `mid_month_daily`, default off) and `daily_eligible`.
+- Read-only replay on `r5v4-rehearsal`: 245 exact and 147 likely days, 24 rows for owner review, 1,204 mid-month tags. Runbook `docs/runbooks/2026-12-22-r2l-lookup-dates.md` (not yet run).
+
 ### Frontend: lighter first load - 2026-12-22
 
 - The route analytics modal (with recharts) is lazy-loaded and prefetched when the browser is idle; the entry chunk drops from 1,306 KB (390 KB gzip) to 745 KB (227 KB gzip).

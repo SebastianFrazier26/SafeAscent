@@ -1,0 +1,123 @@
+import importlib.util
+from pathlib import Path
+
+import pytest
+from alembic import command
+
+from app.ml.dataset import DatePolicy, daily_eligible
+from tests.pgtest import fetch, migrated_db, requires_pg, run_sql
+from tests.test_migration_0006 import CLEAN_COLUMNS
+from tests.test_migrations import _alembic_cfg
+
+REV_0013 = "0013_drop_legacy_weather"
+REV_0019 = "0019_accident_date_confidence"
+
+SEED = """
+INSERT INTO accidents (accident_id, source, date, is_canonical, activity_class, country, date_precision, date_confidence)
+VALUES
+  (1, 'AAC', '2010-07-02', true, 'climbing', 'US', 'day',   NULL),
+  (2, 'AAC', '2010-07-03', true, 'climbing', 'US', 'day',   'exact'),
+  (3, 'AAC', '2010-07-04', true, 'climbing', 'US', 'day',   'likely'),
+  (4, 'AAC', '2010-07-15', true, 'climbing', 'US', 'month', 'assumed_mid_month'),
+  (5, 'AAC', '2010-08-15', true, 'climbing', 'US', 'month', NULL);
+"""
+
+
+def _load():
+    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / f"{REV_0019}.py"
+    spec = importlib.util.spec_from_file_location("m0019", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _columns(name: str, view: str) -> list[str]:
+    return [r[0] for r in fetch(name, "SELECT column_name::text FROM information_schema.columns "
+                                      f"WHERE table_schema = 'public' AND table_name = '{view}' ORDER BY ordinal_position")]
+
+
+def test_0019_fits_alembic_version_and_extends_0006_verbatim():
+    m = _load()
+    assert len(REV_0019) <= 32
+    assert list(m.EXPECTED_BEFORE) == CLEAN_COLUMNS
+    spec = importlib.util.spec_from_file_location(
+        "m0006", Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0006_accidents_clean.py")
+    assert spec is not None and spec.loader is not None
+    m6 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m6)
+    assert m.COLUMNS_0006 == m6.COLUMNS
+
+
+@requires_pg
+def test_0019_views_carry_the_tag_and_the_daily_view_keeps_only_day_rows():
+    with migrated_db("head", SEED) as name:
+        for view in ("accidents_clean", "accidents_clean_daily"):
+            assert _columns(name, view) == [*CLEAN_COLUMNS, "date_confidence"]
+        assert fetch(name, "SELECT accident_id, date_confidence FROM accidents_clean_daily ORDER BY 1") == [
+            (1, None), (2, "exact"), (3, "likely")]
+        assert fetch(name, "SELECT count(*) FROM accidents_clean") == [(5,)]
+
+
+@requires_pg
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "UPDATE accidents SET date_confidence = 'guessed' WHERE accident_id = 1",
+        "UPDATE accidents SET date_confidence = 'assumed_mid_month' WHERE accident_id = 1",
+        "UPDATE accidents SET date = '2010-07-16' WHERE accident_id = 4",
+        "UPDATE accidents SET date_precision = 'day' WHERE accident_id = 4",
+    ],
+)
+def test_0019_checks_refuse_a_bad_tag(bad):
+    with migrated_db("head", SEED) as name:
+        with pytest.raises(Exception, match="check"):
+            run_sql(name, bad)
+
+
+@requires_pg
+def test_0019_downgrade_refuses_while_tagged_then_restores_0006_views():
+    with migrated_db("head", SEED) as name:
+        with pytest.raises(Exception, match="refusing to downgrade 0019"):
+            command.downgrade(_alembic_cfg(name), REV_0013)
+        run_sql(name, "UPDATE accidents SET date_confidence = NULL")
+        command.downgrade(_alembic_cfg(name), REV_0013)
+        for view in ("accidents_clean", "accidents_clean_daily"):
+            assert _columns(name, view) == CLEAN_COLUMNS
+        assert _columns(name, "accident_conditions")[:2] == ["accident_id", "day_offset"]
+        command.upgrade(_alembic_cfg(name), "head")
+
+
+@requires_pg
+def test_0019_refuses_to_extend_a_view_it_does_not_know():
+    with migrated_db(REV_0013) as name:
+        run_sql(name, "CREATE OR REPLACE VIEW accidents_clean AS SELECT *, 1 AS extra FROM ("
+                      "SELECT accident_id, source, source_id, date, year, date_precision, year_source, year_lo, year_hi, "
+                      "state, country, mountain, route, latitude, longitude, coordinates, elevation_meters, "
+                      "geocode_precision, accident_type, activity, activity_class, inclusion_flag, injury_severity, "
+                      "severity_scale, incident_group_id, mp_route_id, exp_years_climbing, exp_stated_level, "
+                      "exp_first_season, guided, source_url, false AS point_trusted FROM accidents) s")
+        with pytest.raises(Exception, match="not the view this revision extends"):
+            command.upgrade(_alembic_cfg(name), REV_0019)
+
+
+@pytest.mark.parametrize(
+    ("precision", "confidence", "policy", "expected"),
+    [
+        ("day", None, DatePolicy(), True),
+        ("day", "exact", DatePolicy(), True),
+        ("day", "likely", DatePolicy(), True),
+        ("day", "likely", DatePolicy(likely_weight=0.0), False),
+        ("month", "assumed_mid_month", DatePolicy(), False),
+        ("month", "assumed_mid_month", DatePolicy(mid_month_daily=True), True),
+        ("month", None, DatePolicy(mid_month_daily=True), False),
+        ("year", None, DatePolicy(mid_month_daily=True), False),
+    ],
+)
+def test_daily_eligible(precision, confidence, policy, expected):
+    assert daily_eligible(precision, confidence, policy) is expected
+
+
+def test_date_policy_refuses_a_weight_outside_0_1():
+    with pytest.raises(ValueError):
+        DatePolicy(likely_weight=1.5)

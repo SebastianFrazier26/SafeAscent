@@ -268,7 +268,7 @@ FROM cols;
 -- description, source, source_id or accident_id), plus mp_route_id (R3's link clear, then R11's
 -- fills) and plan 3's tz; SELECT on accidents_raw only the R1-R4 inputs. INSERT (R11) is exactly
 -- accident_facts.INSERT_COLUMNS: never accident_id, location, tags or elevation_meters.
--- mp_route_id is block 0005's; tz and INSERT are block 0007's.
+-- mp_route_id is block 0005's; tz and INSERT are block 0007's; date_confidence is 0019's column.
 WITH at5 AS (SELECT active FROM blocks WHERE rev = '0005'),
 at7 AS (SELECT active FROM blocks WHERE rev = '0007'),
 cols AS (
@@ -277,7 +277,9 @@ cols AS (
                        'year_source', 'year_lo', 'year_hi', 'geocode_precision', 'geocode_method',
                        'activity_class', 'activity_rule_version', 'inclusion_flag', 'incident_group_id',
                        'is_canonical', 'severity_scale', 'excluded_reason', 'source_url', 'updated_at',
-                       'exp_years_climbing', 'exp_stated_level', 'exp_first_season', 'guided', 'exp_rule_version')
+                       'exp_years_climbing', 'exp_stated_level', 'exp_first_season', 'guided', 'exp_rule_version',
+                       -- 0019: matches only once the column exists.
+                       'date_confidence')
            OR ((SELECT active FROM at5) AND a.attname = 'mp_route_id')
            OR ((SELECT active FROM at7) AND a.attname = 'tz')
            AS may_update,
