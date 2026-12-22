@@ -41,8 +41,10 @@ INSERT INTO block_objects VALUES
   ('0015', 'internal.story_death_tags', 'r');
 
 -- active: every relation of the block exists, so all of its expectations below apply.
+-- rank: chain order, as grants_phase2.sql (0010s, 0014 and 0015 run between 0010 and 0011).
 CREATE TEMP TABLE blocks AS
-SELECT o.rev, bool_and(r.tbl IS NOT NULL) AS active, bool_or(r.tbl IS NOT NULL) AS present
+SELECT o.rev, CASE o.rev WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 ELSE o.rev::numeric END AS rank,
+       bool_and(r.tbl IS NOT NULL) AS active, bool_or(r.tbl IS NOT NULL) AS present
 FROM block_objects o LEFT JOIN rels r ON r.tbl = o.tbl
 GROUP BY o.rev;
 
@@ -54,7 +56,7 @@ SELECT 'migration block ' || b.rev || ' is complete or absent', b.active OR NOT 
 FROM blocks b
 UNION ALL
 SELECT 'migration block ' || b.rev || ' is absent, or every earlier block is present',
-       NOT b.present OR NOT EXISTS (SELECT 1 FROM blocks e WHERE e.rev < b.rev AND NOT e.active)
+       NOT b.present OR NOT EXISTS (SELECT 1 FROM blocks e WHERE e.rank < b.rank AND NOT e.active)
 FROM blocks b
 UNION ALL
 SELECT 'block ' || o.rev || ' relation exists with its expected kind: ' || o.tbl,
@@ -84,10 +86,8 @@ INSERT INTO role_checks
 SELECT 'alembic_version holds exactly one NNNN_ (or NNNNs_) revision',
        :recorded_count = 1 AND :'recorded_version' ~ '^[0-9]{4}s?_'
 UNION ALL
--- Block keys compare as text: '0010' < '0010s' < '0011', the order the chain runs in (0010s, the
--- supplemental catalog, sits between 0010 and 0011; owner ruling 2026-12-21).
 SELECT 'migration block ' || b.rev || ' presence matches alembic_version',
-       coalesce(b.present = (b.rev <= substring(:'recorded_version' from '^[0-9]{4}s?(?=_)')), false)
+       coalesce(b.present = (b.rank <= CASE (substring(:'recorded_version' from '^[0-9]{4}s?(?=_)')) WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 ELSE (substring(:'recorded_version' from '^[0-9]{4}s?(?=_)'))::numeric END), false)
 FROM blocks b;
 
 INSERT INTO role_checks
@@ -197,14 +197,14 @@ INSERT INTO ingest_privs VALUES
   -- Exposure (0011): snapshots are cleared, reinserted and pruned, never updated.
   ('internal.exposure_index', 'SELECT'), ('internal.exposure_index', 'INSERT'),
   ('internal.exposure_index', 'DELETE'),
+  -- Story death tags (0015): owner tags in, changed or withdrawn.
+  ('internal.story_death_tags', 'SELECT'), ('internal.story_death_tags', 'INSERT'),
+  ('internal.story_death_tags', 'UPDATE'), ('internal.story_death_tags', 'DELETE'),
   -- Supplemental catalog (0010s): upserted, withdrawn by status, never deleted.
   ('public.supplemental_areas', 'SELECT'), ('public.supplemental_areas', 'INSERT'),
   ('public.supplemental_areas', 'UPDATE'),
   ('public.supplemental_routes', 'SELECT'), ('public.supplemental_routes', 'INSERT'),
-  ('public.supplemental_routes', 'UPDATE'),
-  -- Story death tags (0015): owner tags in, changed or withdrawn.
-  ('internal.story_death_tags', 'SELECT'), ('internal.story_death_tags', 'INSERT'),
-  ('internal.story_death_tags', 'UPDATE'), ('internal.story_death_tags', 'DELETE');
+  ('public.supplemental_routes', 'UPDATE');
 -- Plan 3 reads the 0006 clean views. R7: area_weekly_weather SELECT is table-level; UPDATE is
 -- column-level (longitude only), checked below.
 INSERT INTO ingest_privs

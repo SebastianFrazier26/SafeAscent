@@ -5,7 +5,8 @@ tags those that clearly say two or more died").
 The file is the agent's tag sheet with the owner's column filled: every row carries `owner_check`
 `ok` (take the agent's verdict), `tag` or `no`; an `unclear` verdict needs `tag` or `no`. A blank
 answer fails the whole file, so an unread row is never taken as a yes. `owner_deaths` overrides the
-agent's `deaths_stated`."""
+agent's `deaths_stated`. Only the file's rows are decided: an accident absent from the file keeps
+any tag it already holds (withdraw one with a `no` row and `--overwrite`)."""
 
 from __future__ import annotations
 
