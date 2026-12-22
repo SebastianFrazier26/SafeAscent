@@ -26,7 +26,7 @@ SET ROLE migrator;
 -- tests/test_roles_phase2.py pins the two copies equal). to_regclass is safe here: migrator owns
 -- schema internal.
 SELECT trim(leading '; ' from problems) = '' AS blocks_ok, problems AS block_problems,
-       at_0005, at_0007, at_0008, at_0009, at_0010, at_0011, at_0010s
+       at_0005, at_0007, at_0008, at_0009, at_0010, at_0011, at_0010s, at_0015
 FROM (
   WITH objects (rev, rel) AS (VALUES
     ('0004', 'public.source_ingest_log'), ('0004', 'internal.accident_revisions'),
@@ -45,9 +45,10 @@ FROM (
     ('0010', 'public.accident_legacy_links'), ('0010', 'public.accident_route_links'),
     ('0010', 'internal.r10_unresolved'), ('0010', 'internal.r10_llm_calls'), ('0010', 'internal.r10_llm_gates'),
     ('0011', 'internal.exposure_index'),
-    ('0010s', 'public.supplemental_areas'), ('0010s', 'public.supplemental_routes')),
-  -- Chain order, not number order (owner ruling 2026-12-21, mig-order): 0010s, 0014 and 0015 run between 0010
-  -- and 0011. verify_roles_phase2.sql ranks the same way.
+    ('0010s', 'public.supplemental_areas'), ('0010s', 'public.supplemental_routes'),
+    ('0015', 'internal.story_death_tags')),
+  -- Chain order, not number order (owner ruling 2026-12-21, mig-order; main session 2026-12-22): 0010s,
+  -- 0014 and 0015 run between 0010 and 0011. verify_roles_phase2.sql ranks the same way.
   blocks AS (
     SELECT rev, CASE rev WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 ELSE rev::numeric END AS rank,
            bool_and(to_regclass(rel) IS NOT NULL) AS complete, bool_or(to_regclass(rel) IS NOT NULL) AS present
@@ -62,8 +63,8 @@ FROM (
          -- A rev dropped from the list above would leave its flag NULL, which \gset unsets and \if
          -- reads as false with only a warning: so the list itself must hold all nine.
          || CASE WHEN (SELECT array_agg(rev ORDER BY rev) FROM blocks)
-                      = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0010s', '0011'] THEN ''
-                 ELSE '; block list does not hold exactly 0004-0010, 0010s and 0011' END
+                      = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0010s', '0011', '0015'] THEN ''
+                 ELSE '; block list does not hold exactly 0004-0010, 0010s, 0011 and 0015' END
            AS problems,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0005'), false) AS at_0005,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0007'), false) AS at_0007,
@@ -71,7 +72,8 @@ FROM (
          coalesce(bool_or(complete) FILTER (WHERE rev = '0009'), false) AS at_0009,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0010'), false) AS at_0010,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0011'), false) AS at_0011,
-         coalesce(bool_or(complete) FILTER (WHERE rev = '0010s'), false) AS at_0010s
+         coalesce(bool_or(complete) FILTER (WHERE rev = '0010s'), false) AS at_0010s,
+         coalesce(bool_or(complete) FILTER (WHERE rev = '0015'), false) AS at_0015
   FROM blocks
 ) s \gset
 \if :blocks_ok
@@ -240,6 +242,11 @@ GRANT UPDATE (state) ON public.accidents TO ingest;
 \if :at_0011
 REVOKE UPDATE ON internal.exposure_index FROM ingest;
 GRANT SELECT, INSERT, DELETE ON internal.exposure_index TO ingest;
+\endif
+
+-- Story death tags (0015): mf-tags-import inserts, changes and (with --overwrite) withdraws owner tags.
+\if :at_0015
+GRANT SELECT, INSERT, UPDATE, DELETE ON internal.story_death_tags TO ingest;
 \endif
 
 -- Supplemental catalog (0010s, owner 2026-12-21): app.pipelines.supplemental_catalog upserts the
