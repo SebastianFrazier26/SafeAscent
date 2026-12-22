@@ -10,7 +10,7 @@ from tests.pgtest import fetch, migrated_db, requires_pg, run_sql
 from tests.test_migration_0006 import CLEAN_COLUMNS
 from tests.test_migrations import ADMIN_URL, _alembic_cfg, _execute
 
-REV_0013 = "0013_drop_legacy_weather"
+REV_PREV = "0010s_supplemental_catalog"  # re-chained after 0010s (2026-12-22)
 REV_0014 = "0014_multi_fatal_severity"
 VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
 
@@ -50,7 +50,7 @@ def test_0014_literals_match_the_model_and_0006():
                                                                incidents.MULTI_FATAL_MIN_DEATHS)
     m6 = _load("0006_accidents_clean")
     assert m.COLUMNS_0006 == m6.COLUMNS
-    assert m.down_revision == REV_0013 and len(REV_0014) <= 32
+    assert m.down_revision == REV_PREV and len(REV_0014) <= 32
 
 
 @requires_pg
@@ -70,7 +70,7 @@ def test_0014_counts_park_service_decedents_and_tags_multi_fatal():
 @requires_pg
 def test_0014_downgrade_restores_the_0006_views():
     with migrated_db(REV_0014, SEED) as name:
-        command.downgrade(_alembic_cfg(name), REV_0013)
+        command.downgrade(_alembic_cfg(name), REV_PREV)
         cols = fetch(name, "SELECT column_name::text FROM information_schema.columns "
                            "WHERE table_schema = 'public' AND table_name = 'accidents_clean' ORDER BY ordinal_position")
         assert [c for (c,) in cols] == CLEAN_COLUMNS
@@ -94,7 +94,7 @@ def test_0014_round_trip_keeps_accident_conditions_and_the_views_grants():
     role = f"t0014_{uuid.uuid4().hex[:10]}"
     asyncio.run(_execute(ADMIN_URL, f'CREATE ROLE "{role}" NOLOGIN'))
     try:
-        with migrated_db(REV_0013, SEED) as name:
+        with migrated_db(REV_PREV, SEED) as name:
             before = fetch(name, VIEWDEFS)
             assert [v for v, _ in before] == ["accident_conditions", "accidents_clean", "accidents_clean_daily"]
             command.upgrade(_alembic_cfg(name), REV_0014)
@@ -107,7 +107,7 @@ def test_0014_round_trip_keeps_accident_conditions_and_the_views_grants():
             assert {("accident_conditions", role, "SELECT", False), ("accidents_clean_daily", role, "SELECT", True),
                     ("accident_conditions", "PUBLIC", "SELECT", False)} <= set(granted)
 
-            command.downgrade(_alembic_cfg(name), REV_0013)
+            command.downgrade(_alembic_cfg(name), REV_PREV)
             assert fetch(name, VIEWDEFS) == before
             assert fetch(name, ACLS) == granted
             assert fetch(name, "SELECT count(*) FROM accident_conditions") == [(0,)]

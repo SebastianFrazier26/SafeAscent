@@ -9,9 +9,7 @@ from collections.abc import Awaitable, Callable
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.data.repair import (
-    activity, area_weekly, d3_apply, dates, death_tags, dedupe, experience, geocode, legacy_links, severity,
-)
+from app.data.repair import activity, area_weekly, d3_apply, dates, death_tags, dedupe, experience, geocode, legacy_links, severity
 
 Step = Callable[[AsyncConnection, argparse.Namespace], Awaitable[dict[str, object]]]
 STEPS: dict[str, Step] = {
@@ -57,7 +55,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m app.data.repair")
     parser.add_argument("step", choices=sorted(STEPS))
     parser.add_argument("--apply", action="store_true", help="write changes (default: dry run)")
-    parser.add_argument("--review-file", help="decisions CSV for *-import steps")
+    parser.add_argument(
+        "--review-file",
+        help="decisions CSV for *-import steps (mf-tags-import: accidents absent from the file keep any tag they hold)",
+    )
     parser.add_argument("--out", help="output path for *-export steps")
     parser.add_argument("--kept-file", help="d3-links: the kept-link proposals CSV (held_links_v2 --kept-out)")
     parser.add_argument("--mp-only", action="store_true",

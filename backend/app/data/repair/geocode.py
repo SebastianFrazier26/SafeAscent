@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.data.repair import review
 from app.data.repair.checks import YES_NO, agreement, record_check, refuse_ineligible
-from app.data.repair.framework import LOCATION, Change, fetch_accidents, run_step
+from app.data.repair.framework import pending, LOCATION, Change, fetch_accidents, run_step
 from app.data.repair.sources import SourceFamily, source_family
 from app.pipelines.area_tree import LocationRow, build_area_tree, root_state
 from app.pipelines.geo import haversine_km
@@ -33,7 +33,10 @@ from app.pipelines.validate import ValidationReport, in_us
 # Bump after any gnis_summits or mp_locations reload, not only on a code change: a revision is
 # recorded once per (accident, field, rule_version), so a rerun under the same version skips every
 # row the reloaded data would change.
-R3_VERSION = "r3-v7"
+# r3-v8 (2026-12-22): a blank snapshot state reads the owner-reviewed D3 backfill (d3-state-v1), so a
+# backfilled foreign place gets its country and leaves accidents_clean (owner: "record canadian
+# accidents but leave out for now"). A new version, because every field's revision is keyed by it.
+R3_VERSION = "r3-v8"
 # Owner decisions. Every r3-review-* revision freezes the row against later R3 runs.
 R3_REVIEW_VERSION = "r3-review-v1"
 R3_PICK_VERSION = "r3-review-pick-v1"
@@ -709,6 +712,12 @@ async def _mp_index(conn: AsyncConnection) -> MpAreaIndex:
     ))
 
 
+D3_STATE_SQL = (
+    "SELECT DISTINCT ON (accident_id) accident_id, new_value FROM internal.accident_revisions "
+    "WHERE field = 'state' AND rule_version LIKE 'd3-state-%' ORDER BY accident_id, id DESC"
+)
+
+
 async def raw_geo_rows(conn: AsyncConnection) -> dict[int, GeoRow]:
     result = await conn.execute(
         text(
@@ -717,6 +726,11 @@ async def raw_geo_rows(conn: AsyncConnection) -> dict[int, GeoRow]:
         )
     )
     rows = {int(r.accident_id): _geo_row(dict(r._mapping)) for r in result}
+    backfilled = await conn.execute(text(D3_STATE_SQL))
+    for accident_id, state in backfilled.all():
+        row = rows.get(int(accident_id))
+        if row is not None and not (row.state or "").strip() and state:
+            rows[int(accident_id)] = replace(row, state=str(state))
     if not rows:
         raise SystemExit("internal.accidents_raw is empty: 0004 snapshots accidents before any repair")
     return rows
@@ -839,6 +853,12 @@ async def run_r3(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, o
         else:
             report.quarantine(str(fix.accident_id), fix.method)
     summary = await run_step(conn, step="r3", rule_version=R3_VERSION, changes=changes, report=report, apply=args.apply)
+    if not args.apply:
+        # `proposed` lists every labelled field; this is what an apply would actually write, by row, so a
+        # runbook can gate on exactly which accidents change.
+        would = await pending(conn, changes, rule_version=R3_VERSION)
+        summary |= {"would_change": dict(sorted(Counter(c.field for c in would).items())),
+                    "would_change_ids": sorted({c.accident_id for c in would})}
     # CLI output only. A missing alias feature means "Denali" rows silently stop resolving.
     missing = sorted(set(GNIS_ALIASES) - index.ids)
     return summary | {

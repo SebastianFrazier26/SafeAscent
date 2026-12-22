@@ -47,18 +47,21 @@ FROM (
     ('0011', 'internal.exposure_index'),
     ('0010s', 'public.supplemental_areas'), ('0010s', 'public.supplemental_routes'),
     ('0015', 'internal.story_death_tags')),
+  -- Chain order, not number order (owner ruling 2026-12-21, mig-order; main session 2026-12-22): 0010s,
+  -- 0014 and 0015 run between 0010 and 0011. verify_roles_phase2.sql ranks the same way.
   blocks AS (
-    SELECT rev, bool_and(to_regclass(rel) IS NOT NULL) AS complete, bool_or(to_regclass(rel) IS NOT NULL) AS present
+    SELECT rev, CASE rev WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 ELSE rev::numeric END AS rank,
+           bool_and(to_regclass(rel) IS NOT NULL) AS complete, bool_or(to_regclass(rel) IS NOT NULL) AS present
     FROM objects GROUP BY rev)
   SELECT coalesce((SELECT string_agg(p, '; ' ORDER BY b.rev, p)
                     FROM blocks b CROSS JOIN LATERAL (VALUES
                       (CASE WHEN b.rev = '0004' AND NOT b.complete
                             THEN '0004 incomplete (run at 0004_phase2a_foundation or later)' END),
                       (CASE WHEN b.present AND NOT b.complete THEN b.rev || ' partial' END),
-                      (CASE WHEN b.present AND EXISTS (SELECT 1 FROM blocks e WHERE e.rev < b.rev AND NOT e.complete)
+                      (CASE WHEN b.present AND EXISTS (SELECT 1 FROM blocks e WHERE e.rank < b.rank AND NOT e.complete)
                             THEN b.rev || ' present after an absent block' END)) AS v(p)), '')
          -- A rev dropped from the list above would leave its flag NULL, which \gset unsets and \if
-         -- reads as false with only a warning: so the list itself must hold all ten.
+         -- reads as false with only a warning: so the list itself must hold all nine.
          || CASE WHEN (SELECT array_agg(rev ORDER BY rev) FROM blocks)
                       = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0010s', '0011', '0015'] THEN ''
                  ELSE '; block list does not hold exactly 0004-0010, 0010s, 0011 and 0015' END
@@ -241,16 +244,16 @@ REVOKE UPDATE ON internal.exposure_index FROM ingest;
 GRANT SELECT, INSERT, DELETE ON internal.exposure_index TO ingest;
 \endif
 
+-- Story death tags (0015): mf-tags-import inserts, changes and (with --overwrite) withdraws owner tags.
+\if :at_0015
+GRANT SELECT, INSERT, UPDATE, DELETE ON internal.story_death_tags TO ingest;
+\endif
+
 -- Supplemental catalog (0010s, owner 2026-12-21): app.pipelines.supplemental_catalog upserts the
 -- reviewed supplemental routes and areas, and their catalog rows through the 0008 grants above.
 -- A route is withdrawn by status, never deleted (accident links may name it), so no DELETE.
 \if :at_0010s
 GRANT SELECT, INSERT, UPDATE ON public.supplemental_areas, public.supplemental_routes TO ingest;
-\endif
-
--- Story death tags (0015): mf-tags-import inserts, changes and (with --overwrite) withdraws owner tags.
-\if :at_0015
-GRANT SELECT, INSERT, UPDATE, DELETE ON internal.story_death_tags TO ingest;
 \endif
 
 RESET ROLE;

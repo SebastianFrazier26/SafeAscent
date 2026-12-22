@@ -16,7 +16,7 @@ dependants: accident_conditions (0007) reads accidents_clean_daily and survives 
 from alembic import op
 
 revision = "0014_multi_fatal_severity"
-down_revision = "0013_drop_legacy_weather"
+down_revision = "0010s_supplemental_catalog"
 branch_labels = None
 depends_on = None
 
