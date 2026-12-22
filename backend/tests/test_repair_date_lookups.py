@@ -71,6 +71,9 @@ def test_read_lookups_parses_flags_and_refuses_malformed_rows(tmp_path):
         read_lookups(_csv(tmp_path / "dup.csv", [{"internal_id": "1", "confidence": "none"}] * 2))
 
 
+JUL1, RAW = date(2010, 7, 1), date(2023, 4, 2)
+
+
 @pytest.mark.parametrize(
     ("lookup", "live", "expected"),
     [
@@ -94,14 +97,18 @@ def test_read_lookups_parses_flags_and_refuses_malformed_rows(tmp_path):
         # The lookup may have been made against the snapshot date R1 later moved.
         (_lk(stored=date(2023, 6, 15)), _live(raw=date(2023, 6, 15)), ("apply", "exact")),
         # Year rows: R1's range when it left one, else the stored year; the month is free.
-        (_lk(found=date(2009, 2, 3), stored=None), _live(date(2010, 7, 1), "year", lo=2009, hi=2010), ("apply", "exact")),
-        (_lk(found=date(2008, 2, 3), stored=None), _live(date(2010, 7, 1), "year", lo=2009, hi=2010),
-         ("review", "outside_r1_range")),
-        (_lk(found=date(2010, 2, 3), stored=None), _live(date(2010, 7, 1), "year"), ("apply", "exact")),
-        (_lk(found=date(2009, 2, 3), stored=None), _live(date(2010, 7, 1), "year"), ("review", "year_contradiction")),
-        # Unknown rows only inside R1's range.
-        (_lk(found=date(2009, 2, 3), stored=None), _live(None, "unknown", year=None, lo=2008, hi=2010), ("apply", "exact")),
-        (_lk(found=date(2009, 2, 3), stored=None), _live(None, "unknown", year=None), ("review", "unknown_without_range")),
+        (_lk(found=date(2009, 2, 3), stored=JUL1), _live(JUL1, "year", lo=2009, hi=2010), ("apply", "exact")),
+        (_lk(found=date(2008, 2, 3), stored=JUL1), _live(JUL1, "year", lo=2009, hi=2010), ("review", "outside_r1_range")),
+        (_lk(found=date(2010, 2, 3), stored=JUL1), _live(JUL1, "year"), ("apply", "exact")),
+        (_lk(found=date(2009, 2, 3), stored=JUL1), _live(JUL1, "year"), ("review", "year_contradiction")),
+        # Unknown rows only inside R1's range; their lookup was made against the snapshot date.
+        (_lk(found=date(2009, 2, 3), stored=RAW), _live(None, "unknown", year=None, lo=2008, hi=2010, raw=RAW),
+         ("apply", "exact")),
+        (_lk(found=date(2009, 2, 3), stored=RAW), _live(None, "unknown", year=None, raw=RAW),
+         ("review", "unknown_without_range")),
+        # A found day with no stored date to check against is refused, never written.
+        (_lk(stored=None), _live(), ("review", "no_stored_date")),
+        (_lk(found=None, confidence="none", stored=None), _live(), ("skip", "no_day")),
     ],
 )
 def test_judge(lookup, live, expected):

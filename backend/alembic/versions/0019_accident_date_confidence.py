@@ -8,7 +8,9 @@ readers are unchanged and accidents_clean_daily (day precision only) keeps it ou
 weather series by default. NULL is every other row: a day the source itself gave, or no day.
 
 accidents_clean and accidents_clean_daily gain the column at the end (CREATE OR REPLACE keeps the
-grants and accident_conditions). The lookup's source URL is not stored: news URLs carry names.
+grants and accident_conditions; test_migration_0019 pins it). The downgrade drops and rebuilds the
+three views, which loses their grants: after a downgrade rerun grants_phase2.sql then
+verify_roles_phase2.sql, and grants_phase3.sql then verify_roles_phase3.sql. The lookup's source URL is not stored: news URLs carry names.
 
 Numbering is fixed by the main session: 0014-0017 and 0018_route_daily_scores come first.
 Expected down_revision: "0018_route_daily_scores". None of those is merged yet, so it points at
@@ -111,8 +113,7 @@ def downgrade() -> None:
         raise RuntimeError(f"refusing to downgrade 0019: {n} accidents carry a date_confidence (r2l/r2m repairs)")
     op.execute("SET LOCAL lock_timeout = '5s'")
     # CREATE OR REPLACE cannot drop a column, and accident_conditions (0007) reads the daily view:
-    # rebuild all three as they were. Dropping loses their grants: rerun grants_phase2.sql and
-    # grants_phase3.sql after a downgrade.
+    # rebuild all three as they were. Dropping loses their grants (see the docstring).
     op.execute("DROP VIEW accident_conditions")
     op.execute("DROP VIEW accidents_clean_daily")
     op.execute("DROP VIEW accidents_clean")

@@ -8,7 +8,9 @@ Same conventions as `2026-11-15-prod-rollout.md`: main checkout, from `backend/`
 
 After the r5-v4 runbook (`2026-12-21-r5-v4-same-day-merge.md`, P3b included) and the D3 steps; before Stage C3's `localday register` and before any training run. `accidents_clean_daily` (what `localday register` and `accident_conditions` read) holds day rows only, so a row that gains its day after registration has no incident series at its new date.
 
-0019 first (owner session): `MIG alembic upgrade 0019_accident_date_confidence`, then `grants_phase2.sql` and `verify_roles_phase2.sql` (ingest gets `UPDATE (date_confidence)`), then `grants_phase3.sql` and `verify_roles_phase3.sql`. 0019's down_revision must point at the head the main session merged last (expected `0018_route_daily_scores`), with its `CLEAN_SELECT` carrying that head's `accidents_clean` columns; the upgrade refuses otherwise, and changes nothing.
+**Deploy gate: 0019 must be on production before this code deploys.** `app/models/accident.py` maps `accidents.date_confidence`, so an API or worker image built from this code fails against a database without the column.
+
+0019 first (owner session): `MIG alembic upgrade 0019_accident_date_confidence`, then `grants_phase2.sql` and `verify_roles_phase2.sql` (ingest gets `UPDATE (date_confidence)`), then `grants_phase3.sql` and `verify_roles_phase3.sql`. 0019's down_revision must point at the head the main session merged last (expected `0018_route_daily_scores`), with its `CLEAN_SELECT` carrying that head's `accidents_clean` columns; the upgrade refuses otherwise, and changes nothing. A downgrade of 0019 drops and rebuilds `accidents_clean`, `accidents_clean_daily` and `accident_conditions`, which loses their grants: after one, rerun `grants_phase2.sql` then `verify_roles_phase2.sql`, and `grants_phase3.sql` then `verify_roles_phase3.sql`.
 
 ## Inputs
 
@@ -17,6 +19,10 @@ After the r5-v4 runbook (`2026-12-21-r5-v4-same-day-merge.md`, P3b included) and
 ## What r2l does
 
 A found day is written (`date`, `date_precision = 'day'`, `date_confidence` `exact`/`likely`; `year`, `year_lo`/`year_hi` collapsed to one year and `year_source = 'date_lookup'` when R1 left a range) only when it agrees with the stored date: same month and year for a month row; for a year row, inside R1's `[year_lo, year_hi]` or else the stored year; for an unknown row, inside R1's range (R1's own `year_unverified` exclusion is then lifted). Never written, listed by `r2l-export`: notes flagged `year_check` or `shared_event`, `candidate_in_note` rows, contradictions, a source id that does not match, a stored date that moved since the lookup, and any row whose date an owner decision or a non-R1/R2 rule set. The URL is not stored (news URLs carry names); the audit method is `r2l-lookup:<source_type>`. R1/R2 reruns (`r2r1`, `r1v2`) skip every row R2l dated.
+
+A row with a found day but a blank `stored_date` in the lookup CSV is refused (`no_stored_date`, listed for review): without it a date that moved since the lookup cannot be caught.
+
+**A written day is final for r2l.** Once a row is a day row, a rerun only compares: the same day reads `already_day`, a different one `day_differs` (review). Changing a row's day or its `exact`/`likely` tag in the CSV and rerunning `r2l` changes nothing, because the revision keys under `r2-lookup-v1` are already written. Correcting an applied row needs an explicit owner correction path (an owner-decision step under its own rule version, or restoring the row's `old_value`s from `internal.accident_revisions` and rerunning); none is built yet.
 
 ## Expected counts
 

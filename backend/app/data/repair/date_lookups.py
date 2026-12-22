@@ -158,6 +158,9 @@ def judge(row: LookupRow, live: LiveRow | None, *, decided_elsewhere: bool = Fal
     if row.found_day is None:
         return Verdict("review", "candidate_in_note") if "candidate_in_note" in row.flags else Verdict("skip", "no_day")
     found = row.found_day
+    # Without the date the lookup was made against, a moved date cannot be detected.
+    if row.stored_date is None:
+        return Verdict("review", "no_stored_date")
     if live is None:
         return Verdict("review", "not_found")
     if not live.aac:
@@ -171,7 +174,7 @@ def judge(row: LookupRow, live: LiveRow | None, *, decided_elsewhere: bool = Fal
     if decided_elsewhere:
         return Verdict("review", "decided_elsewhere")
     # The lookup was made against one stored date: the live one, or the snapshot's before R1 moved it.
-    if row.stored_date is not None and row.stored_date not in (live.stored, live.raw_date):
+    if row.stored_date not in (live.stored, live.raw_date):
         return Verdict("review", "stored_date_changed")
     if live.precision == "month":
         if live.stored is None or (live.stored.year, live.stored.month) != (found.year, found.month):

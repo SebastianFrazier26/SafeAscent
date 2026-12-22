@@ -89,6 +89,19 @@ def test_0019_downgrade_refuses_while_tagged_then_restores_0006_views():
 
 
 @requires_pg
+def test_0019_upgrade_keeps_the_view_grants():
+    views = ("accidents_clean", "accidents_clean_daily", "accident_conditions")
+    acl = ("SELECT relname::text, relacl::text FROM pg_class WHERE relnamespace = 'public'::regnamespace "
+           "AND relname IN ('accidents_clean', 'accidents_clean_daily', 'accident_conditions') ORDER BY 1")
+    with migrated_db(REV_0013) as name:
+        run_sql(name, f"GRANT SELECT ON {', '.join(views)} TO PUBLIC")
+        before = fetch(name, acl)
+        assert all("=r/" in str(a) for _, a in before)
+        command.upgrade(_alembic_cfg(name), REV_0019)
+        assert fetch(name, acl) == before
+
+
+@requires_pg
 def test_0019_refuses_to_extend_a_view_it_does_not_know():
     with migrated_db(REV_0013) as name:
         run_sql(name, "CREATE OR REPLACE VIEW accidents_clean AS SELECT *, 1 AS extra FROM ("
