@@ -7,13 +7,19 @@ import '@fontsource/roboto/500.css'
 import '@fontsource/roboto/700.css'
 import './index.css'
 import App from './App'
+import AppErrorBoundary from './components/AppErrorBoundary'
+import { startMonitoring } from './monitoring'
 import theme from './theme'
+
+startMonitoring()
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <ThemeProvider theme={theme}>
       <CssBaseline />
-      <App />
+      <AppErrorBoundary>
+        <App />
+      </AppErrorBoundary>
     </ThemeProvider>
   </StrictMode>,
 )
