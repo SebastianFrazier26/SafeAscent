@@ -4,7 +4,7 @@ Routes the MP copy lacks at a usable place (filed under a state with no crag, or
 crag an accident names) are researched from public sources, reviewed by the owner, and kept in
 the committed `data/manual/supplemental_routes.csv`: never Mountain Project data, never an MP id,
 one public source per row. This job loads that file into canonical_areas/canonical_routes under
-ids at or above SUPPLEMENTAL_ID_FLOOR (migration 0015): each route sits on its own supplemental
+ids at or above SUPPLEMENTAL_ID_FLOOR (migration 0010s): each route sits on its own supplemental
 area, a child of the state root, at the coordinates its source gives. Names and facts go to
 supplemental_areas/supplemental_routes, never to the MP tables.
 
@@ -60,7 +60,9 @@ _ID = re.compile(r"^\d{10,18}$")
 
 @dataclass(frozen=True)
 class SuppRoute:
-    route_id: int
+    # None: an area-only row (owner 2026-12-21: "file it as an area with no grade", or a crag kept after
+    # its route was dropped). It loads the area and no route.
+    route_id: int | None
     supp_id: str
     name: str
     aliases: tuple[str, ...]
@@ -93,11 +95,12 @@ def parse_rows(rows: Sequence[Mapping[str, str]], where: str = "file") -> list[S
         row = {k: (v or "").strip() for k, v in raw.items()}
         at = f"{where} row {n}"
         try:
-            for col in ("route_id", "area_id"):
+            area_only = not row.get("route_id") and not row.get("route_name")
+            for col in ("area_id",) if area_only else ("route_id", "area_id"):
                 if not _ID.match(row.get(col, "")) or int(row[col]) < SUPPLEMENTAL_ID_FLOOR:
                     raise ValueError(f"{col} {row.get(col)!r} is not an id at or above {SUPPLEMENTAL_ID_FLOOR}")
-            if not row.get("supp_id") or not row.get("route_name") or not row.get("area_name"):
-                raise ValueError("supp_id, route_name and area_name are required")
+            if not row.get("supp_id") or not (area_only or row.get("route_name")) or not row.get("area_name"):
+                raise ValueError("supp_id, route_name (blank with route_id for an area-only row) and area_name are required")
             if row.get("state_code") not in US_STATE_CODES:
                 raise ValueError(f"state_code {row.get('state_code')!r} is not a US state")
             lat, lon = float(row["lat"]), float(row["lon"])
@@ -117,14 +120,16 @@ def parse_rows(rows: Sequence[Mapping[str, str]], where: str = "file") -> list[S
             if not row.get("review_version"):
                 raise ValueError("review_version is required")
             aliases = tuple(sorted({a.strip() for a in row.get("aliases", "").split(";") if a.strip()}))
-            out.append(SuppRoute(int(row["route_id"]), row["supp_id"], row["route_name"], aliases, int(row["area_id"]),
+            out.append(SuppRoute(None if area_only else int(row["route_id"]), row["supp_id"], row.get("route_name", ""),
+                                 aliases, int(row["area_id"]),
                                  row["area_name"], row["state_code"], lat, lon, row.get("coord_of", ""),
                                  row["type_group"], row.get("grade") or None, " ".join(urls),
                                  date.fromisoformat(row["researched_on"]), row["status"], row["check"] == "yes",
                                  row["review_version"]))
         except (KeyError, ValueError) as exc:
             problems.append(f"{at}: {exc}")
-    for label, keys in (("route_id", [str(r.route_id) for r in out]), ("supp_id", [r.supp_id for r in out])):
+    for label, keys in (("route_id", [str(r.route_id) for r in out if r.route_id is not None]),
+                        ("supp_id", [r.supp_id for r in out])):
         dupes = [k for k, c in Counter(keys).items() if c > 1]
         if dupes:
             problems.append(f"duplicate {label}: {dupes[:5]}")
@@ -185,7 +190,7 @@ def route_rows(routes: Sequence[SuppRoute]) -> list[dict[str, object]]:
         "reason": None if r.status == "active" else "withdrawn",
         "sha": _sha(r.supp_id, r.name, r.aliases, r.area_id, r.type_group, r.grade, r.source_url, r.researched_on,
                     r.status),
-    } for r in routes]
+    } for r in routes if r.route_id is not None]
 
 
 ROOTS_SQL = text("SELECT state_code, area_id FROM canonical_areas WHERE depth = 1 AND tree_status = 'us' "

@@ -63,7 +63,7 @@ def test_owner_kept_answers_cover_the_32_cards():
     from app.data.repair.held_links_v2 import OWNER_KEPT_ANSWERS
 
     assert len(OWNER_KEPT_ANSWERS) == 32
-    assert {a for a, (ans, _) in OWNER_KEPT_ANSWERS.items() if ans == "keep"} == {2777, 2783, 4574}
+    assert {a for a, (ans, _) in OWNER_KEPT_ANSWERS.items() if ans == "keep"} == {2777, 2783, 3220, 4574}
     assert OWNER_KEPT_ANSWERS[2396] == OWNER_KEPT_ANSWERS[3747]
 
 
@@ -87,3 +87,18 @@ def test_r10_counts_a_d3_link_as_decided():
     h = Holds(frozenset({1}), frozenset({2}), {}, {}, frozenset({3}))
     assert h.decided == {1, 2, 3}
     assert Holds(frozenset(), frozenset(), {}, {}).decided == frozenset()
+
+
+def test_area_only_supplemental_rows_load_an_area_and_no_route():
+    from app.pipelines.supplemental_catalog import parse_rows, route_rows
+
+    base = {"supp_id": "sa1", "aliases": "", "area_id": "8100000001", "area_name": "Toto", "state_code": "AK",
+            "lat": "61.8", "lon": "-149.2", "coord_of": "valley", "type_group": "trad", "grade": "",
+            "source_url": "https://example.org/a", "researched_on": "2026-12-21", "status": "active", "check": "no",
+            "review_version": "2026-12-21", "note": ""}
+    rows = parse_rows([base | {"route_id": "", "route_name": ""},
+                       base | {"supp_id": "sr2", "route_id": "8000000002", "route_name": "Line"}])
+    assert [r.route_id for r in rows] == [None, 8000000002]
+    assert [r["route_id"] for r in route_rows(rows)] == [8000000002]
+    with pytest.raises(ValueError, match="route_name"):
+        parse_rows([base | {"route_id": "8000000003", "route_name": ""}])

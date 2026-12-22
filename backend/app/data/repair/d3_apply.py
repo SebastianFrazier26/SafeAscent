@@ -173,9 +173,9 @@ async def run_d3_links(conn: AsyncConnection, args: argparse.Namespace) -> dict[
     kept_rows = _read(Path(args.kept_file))
     links, no_link, held_counts = held_decisions(held_rows)
     if args.mp_only:
-        # Before the supplemental catalog (0015) is on the target: links to added routes stay held.
-        waiting = [x for x in links if (x.route_id or 0) >= SUPPLEMENTAL_ID_FLOOR]
-        links = [x for x in links if (x.route_id or 0) < SUPPLEMENTAL_ID_FLOOR]
+        # Before the supplemental catalog (0010s) is on the target: links to added routes stay held.
+        waiting = [x for x in links if max(x.route_id or 0, x.area_id or 0) >= SUPPLEMENTAL_ID_FLOOR]
+        links = [x for x in links if max(x.route_id or 0, x.area_id or 0) < SUPPLEMENTAL_ID_FLOOR]
         held_counts["waiting_supplemental"] = len(waiting)
     kept, kept_counts = kept_decisions(kept_rows, v2.OWNER_KEPT_ANSWERS)
     if args.mp_only:
@@ -199,6 +199,12 @@ async def run_d3_links(conn: AsyncConnection, args: argparse.Namespace) -> dict[
     if absent:
         raise ValueError(f"{len(absent)} linked routes are not in canonical_routes (e.g. {absent[:5]}); "
                          "apply the supplemental catalog first")
+    areas = {x.area_id for x in links if x.area_id is not None}
+    have_areas = {int(r) for (r,) in (await conn.execute(text(
+        "SELECT area_id FROM canonical_areas WHERE area_id = ANY(CAST(:ids AS bigint[]))"), {"ids": sorted(areas)})).all()}
+    if areas - have_areas:
+        raise ValueError(f"{len(areas - have_areas)} linked areas are not in canonical_areas; apply the supplemental "
+                         "catalog first")
     others = {int(a): m for a, m, v in (await conn.execute(text(
         "SELECT accident_id, method, r10_version FROM accident_legacy_links WHERE accident_id = ANY(CAST(:ids AS integer[]))"),
         {"ids": sorted({x.accident_id for x in links} | {k.accident_id for k in kept} | set(no_link))})).all()

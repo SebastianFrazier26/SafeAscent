@@ -93,15 +93,32 @@ OWNER_ACCEPTED_LINKS: dict[int, str] = {
     3082: "owner 2026-12-21 (card u3082): 'link the first one'",
     3888: "owner 2026-12-21 (card u3888): the Original Route of the Rainbow Wall is in Juniper Canyon",
 }
+# Owner answers on the third links page (2026-12-21, d3_owner_items): these records keep a place and no
+# route. A str names the area, matched by name in the record's state (exactly one must match); an int is a
+# supplemental area; None keeps the record's own best place, if any. chk-sr073 and res-4747 share one target,
+# the added Grand Teton peak area.
+OWNER_PLACE_ONLY: dict[int, tuple[str | int | None, str]] = {
+    4324: ("Ragged Mountain", "chk-sr018: drop 'Diagonal', keep the crag"),
+    4376: ("Ragged Mountain", "chk-sr018: drop 'Diagonal', keep the crag"),
+    3563: ("Henley, Forgotten Wall", "chk-sr033: drop 'Blackbeard', keep the crag"),
+    4086: ("Sunset Rock", "chk-sr049: drop 'Friday the 13th', keep Sunset Rock"),
+    2963: ("Thatchtop Mountain", "chk-sr080: drop 'Snake Route', keep Thatchtop"),
+    2461: ("Central Buttress", "chk-sr035: an area (Central Buttress), no route"),
+    3838: ("Condor Crags", "chk-sr039: Condor Crag, no route name"),
+    2649: ("Toto", "chk-sr105: an area (Toto), no route"),
+    2278: (8100000004, "chk-sr073: the Grand Teton, no route"),
+    4747: (8100000004, "res-4747: one entry for the whole Grand Teton"),
+    2818: (None, "res-2818: no route"),
+}
 # The owner's answers on the kept-links page (2026-12-21), by accident: "pass" applies the pass's pick,
 # whose name the applied row must still carry (the page showed it), "keep" leaves the current link.
 # "28 use the pass's pick"; keep k2777, k2783, k4574; k2396 "same as k3747" (both the Prow on
-# Washington Column).
+# Washington Column); k3220 keeps its link like k4574 (third page, kept-3220).
 OWNER_KEPT_ANSWERS: dict[int, tuple[str, str | None]] = {
     2396: ("pass", "Prow, The"), 2459: ("pass", "Southwest Couloir"), 2517: ("pass", "South Side (Hogsback)"),
     2533: ("pass", "Southwest Couloir"), 2777: ("keep", None), 2783: ("keep", None), 2854: ("pass", "Jamcrack"),
     2896: ("pass", "East Ridge"), 2991: ("pass", "North Chimney"), 3057: ("pass", "Cave Route, The"),
-    3220: ("pass", "South Face Route"), 3314: ("pass", "North Chimney"), 3317: ("pass", "Cave Route, The"),
+    3220: ("keep", None), 3314: ("pass", "North Chimney"), 3317: ("pass", "Cave Route, The"),
     3404: ("pass", "East Chimney"), 3491: ("pass", "Jamcrack"), 3647: ("pass", "honey comb haulbags"),
     3747: ("pass", "Prow, The"), 3760: ("pass", "Dark Star"), 3764: ("pass", "North Ridge"),
     3842: ("pass", "Little John, Left"), 3868: ("pass", "Standard Route"), 4158: ("pass", "East Buttress"),
@@ -418,6 +435,8 @@ def propose(row: HeldRow, catalog: Catalog, backfill: Mapping[int, str] | None =
     "research and add them"); it stands in for the name-and-place match the record's wording defeats
     ("Mount McKinley" for the added Denali area, "Hogsback" for the South Side)."""
     p = _propose(row, catalog, backfill)
+    if row.accident_id in OWNER_PLACE_ONLY:
+        return p
     target = (researched or {}).get(row.accident_id)
     if target is not None and target in catalog.routes and p.action != DEFERRED and p.route_id != target:
         r = catalog.routes[target]
@@ -431,7 +450,29 @@ def propose(row: HeldRow, catalog: Catalog, backfill: Mapping[int, str] | None =
     return p
 
 
+def _place_only(row: HeldRow, catalog: Catalog, backfill: Mapping[int, str] | None) -> Proposal:
+    target, note = OWNER_PLACE_ONLY[row.accident_id]
+    place = resolve_place(row, route_tokens(row.route_text), catalog, backfill)
+    if isinstance(target, int):
+        hits = [catalog.areas[target]] if target in catalog.areas else []
+    elif isinstance(target, str):
+        key = {_sq(k) for k in place_keys(target)}
+        hits = [a for a in catalog.areas.values()
+                if len(a.chain) > 1 and a.state_code == place.state and key & {_sq(k) for k in place_keys(a.name)}]
+    else:
+        area = best_area(place, catalog)
+        hits = [area] if area else []
+    if len(hits) != 1:
+        return Proposal(row.accident_id, LEAVE, None, LOW, f"Owner: {note}; {len(hits)} areas match, so none is "
+                        "linked.", area_id=None)
+    a = hits[0]
+    return Proposal(row.accident_id, LEAVE, None, HIGH, f"Owner: {note}; the accident keeps the place "
+                    f"'{_clean_place(a.name)}' and no route.", area_id=a.area_id)
+
+
 def _propose(row: HeldRow, catalog: Catalog, backfill: Mapping[int, str] | None = None) -> Proposal:
+    if row.accident_id in OWNER_PLACE_ONLY:
+        return _place_only(row, catalog, backfill)
     hint = OWNER_ROUTE_HINTS.get(row.accident_id)
     raw_route = hint[0] if hint else (row.route_text or "")
     route = route_tokens(raw_route)
@@ -594,16 +635,17 @@ def with_supplemental(catalog: Catalog, routes: Sequence[SuppRoute]) -> Catalog:
     route before it is applied. Withdrawn rows are left out."""
     roots = {a.state_code: a for a in catalog.areas.values() if len(a.chain) == 1 and a.state_code}
     active = [r for r in routes if r.status == "active"]
-    sizes = Counter(r.area_id for r in active)
+    sizes = Counter(r.area_id for r in active if r.route_id is not None)
     areas = dict(catalog.areas)
     extra: list[Route] = []
     for r in active:
         root = roots[r.state_code]
         areas.setdefault(r.area_id, Area(r.area_id, r.area_name, r.state_code, r.lat, r.lon, (root.area_id, r.area_id),
-                                         sizes[r.area_id]))
-        extra.append(Route(r.route_id, r.name, r.area_id, r.state_code, (root.area_id, r.area_id), False, r.aliases))
+                                         sizes[r.area_id] if r.route_id is not None else 0))
+        if r.route_id is not None:
+            extra.append(Route(r.route_id, r.name, r.area_id, r.state_code, (root.area_id, r.area_id), False, r.aliases))
     merged = Catalog.build([*catalog.routes.values(), *extra], areas.values())
-    merged.checked = frozenset(r.route_id for r in active if r.check)
+    merged.checked = frozenset(r.route_id for r in active if r.check and r.route_id is not None)
     return merged
 
 

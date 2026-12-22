@@ -305,3 +305,16 @@ def test_a_longer_name_is_not_a_confident_pick_while_the_plain_name_exists_in_th
     alone = _catalog([(900000020, "Headless Horseman", 900000123, False)])
     assert propose(_row(state="Colorado", place="Lumpy Ridge, The Book", route="Horseman", cleared=None),
                    alone).confidence == HIGH
+
+
+def test_owner_place_only_answer_keeps_the_named_area_and_no_route(monkeypatch):
+    monkeypatch.setitem(v2.OWNER_PLACE_ONLY, 77, ("Ragged Mountain", "test"))
+    monkeypatch.setitem(v2.OWNER_PLACE_ONLY, 78, ("Nowhere Crag", "test"))
+    monkeypatch.setitem(v2.OWNER_PLACE_ONLY, 79, (900000121, "test"))
+    p = propose(_row(77, state="Connecticut", place="Ragged Mountain", route="Diagonal", cleared=None), CAT,
+                researched={77: 900000008})
+    assert (p.action, p.route_id, p.area_id, p.confidence) == (LEAVE, None, 900000141, HIGH)
+    q = propose(_row(78, state="Connecticut", place="Ragged Mountain", route="Diagonal", cleared=None), CAT)
+    assert (q.action, q.area_id, q.confidence) == (LEAVE, None, LOW)
+    r = propose(_row(79, state="Colorado", place="Rocky Mountain National Park", route="", cleared=None), CAT)
+    assert (r.action, r.area_id, r.confidence) == (LEAVE, 900000121, HIGH)
