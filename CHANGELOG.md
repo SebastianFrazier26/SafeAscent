@@ -12,6 +12,61 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `GET /api/v1/mp-routes` and `GET /api/v1/locations` are typeahead search only: `search` is required (2-100 characters), `limit` at most 20 (defaults 8 and 5, what the search box asks for), no `offset`, and `/mp-routes` drops its `location_id`/`route_type`/`grade` filters. `total` is the number returned, so `/mp-routes` no longer runs a `count(*)` over the whole match. `%` and `_` in the term match literally.
 - Per-IP fixed-window limits on `/api/v1` (`app.ratelimit`, a small ASGI middleware): map payloads 30/min, search 120/min, everything else 300/min; `/health` is exempt. Over the limit: 429 `{"detail": "Too many requests"}` with `Retry-After` (seconds to the next window), with CORS headers so the page can read it. Counts live in the cache Redis, shared by every worker and replica; if Redis is unreachable each process counts on its own for 30 s, then retries. New settings `RATE_LIMIT_ENABLED` (default true) and `RATE_LIMIT_TRUSTED_PROXY_HOPS` (default 0: the socket peer). Behind Railway's edge set it to the number of proxies that append to `X-Forwarded-For` (expected 1; to confirm on a deploy): the limiter reads only that hop from the right, never the client-supplied entries.
 - Review fixes (2026-12-22): a fourth class, outbound 30/min, for route detail `/mp-routes/{id}` (live elevation lookup), `/mp-routes/{id}/forecast`, `/time-of-day` and `/historical-trends` (each calls Open-Meteo live; a forecast is seven calls). Every `X-Forwarded-For` line is joined before the trusted hop is taken, so a client's own extra line cannot pick the address. IPv6 clients share a /64 budget (IPv4-mapped addresses count as IPv4). Redis counts use `SET NX EX` then `INCR`, which every Redis since 2.6.12 shares (`EXPIRE NX` needs 7). The in-memory fallback sweeps expired keys every 30 s instead of rebuilding past 50,000 keys on every hit. A search term is held to 2 characters after stripping spaces. The API warns once per process when `X-Forwarded-For` arrives with trusted hops at 0, and confirming the hop count is now a required step in the rollout runbook (G4).
+### API: Sentry error tracking, no personal data - 2026-12-21
+
+- `sentry-sdk==3.1.0`, initialised in `app.main` only when `SENTRY_DSN` is set (owner approval 2026-12-22: free plan, backend and frontend, no personal data). The 3.x SDK replaces `send_default_pii` with `data_collection`; it is set to collect no user info, cookies, request headers, query parameters, bodies, SQL parameters or stack-frame variables, and `before_send` strips the request to method and path and drops `user` and frame variables in case an integration adds them anyway. `SENTRY_TRACES_SAMPLE_RATE` (default 0.05). New settings in `.env.example`; `DEPLOYMENT.md` says where the DSN goes. The celery worker is not instrumented yet.
+- Review fixes (2026-12-22): traced requests are streamed spans in SDK 3.x and skip `before_send` (3.1 has no `before_send_transaction`), so `before_send_span` now strips query strings, headers, user agent, client address and query parameters from span attributes. The API engine sets `hide_parameters=True`, so bound values (search terms) never reach exception text. `DEPLOYMENT.md`: turn on the project's "Prevent Storing of IP Addresses".
+### API: location breadcrumb in one query - 2026-12-21
+
+- `get_location_breadcrumb` (route detail) reads the whole `parent_id` chain with one recursive CTE instead of one query per level (up to 15). Same output: most general first, stopped at a state, at most 15 levels. A `parent_id` cycle is now walked once instead of repeating names up to the cap.
+### Frontend: neutral relative-risk wording and "How scores work" - 2026-12-22
+
+- Owner ruling 2026-12-22: band text compares the route with similar routes and never tells the climber what to do. `BAND_COMPARISON` (riskUtils): "Lower than typical for this type" (unchanged), "Around typical", "Above typical", "Among the highest for this type"; legend bands are Lower/Middle/Higher/Highest with their ranges. Gone: "Exercise caution", "reconsider route", "strongly advise against", "Increased caution", "Consider postponing", "Not recommended".
+- The project page (`site/index.html`) uses the same band names in its band strip and its model-constants block, which `test_site_model_constants.py` holds equal to the frontend legend.
+- "Safety Score Legend" -> "Relative Risk Legend"; header tagline "route safety predictions & weather reporting" -> "relative risk estimates for climbing routes".
+- "How scores work" dialog (draft text for owner review) linked from the legend, the score summary and the side panel: statistical estimate from past accident reports, route type and location, climbing traffic and weather; relative, not absolute; not safety advice; climbing is dangerous; use your own judgment. Time-neutral (no "day" or "month" claims): served scores are monthly today and moving to daily, and that work updates the copy.
+
+### Frontend: map and weather credits - 2026-12-22
+
+- Owner ruling 2026-12-22. The Mapbox logo shows again (the CSS that hid it is gone) and Mapbox's own attribution control replaces the hand-made "© Mapbox | © OpenStreetMap" box.
+- Open-Meteo credit per its CC BY 4.0 licence: "Weather data by Open-Meteo.com" linking https://open-meteo.com/, a licence link and "adapted", in the map attribution and under every analytics tab that shows weather or weather-derived numbers (forecast, accident reports, risk breakdown, risk trends, time of day).
+- Copernicus notice for the ERA5 reanalysis: "Contains modified Copernicus Climate Change Service information 2026" plus the European Commission/ECMWF disclaimer (`utils/credits.ts`). The licence PDF Open-Meteo links returned 404 on 2026-12-22, so the wording is from the Copernicus product licence as known, pending the owner's review.
+
+### Frontend: optional Sentry error reporting, no personal data - 2026-12-22
+
+- `@sentry/react`, on only when the `VITE_SENTRY_DSN` build arg is set (`.env.example`, `frontend/Dockerfile`, `test_env_example_parity.py`). The SDK is a separate chunk (51 KB gzip) loaded after start-up, so a build without the DSN ships none of it and the entry chunk is unchanged.
+- No personal data (owner ruling 2026-12-22): every `dataCollection` category off (user, cookies, headers, bodies, query params), then `beforeSend`/`beforeBreadcrumb` drop `user`, request headers/cookies/body, every URL query string, and console breadcrumb text. No session replay; 5% performance traces; no trace headers on API calls (they would need a CORS preflight).
+- Performance transactions go through the same scrubber (`beforeSendTransaction`). `VITE_SENTRY_DSN` is declared with `preserve()` on the frontend service in `.railway/railway.ts` and passed as a build arg in `docker-compose.yml`; unset or empty, reporting stays off and the service builds as before.
+- `AppErrorBoundary`: a render error shows a reload screen instead of a blank page, and is reported.
+
+### Frontend: map-first phone layout with a bottom sheet - 2026-12-22
+
+- Below the `md` breakpoint the map fills the screen and search sits in a bottom sheet (`components/BottomSheet.tsx`, no new dependency) with three heights: peek (the search field), half and full. Drag the handle, tap it to step up, or use the arrow keys; focus entering the sheet (Tab, or tapping the search field) opens it fully so the field clears the on-screen keyboard; Escape collapses it and returns focus to the handle. Picking a result drops it back to peek so the map can show the route.
+- A drag that pauses for more than 100 ms before release snaps by position, not as a fling; Escape already handled by the search popup does not also collapse the sheet.
+- The map stops where the collapsed sheet starts, so the Mapbox attribution and scale stay visible. Map options (date, view, season) and the legend start collapsed on phones, with a one-line summary; the route analytics dialog is full screen; the footer disclaimer moves into the sheet.
+- `App.jsx` -> `App.tsx`; height uses `100dvh` where supported. Desktop layout unchanged.
+
+### Frontend: honest status, retry, collapsible legend, accessibility - 2026-12-22
+
+- The header dot follows `GET /api/v1/health` (`useApiHealth`: polled every 60 s while the tab is visible, re-checked on focus and when the network returns): "Live", "Offline" or "Connecting". It was always green.
+- A failed route load shows a retry button (`role="alert"`); the loading indicator sits beside the legend instead of hidden under it.
+- The legend is collapsible (`aria-expanded`), at most 280 px wide, starts collapsed below the `md` breakpoint, and scrolls instead of covering the map controls.
+- Route search aborts the superseded request on each keystroke, checks the HTTP status and says when search is unavailable; the input has a real label.
+- `<main>` landmark and heading order (h1, then h2s). Local Lighthouse accessibility 98 -> 100.
+
+### Frontend: the map no longer re-renders the page on every frame - 2026-12-22
+
+- The map is uncontrolled (`initialViewState`); it was controlled through `onMove`, which re-rendered the whole `MapView` on every animation frame of a pan or zoom. The view is kept once per gesture (`onMoveEnd`) so a season switch, which remounts the map for its style, still keeps it.
+- Layer specs moved to `components/mapLayers.ts` as module constants, so react-map-gl's per-render paint/layout diff compares the same objects. Same layers, filters and colours; the source-guard tests (`riskPalette.test.ts`, `clusterColor.test.ts`) now read that file.
+- Hovering a route re-renders only when the hovered route changes; the unused zoom state and the debug `console.log`s are gone (warnings and errors kept).
+
+### Frontend: lighter first load - 2026-12-22
+
+- The route analytics modal (with recharts) is lazy-loaded and prefetched when the browser is idle; the entry chunk drops from 1,306 KB (390 KB gzip) to 745 KB (227 KB gzip).
+- A failed modal chunk load (network drop, or an open tab asking for the previous deploy's file) shows a Try again / Reload page / Close prompt (`ChunkErrorBoundary`) instead of unmounting the app; the idle prefetch swallows its own failure.
+- `axios` replaced by a small `fetch` client in `services/api.ts` (same `get`/`post` shape, 30 s timeout, caller `AbortSignal` passed through, a 200 with an unparseable body is an error, never a score).
+- Roboto 300 dropped (no text uses it); `preconnect`/`dns-prefetch` to `api.mapbox.com`.
+- Local Lighthouse mobile (no Mapbox token, map canvas not drawn): performance 64 -> 69, FCP 4.8 -> 4.1 s, LCP 6.4 -> 5.7 s.
 
 ### R5 rule r5-v4: same-day park-service records with no story merge automatically - 2026-12-21
 

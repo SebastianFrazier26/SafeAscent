@@ -13,6 +13,9 @@ from app.ratelimit import RateLimitMiddleware
 from app.api.v1 import predict, locations, mp_routes, admin
 from app.celery_signals import WorkerHealth, read_worker_health
 from app.utils.cache import get_redis_client
+from app.observability import init_sentry
+
+init_sentry(settings.SENTRY_DSN, settings.ENVIRONMENT, settings.SENTRY_TRACES_SAMPLE_RATE)
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
