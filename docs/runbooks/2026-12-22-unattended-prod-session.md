@@ -234,12 +234,14 @@ Owner ruling 2026-12-22: run the weather history now; it is a full archive bough
 year, and nothing bought is deleted. Code: `feat/weather-archive` (spec
 `docs/superpowers/specs/2026-12-22-weather-archive-design.md`). Normals keep every year they use in
 `internal.weather_archive` (migration `0021`) and buy only the years neither the archive nor the stored ERA5 series
-hold; the prune keeps ERA5 rows. So a December window no longer has to be redone in January (B2 no longer applies
+hold; the prune moves a route series' complete ERA5 years older than 3 years into the archive and deletes them
+only once verified there (owner-approved 2026-12-22). So a December window no longer has to be redone in January (B2 no longer applies
 once the archive code runs): January buys only the 90-day re-fetch, the new days, and at most the one new normals
 year per bucket the fill did not complete.
 
-**Prerequisites (each a STOP if missing):** `feat/weather-archive` merged with `0021` re-chained after the last
-revision on `main`; prod migrated to `0021` (`MIG current` prints it), then `grants_phase2.sql` +
+**Prerequisites (each a STOP if missing):** `feat/weather-archive` (#75) merged; it is stacked on #70 and chains
+`0015 -> 0021 -> 0011`, so prod needs only #53/#54/#70's `0010s`, `0014`, `0015` first, never Stages E2-G; prod
+migrated to `0021` (`MIG current` prints it), then `grants_phase2.sql` +
 `verify_roles_phase2.sql` and `grants_phase3.sql` + `verify_roles_phase3.sql` all PASS; the C3 run sheet's S1 gate
 `owner_purchase_confirmed` and window start file exist.
 
@@ -291,22 +293,48 @@ again). Duration: one to two days wall time, in `bg_start` slices if the 10-minu
   10 per bucket `register` added) by more than 1%; or any due bucket is left `pending` while the run reported no
   stop (`SELECT count(*) FROM cell_normals_status WHERE status = 'pending'` must be 0).
 - `cell_daily_conditions` lost ERA5 rows: `SELECT count(*) FROM cell_daily_conditions WHERE record_kind = 'era5'`
-  taken before a rerun must never go down.
+  taken before a rerun must never go down. **This holds for the first run (and its reruns) only:** production holds
+  no ERA5 rows today, so nothing is older than the 3-year window. From the first January top-up on, the prune moves
+  route years older than 3 years into the archive and the count drops by design; then the check is instead
+  `prune.archive.years_refused = 0` in the run JSON and no `era5_archive_prune` row with status `rejected`.
 
 Expected after a complete run: `internal.weather_archive` about 41,000 rows (26,817 `bought`, about 14,200
 `derived`), about 276 MB (6,740 bytes/row measured); `normals.years_bought` 26,817 over the whole window;
 `units_spent_window` about 1,363,000. A rerun's dry run: `normals_units 0`, `normals_buckets_due 0`.
 
-**Rehearsal on `archive-rehearsal` (2026-12-22, ~16:05 UTC).** Prod copy at `0010`; `internal.weather_archive`
-created from `0021`'s offline SQL as migrator (alembic_version left at `0010`, as `0011-0013` cannot run on a prod
-copy: `public.weather` is non-empty with no `r6_verify` row, and schema `model` is absent), with ingest
-SELECT/INSERT/UPDATE and analyst SELECT granted by hand. A 4-bucket Denver slice (3 route series, 1 incident series)
-under an initial window: planned fill 1,281 units, normals 549 (21 years). **Every paid request was refused:
-`HTTP 403: This API endpoint requires the API Professional or Enterprise plan`** with the key read from Railway
-`backend` (C3-1 line). Logged spend on the branch: 2,635 units (2 fill chunks, 2 normals batches; the code books
-every sent attempt, a refused one included; Open-Meteo most likely did not bill a 403). Nothing was archived; the
-slice buckets stay pending. The archive write, recompute and top-up paths are covered by the DB tests on
-`feat/weather-archive`, not by a live paid call.
+**Rehearsal on `archive-rehearsal` (2026-12-22).** Prod copy at `0010`; `internal.weather_archive` created from
+`0021`'s offline SQL as migrator (alembic_version left at `0010`; that copy predates the re-chain and has no prune
+functions, which the slice does not call), ingest SELECT/INSERT/UPDATE and analyst SELECT granted by hand. A 4-bucket
+Denver slice (route series 3183935, 3193935, 3193940; incident series 3523935) under initial window 2026-12-22,
+code `feat/weather-archive` at `7681dc0`, the key from the C3-1 file.
+
+- ~16:05 UTC, key on Standard: every request refused (`HTTP 403 ... Professional or Enterprise plan`); the branch
+  log books 2,635 units for those refused attempts (the code books every sent attempt; Open-Meteo most likely
+  billed none). Nothing written.
+- **18:14 UTC, key on Professional, `--max-units` equivalent 2,000 above the branch's earlier spend: all ok.**
+  - Dry-run estimate fill 1,281 + normals 549 (21 years) = **1,830; billed 1,830** (fill 1,281 over 8 chunks,
+    `failed 0`, `rejected 0`, `edge_trimmed 1`; normals 549, `years_bought 21`). Window spend 2,635 -> 4,465.
+  - Archive: **40 rows**, 21 `bought` (2016-2022 for each route bucket), 19 `derived` (2023-2025 for each route
+    bucket, 2016-2025 for the incident bucket); no NULL tmax day; about 5,850-6,150 bytes per row
+    (`pg_column_size`), so the 276 MB full-run estimate stands.
+  - Normals: 4 buckets `complete`, `n_years 10`, 12 normals + 366 climatology rows each; incident bucket
+    `derived`, route buckets bought.
+  - Recompute from the archive (the same buckets again): 0 units, 0 years bought, every normals and climatology
+    value identical to the first run; and identical (as REAL) to an in-memory computation from the archived days
+    for all 4 buckets.
+  - Top-up dry run afterwards: `normals_due 0`, `normals_units 0`. Fill still prices **28 units**: one chunk
+    2026-09-17..2026-12-17 for the 4 series, the once-per-window 90-day re-fetch plus the 2 lag-edge days the run
+    trimmed (spans end 2026-12-15, before the window's lag edge 2026-12-17). Expected, as the C3 run sheet's "done"
+    rule (`fill.chunks == fill.pending_lag_edge + fill.edge_trimmed`) allows.
+  - January projection for these 4 series (2027-01-20): fill 36 units, normals 0.
+  - `cell_daily_conditions`: 17,839 ERA5 rows for the 4 series (3 x 1,445 from 2023-01-01, plus the incident
+    series from 1989-12-26).
+
+**Expected full-run counts** (from the rehearsed dry run and the slice's per-bucket figures): `units_spent_window`
+about 1,363,000 (fill 659,605 + normals 701,073 + the 9 unregistered route buckets' ~2,600); archive about 41,090
+rows after `register` (4,109 due buckets x 10), about 26,880 `bought` (3,840 route buckets x 7) and the rest
+`derived`; every due bucket `complete` or `insufficient`, none `pending`; a rerun's dry run `normals_units 0` and
+fill only the lag-edge re-fetch (about 7 units per series whose span was trimmed).
 
 ## 4. Restore
 
@@ -359,11 +387,8 @@ r5-v4 reverse imports). They are not rehearsed end to end and are not used unatt
   `~/Developer/safeascent-private/.openmeteo-pro` (exists, non-empty, mode 600, never printed), not from Railway.
   No guard refuses a key equal to the Railway runtime key: the owner has one key, now Professional, on both, so
   such a guard would refuse the only working key (phase 4 Task 21's two-key split is not in place). The rehearsal
-  slice was not rerun. Also: `0021` sits after `0013` today, and
-  `0011-0013` are Stages E2-G; for C3 to run before them, `0021` would have to be re-chained right after `0015`
-  (it needs only `0004`'s schema `internal` and `0007`'s tables), and `verify_roles_phase2.sql`'s
-  "presence matches alembic_version" check compares revision numbers, so it would need the same treatment as the
-  `0014`/`0015`-before-`0011` order.
+  slice was rerun at 18:14 UTC with the Professional key: all ok, 1,830 units billed = the dry-run estimate (C3
+  step). The re-chain is done on #75: `0015 -> 0021 -> 0011`, block 0021 ranked 10.4 in the role scripts.
 - **B4. C3 has owner gates an agent cannot pass alone:** `owner_purchase_confirmed` (S1), and C3-3's "no
   Open-Meteo usage alert email" before `owner_units_confirmed_branch` and `owner_units_confirmed_prod`.
 - **B5. PR state.** #70 is a draft on a stacked base; none of #53, #54, #69, #70 has a recorded independent review
