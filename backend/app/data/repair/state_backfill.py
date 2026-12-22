@@ -5,7 +5,7 @@ that as our policy here". An agent fills a proposal CSV (place text -> US state 
 province, confidence, reason, source); the owner reviews it; this module reads it back and shows,
 as a DRY RUN, how the D3 held-link proposals change once those states are filled in. It never
 writes the database: the CLI runs as the read-only `analyst` role in a READ ONLY transaction that
-is rolled back. Writing `accidents.state` is a later, owner-present step (not built).
+is rolled back. Writing `accidents.state` is `d3-states` (app.data.repair.d3_apply), owner-present.
 
 Run from backend/ with the runbook helpers sourced (ANALYSTMOD refuses unless TARGET_HOST is a
 Neon branch host or `production`, retargets the analyst URL, and sets DATABASE_URL, which Settings

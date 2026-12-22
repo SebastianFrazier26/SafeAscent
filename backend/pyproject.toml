@@ -106,6 +106,7 @@ ignore_errors = true
 [[tool.mypy.overrides]]
 module = [
     "app.config",
+    "app.catalog_ids",
     "app.services.risk_bands",
     "app.services.model_scores",
     "app.healthchecks",
@@ -135,6 +136,8 @@ module = [
     "app.data.repair.area_weekly",
     "app.data.repair.legacy_links",
     "app.data.repair.held_links",
+    "app.data.repair.held_links_v2",
+    "app.pipelines.supplemental_catalog",
     "app.data.repair.state_backfill",
     "app.data.repair.r10_llm",
     "app.pipelines.textsim",

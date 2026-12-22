@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.data.repair import activity, area_weekly, dates, dedupe, experience, geocode, legacy_links, severity
+from app.data.repair import activity, area_weekly, d3_apply, dates, dedupe, experience, geocode, legacy_links, severity
 
 Step = Callable[[AsyncConnection, argparse.Namespace], Awaitable[dict[str, object]]]
 STEPS: dict[str, Step] = {
@@ -46,6 +46,9 @@ STEPS: dict[str, Step] = {
     "r10": legacy_links.run_r10,
     "r10-export": legacy_links.run_r10_export,
     "r10-import": legacy_links.run_r10_import,
+    "d3-states": d3_apply.run_d3_states,
+    "d3-links": d3_apply.run_d3_links,
+    "d3-state-fix": d3_apply.run_d3_state_fix,
 }
 
 
@@ -55,6 +58,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--apply", action="store_true", help="write changes (default: dry run)")
     parser.add_argument("--review-file", help="decisions CSV for *-import steps")
     parser.add_argument("--out", help="output path for *-export steps")
+    parser.add_argument("--kept-file", help="d3-links: the kept-link proposals CSV (held_links_v2 --kept-out)")
+    parser.add_argument("--mp-only", action="store_true",
+                        help="d3-links: apply only links to MP routes (before the supplemental catalog is applied)")
+    parser.add_argument("--accept-unreviewed-sure", action="store_true",
+                        help="d3-states: count 'sure' rows with no owner_decision as accepted")
     parser.add_argument(
         "--overwrite", action="store_true", help="*-export (and r5 --apply): replace an existing file (it may hold filled decisions); r5-import / r5-owner-merge: replace earlier owner decisions"
     )
