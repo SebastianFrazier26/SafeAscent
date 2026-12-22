@@ -34,13 +34,14 @@ class Rule:
 MAP = Rule("map", 30)
 # Typeahead: debounced to one call per 300 ms of typing, two endpoints per keystroke pause.
 SEARCH = Rule("search", 120)
-# Endpoints that call Open-Meteo (or elevation) live: a forecast alone is seven calls, so this class
+# Endpoints that call Open-Meteo or the elevation service live: a forecast alone is seven calls, so this class
 # bounds what one client can spend of the outbound quota and the threadpool.
 OUTBOUND = Rule("outbound", 30)
 DEFAULT = Rule("api", 300)
 MAP_PATHS = ("/mp-routes/map", "/mp-routes/map-with-safety", "/mp-routes/map-with-safety/compact")
 SEARCH_PATHS = ("/mp-routes", "/locations")
-OUTBOUND_PATH = re.compile(r"^/mp-routes/[^/]+/(forecast|time-of-day|historical-trends)$")
+# Route detail is here too: it fetches the route's elevation live.
+OUTBOUND_PATH = re.compile(r"^/mp-routes/(\d+|[^/]+/(forecast|time-of-day|historical-trends))$")
 
 
 def rule_for(path: str, api_prefix: str) -> Rule | None:

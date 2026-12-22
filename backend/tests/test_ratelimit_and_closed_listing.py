@@ -50,6 +50,8 @@ def test_rules_by_path():
     for outbound in ("forecast", "time-of-day", "historical-trends"):
         assert ratelimit.rule_for(f"/api/v1/mp-routes/7/{outbound}", "/api/v1") is ratelimit.OUTBOUND
     assert ratelimit.rule_for("/api/v1/mp-routes/7/risk-breakdown", "/api/v1") is ratelimit.DEFAULT
+    assert ratelimit.rule_for("/api/v1/mp-routes/7", "/api/v1") is ratelimit.OUTBOUND  # elevation lookup
+    assert ratelimit.rule_for("/api/v1/mp-routes/map", "/api/v1") is ratelimit.MAP
     assert ratelimit.rule_for("/api/v1/health", "/api/v1") is None
     assert ratelimit.rule_for("/health/worker", "/api/v1") is None
 
