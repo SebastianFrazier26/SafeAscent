@@ -40,7 +40,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -507,6 +507,47 @@ def owner_pick_changes(d: Decision, pick: str, reviewer: Reviewer = "owner") -> 
     return changes_for(Decision(d.accident_id, source, (c.lat, c.lon), "area", c.km), method=pick_method)
 
 
+# An agent's points file names each point's source in its own words; these are the words that
+# agree with the pick token's prefix.
+POINT_SOURCES: dict[str, frozenset[str]] = {
+    "gnis": frozenset({"gnis", "gnis_domesticnames"}),
+    "mp": frozenset({"mp", "mp_area"}),
+    "osm": frozenset({"osm", "nominatim"}),
+}
+
+
+def load_agent_points(path: Path) -> tuple[dict[int, Candidate], frozenset[int]]:
+    """An agent's points file (accident_id, pick, source, open_name, open_lat, open_lon, reviewer):
+    the open points it found for rows r3o left at google_fallback, which carry no candidates of
+    their own, and every id the file covers. Rows picking google_fallback carry no point. Every row
+    must say reviewer=agent."""
+    points: dict[int, Candidate] = {}
+    ids: set[int] = set()
+    with path.open(newline="", encoding="utf-8-sig") as fh:
+        for number, row in enumerate(csv.DictReader(fh), start=1):
+            where = f"{path.name} row {number}"
+            if (row.get("reviewer") or "").strip().lower() != "agent":
+                raise ValueError(f"{where}: a points file is an agent's review (reviewer=agent)")
+            raw_id = (row.get("accident_id") or "").strip()
+            if not raw_id.isdecimal() or int(raw_id) in ids:
+                raise ValueError(f"{where}: invalid or duplicate accident_id {raw_id!r}")
+            ids.add(int(raw_id))
+            pick = (row.get("pick") or "").strip().lower()
+            if pick in ("", KEEP_GOOGLE):
+                continue
+            prefix = pick.split(":", 1)[0]
+            if prefix not in POINT_SOURCES or (row.get("source") or "").strip().lower() not in POINT_SOURCES[prefix]:
+                raise ValueError(f"{where}: pick {pick!r} with source {row.get('source')!r} is not gnis, mp or osm")
+            try:
+                lat, lon = float(row.get("open_lat") or ""), float(row.get("open_lon") or "")
+            except ValueError:
+                raise ValueError(f"{where}: open_lat/open_lon are not numbers") from None
+            if not (math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError(f"{where}: point ({lat}, {lon}) out of range")
+            points[int(raw_id)] = Candidate(pick, (row.get("open_name") or "").strip(), None, lat, lon, math.nan)
+    return points, frozenset(ids)
+
+
 def file_reviewer(path: Path, declared: str | None) -> Reviewer:
     """--reviewer is required, and a file's own `reviewer` column (an agent's picks carry one) must
     agree on every row: an agent's file can never be imported as the owner's."""
@@ -523,7 +564,21 @@ def file_reviewer(path: Path, declared: str | None) -> Reviewer:
 async def run_r3o_review_import(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, object]:
     reviewer = file_reviewer(Path(args.review_file), getattr(args, "reviewer", None))
     rule_version, _, keep_method = REVIEWERS[reviewer]
-    _, pool = await _review_pool(conn, args)
+    rows, pool = await _review_pool(conn, args)
+    points_file = getattr(args, "points_file", None)
+    if points_file:
+        if reviewer != "agent":
+            raise ValueError("--points-file is for an agent's review only (--reviewer agent)")
+        # The rows r3o left at google_fallback have no candidates to pick from; the agent's own
+        # point becomes the row's one candidate, so the pick checks below apply unchanged.
+        points, covered = load_agent_points(Path(points_file))
+        _, decided = await decisions(conn, args)
+        for d in decided:
+            if d.outcome != "google_fallback" or d.accident_id not in covered:
+                continue
+            c = points.get(d.accident_id)
+            extra = () if c is None else (replace(c, km=_km(rows[d.accident_id], c.lat, c.lon)),)
+            pool[d.accident_id] = replace(d, candidates=extra)
     allowed = frozenset({KEEP_GOOGLE} | {_token(c) for d in pool.values() for c in d.candidates})
     picks = review.read_decisions(Path(args.review_file), key="accident_id", decision_column="pick", allowed=allowed)
     stray = sorted(set(picks) - set(pool))

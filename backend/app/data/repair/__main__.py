@@ -75,6 +75,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--reviewer", choices=["owner", "agent"],
         help="r3o-review-import (required): who decided the picks; an agent's are recorded apart from the owner's",
     )
+    parser.add_argument(
+        "--points-file",
+        help="r3o-review-import --reviewer agent: the agent's points (source, open_lat, open_lon) for rows left at google_fallback",
+    )
     parser.add_argument("--nominatim-cache", help="r3o*: Nominatim cache file (default data/geocode_cache/nominatim.json)")
     return parser
 

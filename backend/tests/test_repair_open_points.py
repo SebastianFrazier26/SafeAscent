@@ -417,7 +417,8 @@ def _write_cache(path, entries):
 
 
 def _args(cache, **kw):
-    base = {"apply": False, "without_nominatim": False, "nominatim_cache": str(cache), "out": None, "overwrite": False}
+    base = {"apply": False, "without_nominatim": False, "nominatim_cache": str(cache), "out": None, "overwrite": False,
+            "points_file": None}
     return argparse.Namespace(**(base | kw))
 
 
@@ -647,6 +648,77 @@ def test_agent_review_is_recorded_apart_from_the_owner_and_freezes_the_row(tmp_p
                                         "WHERE accident_id IN (5, 7) ORDER BY 1")
             assert audit == [("r3o-agent-review-v1", "agent_keep_google"), ("r3o-agent-review-v1", "agent_open_pick")]
             assert got == [(5, "agent_open_pick", "gnis"), (7, None, "google_fallback")]
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=SEED) as name:
+        asyncio.run(scenario(sa_url(name)))
+
+
+POINT_ROW = {"accident_id": "8", "pick": "osm:n77", "source": "nominatim", "open_name": "Fixture Crag", "open_lat": "39.6", "open_lon": "-105.1", "reviewer": "agent"}
+
+
+@pytest.mark.parametrize("change,message", [
+    ({"reviewer": "owner"}, "reviewer=agent"),
+    ({"source": "mp_area"}, "not gnis, mp or osm"),
+    ({"pick": "google:1"}, "not gnis, mp or osm"),
+    ({"open_lat": "95"}, "out of range"),
+    ({"open_lon": "nan"}, "out of range"),
+    ({"open_lat": ""}, "not numbers"),
+])
+def test_agent_points_file_is_validated(tmp_path, change, message):
+    path = _picks_file(tmp_path / "pts.csv", [POINT_ROW | change])
+    with pytest.raises(ValueError, match=message):
+        op.load_agent_points(path)
+
+
+def test_agent_points_file_keeps_points_and_every_covered_id(tmp_path):
+    keep = {k: "" for k in POINT_ROW} | {"accident_id": "9", "pick": "google_fallback", "reviewer": "agent"}
+    points, covered = op.load_agent_points(_picks_file(tmp_path / "pts.csv", [POINT_ROW, keep]))
+    assert covered == {8, 9} and list(points) == [8]
+    assert (points[8].ref, points[8].lat, points[8].lon) == ("osm:n77", 39.6, -105.1)
+    dup = _picks_file(tmp_path / "dup.csv", [POINT_ROW, POINT_ROW])
+    with pytest.raises(ValueError, match="duplicate"):
+        op.load_agent_points(dup)
+
+
+@requires_pg
+def test_agent_points_place_rows_r3o_left_at_google_fallback(tmp_path, monkeypatch):
+    monkeypatch.setattr(review, "REVIEW_DIR", tmp_path)
+    cache = tmp_path / "nominatim.json"
+    _write_cache(cache, CACHE)
+    keep = {k: "" for k in POINT_ROW} | {"accident_id": "9", "pick": "google_fallback", "reviewer": "agent"}
+    points = _picks_file(tmp_path / "pts.csv", [POINT_ROW, keep])
+    picks = _picks_file(tmp_path / "picks.csv", [
+        {"accident_id": "8", "pick": "osm:n77", "reviewer": "agent"},
+        {"accident_id": "9", "pick": "google_fallback", "reviewer": "agent"},
+    ])
+    plain = _picks_file(tmp_path / "plain.csv", [{"accident_id": "8", "pick": "osm:n77"}])
+    wrong = _picks_file(tmp_path / "wrong.csv", [{"accident_id": "8", "pick": "gnis:10", "reviewer": "agent"}])
+
+    async def scenario(url):
+        engine = create_async_engine(url)
+        try:
+            async with engine.begin() as conn:
+                await op.run_r3o(conn, _args(cache, apply=True))
+            async with engine.begin() as conn:
+                with pytest.raises(ValueError, match="osm:n77"):
+                    await op.run_r3o_review_import(conn, _args(cache, review_file=str(picks), reviewer="agent"))
+                with pytest.raises(ValueError, match="agent's review only"):
+                    await op.run_r3o_review_import(conn, _args(cache, review_file=str(plain), reviewer="owner", points_file=str(points)))
+                with pytest.raises(ValueError):
+                    await op.run_r3o_review_import(conn, _args(cache, review_file=str(wrong), reviewer="agent", points_file=str(points)))
+                done = await op.run_r3o_review_import(
+                    conn, _args(cache, review_file=str(picks), reviewer="agent", points_file=str(points), apply=True)
+                )
+                assert (done["reviewer"], done["kept_google"]) == ("agent", 1)
+            async with engine.begin() as conn:
+                rerun = await op.run_r3o(conn, _args(cache, apply=True))
+                assert rerun["skipped"]["agent_decided"] == 2
+                got = await _rows(conn, "SELECT accident_id, latitude, longitude, geocode_method, coord_source FROM accidents "
+                                        "WHERE accident_id IN (8, 9) ORDER BY 1")
+            assert got[0] == (8, 39.6, -105.1, "agent_open_pick", "nominatim")
+            assert got[1][3:] == (None, "google_fallback")
         finally:
             await engine.dispose()
 

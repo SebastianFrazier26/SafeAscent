@@ -44,6 +44,8 @@ Owner rulings 2026-12-22: keep Google points as the fallback; training `"use"`; 
 
 `r3o-review-import` now needs `--reviewer owner|agent`. The agent's picks file carries `reviewer=agent` on every row and imports only with `--reviewer agent`: rule version `r3o-agent-review-v1`, methods `agent_open_pick`/`agent_keep_google`, never an owner method. Those rows are frozen against `r3o` (`skipped.agent_decided`). Step 6's owner import adds `--reviewer owner`.
 
+A second agent review covered the 148 rows with no open candidate (`--reviewer agent --points-file <detail file>`: the file gives each picked point's source and coordinates, checked on import): 133 open points (68 GNIS, 50 MP area, 15 OSM), 4 keep Google, 11 left undecided. Practice-copy totals after both reviews and `r3o --apply`: gnis 592, mp_area 547, nominatim 39, google_fallback 380 (335 of them have no state).
+
 ## Owner decisions
 
 - **Training switch** `GOOGLE_FALLBACK_POINTS` (`use` / `drop_point` / `drop_row`): step 7.
