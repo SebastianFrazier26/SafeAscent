@@ -401,3 +401,43 @@ def test_reuse_stage1_refuses_changed_stage1_inputs():
     y2 = counts.y.copy()
     y2[np.flatnonzero(~mask)[0]] += 1.0
     fit_model(cells, dataclasses.replace(counts, y=y2), ModelParams(), train_mask=mask, reuse_stage1=first)
+
+
+# --- unseen-area calibration (fix 2026-12-22) ------------------------------------------------------------
+
+
+def test_an_unobserved_cell_gets_its_prior_not_an_observed_zero():
+    """A held-out cell was scored as if observed with no incidents over its full exposure, which pulled its
+    rate toward zero and narrowed its range. Its posterior is now its prior: rate = prior strength, no mu0."""
+    cells, counts = synthetic_problem(seed=18)
+    fold = next(f for f in spatial_folds(cutoff=__import__("datetime").date(2026, 1, 1))
+                if f.held_out_states & set(cells.states))
+    mask = fold_train_mask(cells, fold)
+    fit = fit_model(cells, counts, ModelParams(), train_mask=mask)
+    y_own = fit.y_train
+    mu0, cp, _, _ = fit.predict(cells, y_own)
+    held = ~mask
+    prior, prior_var, _, _ = fit.eb.prior(eb_cells(cells), fit.arch_of_area)
+    np.testing.assert_allclose(cp.post.mean[held], prior[held], rtol=1e-9)
+    assert np.all(cp.omega_cell[held] == 0)
+    # The old reading (every cell observed) pulls held-out cells below their prior.
+    _, old, _, _ = fit.predict(cells, y_own, observed=np.ones(cells.n, dtype=bool))
+    assert np.all(old.post.mean[held] < cp.post.mean[held]) and np.all(old.post.rate[held] > cp.post.rate[held])
+    # Training cells are unchanged by the mask: they were observed.
+    np.testing.assert_allclose(old.post.mean[mask], cp.post.mean[mask])
+
+
+def test_spatially_held_out_ranges_cover_as_shown():
+    """Fix 2026-12-22: routes in states with no training incidents covered 0.61 against a nominal 0.90."""
+    from app.ml.backtest import prepare, run_fold
+    from app.ml.fixtures import synthetic_raw
+    from app.ml.metrics import interval_coverage
+    from app.ml.tuning import NEUTRAL, _cat
+
+    raw = synthetic_raw(0, n_areas=120)
+    res = [run_fold(prepare(raw, f), ModelParams(), NEUTRAL) for f in spatial_folds(raw.production_cutoff)]
+    R = _cat(res)
+    sel = ~R.insufficient & (R.y_own <= 0)
+    assert sel.sum() > 500
+    cov = interval_coverage(R.obs[sel], R.shape[sel], R.rate[sel], R.scale[sel], 1.0)
+    assert 0.85 <= cov <= 0.97, cov
