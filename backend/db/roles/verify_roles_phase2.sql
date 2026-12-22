@@ -278,7 +278,7 @@ cols AS (
                        'activity_class', 'activity_rule_version', 'inclusion_flag', 'incident_group_id',
                        'is_canonical', 'severity_scale', 'excluded_reason', 'source_url', 'updated_at',
                        'exp_years_climbing', 'exp_stated_level', 'exp_first_season', 'guided', 'exp_rule_version',
-                       -- 0014's column: no row for it before 0014, so it needs no block flag.
+                       -- 0020's column: no row for it before 0020, so it needs no block flag.
                        'coord_source')
            OR ((SELECT active FROM at5) AND a.attname = 'mp_route_id')
            OR ((SELECT active FROM at7) AND a.attname = 'tz')

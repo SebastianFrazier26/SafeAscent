@@ -234,7 +234,7 @@ REVOKE UPDATE ON internal.exposure_index FROM ingest;
 GRANT SELECT, INSERT, DELETE ON internal.exposure_index TO ingest;
 \endif
 
--- R3o (0014, owner ruling 2026-12-22): coord_source labels where an AAC point Google geocoded now
+-- R3o (0020, owner ruling 2026-12-22): coord_source labels where an AAC point Google geocoded now
 -- comes from. A column, not a relation, so it is gated on the column instead of a revision block.
 DO $$
 BEGIN

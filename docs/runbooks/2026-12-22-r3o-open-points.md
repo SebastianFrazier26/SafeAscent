@@ -1,6 +1,6 @@
 # R3o: open points for the AAC points Google geocoded (2026-12-22)
 
-Owner ruling 2026-12-22: "If open source options EXIST then yes we should replace them. If they dont we'll fallback to using googles." Code: `backend/app/data/repair/open_points.py` (rule `r3o-v1`, owner picks `r3o-review-v1`), `backend/app/data/repair/nominatim.py`, migration `0014_accident_coord_source`. Nothing here has run against production or any Neon branch.
+Owner ruling 2026-12-22: "If open source options EXIST then yes we should replace them. If they dont we'll fallback to using googles." Code: `backend/app/data/repair/open_points.py` (rule `r3o-v1`, owner picks `r3o-review-v1`), `backend/app/data/repair/nominatim.py`, migration `0020_accident_coord_source`. Nothing here has run against production or any Neon branch.
 
 Same conventions as `2026-11-15-prod-rollout.md` ("How to use this runbook"): main checkout, from `backend/`, helpers only from `scripts/runbook_helpers.sh`, `TARGET_HOST` always explicit, STOP means STOP. Every `--apply` below is an owner-session step.
 
@@ -32,7 +32,7 @@ Training effect (same database after `r4` and `r2r1`, `app.ml.incidents.place`):
 
 ## Steps (owner session)
 
-**1. Migrate, then grants.** Rehearse on a branch first. `0014_accident_coord_source` adds `accidents.coord_source` (checked against the five sources) and appends it to `accidents_clean`/`accidents_clean_daily`. Forward-only (rollback is a pre-0014 snapshot branch). Then `grants_phase2.sql` (grants `UPDATE (coord_source)` to `ingest` once the column exists) and `verify_roles_phase2.sql`. If `0014_multi_fatal_severity`/`0015_story_death_tags` merged first, this migration must be re-pointed and its view rebuilt on their column list before it runs (see its docstring).
+**1. Migrate, then grants.** Rehearse on a branch first. `0020_accident_coord_source` adds `accidents.coord_source` (checked against the five sources) and appends it to `accidents_clean`/`accidents_clean_daily`. Forward-only (rollback is a pre-0020 snapshot branch). Then `grants_phase2.sql` (grants `UPDATE (coord_source)` to `ingest` once the column exists) and `verify_roles_phase2.sql`. Its `down_revision` must become `0019_accident_date_confidence` once 0014–0019 are on main (it chains on 0013 until then); it rebuilds the views on 0006's or 0014/0015's column list and refuses any other (see its docstring).
 
 **2. Dry run.** `ING r3o` reports `outcomes`, `coord_source`, `skipped`, `distance_from_google` and `nominatim_pending_queries`. Save it (`save_once`).
 
@@ -64,4 +64,4 @@ Where Google-derived coordinates live after r3o, and what removing them takes. E
 4. **Neon history**: point-in-time restore history and every snapshot branch made before the purge (the pre-2a, `pre-p3-*`, `mpc-2-rehearsal`, `r5v4-rehearsal` branches and any other). Purge by letting the restore window lapse and deleting the old branches once nothing depends on them.
 5. **Local files**: `~/Developer/safeascent-private/backups/pre-2a/accidents.dump` (and the `mp_ticks`/`weather` dumps beside it if they carry accident points), any old `data/processed_aac_accidents.csv` or `*.geocode_progress.json` in a clone or backup, review exports under `data/review/` that carry points (`r3_spot_check.csv`/`.geojson`, `r3a_moves.csv`, `r3_ambiguous.csv`, `p2a2_*`), and `SafeAscent-pre-rewrite-2026-09-27.bundle` if its history carried those files. Delete or re-export without points.
 6. **Derived data**: `model.route_scores` and registry versions trained with Google points; R5's incident groups and R10 candidate distances were computed from them. Retraining after step 1 (or with `"drop_point"`/`"drop_row"`) replaces the model; the rest stays derived facts, not coordinates.
-7. **Display (open question for the owner)**: `GET /api/v1/accidents` (`backend/app/api/v1/accidents.py`, schema `app/schemas/accident.py`) returns each accident's `latitude`/`longitude`, `google_fallback` rows included, and the frontend map is Mapbox. Showing Google-derived points on a non-Google map is the other use Google's terms bar, so the API should stop returning (or blur to state level) `google_fallback` points; not changed here.
+7. **Display**: `GET /mp-routes/{id}/accidents` omits `coordinates` for `google_fallback` rows (this branch). The bulk `GET /api/v1/accidents` listing and `GET /api/v1/accidents/{id}` still return `latitude`/`longitude` on main; PR #66 removes that file. Until it merges, those endpoints show Google points on a Mapbox map, which Google's terms bar.

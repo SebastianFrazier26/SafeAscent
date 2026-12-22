@@ -287,9 +287,9 @@ def test_google_fallback_policy_keeps_drops_the_point_or_drops_the_row():
     assert [r.accident_id for r in apply_google_fallback(rows, "drop_row")] == [1, 3]
 
 
-def test_migration_0014_sources_match_the_rule():
-    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0014_accident_coord_source.py"
-    spec = importlib.util.spec_from_file_location("m0014", path)
+def test_migration_0020_sources_match_the_rule():
+    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0020_accident_coord_source.py"
+    spec = importlib.util.spec_from_file_location("m0020", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -512,7 +512,7 @@ def test_owner_review_round_trip_freezes_the_row_against_r3o(tmp_path, monkeypat
 
 
 @requires_pg
-def test_0014_adds_the_checked_column_and_is_forward_only():
+def test_0020_adds_the_checked_column_and_is_forward_only():
     with migrated_db() as name:
         with pytest.raises(Exception, match="coord_source_check"):
             run_sql(name, "INSERT INTO accidents (accident_id, source, coord_source) VALUES (1, 'AAC', 'google')")
@@ -520,3 +520,34 @@ def test_0014_adds_the_checked_column_and_is_forward_only():
                            "'accidents_clean_daily' ORDER BY ordinal_position DESC LIMIT 1") == [("coord_source",)]
         with pytest.raises(NotImplementedError, match="forward-only"):
             command.downgrade(_alembic_cfg(name), "0013_drop_legacy_weather")
+
+
+def _load_0020():
+    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0020_accident_coord_source.py"
+    spec = importlib.util.spec_from_file_location("m0020b", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_0020_refuses_a_clean_view_with_columns_it_does_not_know():
+    m = _load_0020()
+    with pytest.raises(RuntimeError, match="date_confidence"):
+        m.clean_view_sql((*m.NAMES_0014, "date_confidence"), True)
+    assert "internal.story_death_tags" in m.clean_view_sql(m.NAMES_0014, True)
+    assert "story_death_tags" not in m.clean_view_sql(m.NAMES_0014, False)
+
+
+@requires_pg
+def test_0020_rebuilds_on_0014s_columns_when_that_revision_ran_first():
+    # Stands in for 0014_multi_fatal_severity (an open PR): its view, then 0020 on top.
+    m = _load_0020()
+    deaths_view = m.clean_view_sql(m.NAMES_0014, False).replace(", accidents.coord_source ", " ")
+    with migrated_db("0013_drop_legacy_weather") as name:
+        run_sql(name, deaths_view)
+        command.upgrade(_alembic_cfg(name), "head")
+        cols = [r[0] for r in fetch(name, "SELECT column_name::text FROM information_schema.columns "
+                                          "WHERE table_name = 'accidents_clean' ORDER BY ordinal_position")]
+        assert cols[-3:] == ["death_count", "severity_level", "coord_source"]
+        assert tuple(cols[:-1]) == m.NAMES_0014
