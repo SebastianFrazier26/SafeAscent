@@ -21,6 +21,7 @@ from typing import Optional, Dict, Any, List, Tuple
 import logging
 
 from app.config import settings
+from app.services.outbound import run_outbound
 from app.utils.cache import (
     cache_get,
     cache_set,
@@ -368,7 +369,9 @@ async def fetch_weather_statistics(
     try:
         window_end = target_date
         window_start = window_end - timedelta(days=WEATHER_STATS_LOOKBACK_DAYS - 1)
-        archive_payload = _fetch_archive_weather_daily(
+        # Up to two 15 s archive requests: off the event loop, on the outbound limiter.
+        archive_payload = await run_outbound(
+            _fetch_archive_weather_daily,
             latitude=latitude,
             longitude=longitude,
             start_date=window_start,
