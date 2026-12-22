@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Frontend: neutral relative-risk wording and "How scores work" - 2026-12-22
+
+- Owner ruling 2026-12-22: band text compares the route with similar routes and never tells the climber what to do. `BAND_COMPARISON` (riskUtils): "Lower than typical for this type" (unchanged), "Around typical", "Above typical", "Among the highest for this type"; legend bands are Lower/Middle/Higher/Highest with their ranges. Gone: "Exercise caution", "reconsider route", "strongly advise against", "Increased caution", "Consider postponing", "Not recommended".
+- "Safety Score Legend" -> "Relative Risk Legend"; header tagline "route safety predictions & weather reporting" -> "relative risk estimates for climbing routes".
+- "How scores work" dialog (draft text for owner review) linked from the legend, the score summary and the side panel: statistical estimate from past accident reports, route type and location, climbing traffic and weather; relative, not absolute; not safety advice; climbing is dangerous; use your own judgment. Date-neutral ("for the selected day"), since scores are moving to daily.
+
 ### Frontend: map and weather credits - 2026-12-22
 
 - Owner ruling 2026-12-22. The Mapbox logo shows again (the CSS that hid it is gone) and Mapbox's own attribution control replaces the hand-made "© Mapbox | © OpenStreetMap" box.

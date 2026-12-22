@@ -55,7 +55,7 @@ describe('RiskLegend', () => {
 describe('RiskLegend collapse', () => {
   it('toggles its body and reports the state on the button', async () => {
     render(<RiskLegend />);
-    const toggle = screen.getByRole('button', { name: /Safety Score Legend/ });
+    const toggle = screen.getByRole('button', { name: /Relative Risk Legend/ });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await userEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -64,6 +64,6 @@ describe('RiskLegend collapse', () => {
 
   it('can start collapsed', () => {
     render(<RiskLegend defaultExpanded={false} />);
-    expect(screen.getByRole('button', { name: /Safety Score Legend/ })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: /Relative Risk Legend/ })).toHaveAttribute('aria-expanded', 'false');
   });
 });
