@@ -46,15 +46,18 @@ FROM (
     ('0010', 'internal.r10_unresolved'), ('0010', 'internal.r10_llm_calls'), ('0010', 'internal.r10_llm_gates'),
     ('0011', 'internal.exposure_index'),
     ('0010s', 'public.supplemental_areas'), ('0010s', 'public.supplemental_routes')),
+  -- Chain order, not number order (owner ruling 2026-12-21, mig-order): 0010s, 0014 and 0015 run between 0010
+  -- and 0011. verify_roles_phase2.sql ranks the same way.
   blocks AS (
-    SELECT rev, bool_and(to_regclass(rel) IS NOT NULL) AS complete, bool_or(to_regclass(rel) IS NOT NULL) AS present
+    SELECT rev, CASE rev WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 ELSE rev::numeric END AS rank,
+           bool_and(to_regclass(rel) IS NOT NULL) AS complete, bool_or(to_regclass(rel) IS NOT NULL) AS present
     FROM objects GROUP BY rev)
   SELECT coalesce((SELECT string_agg(p, '; ' ORDER BY b.rev, p)
                     FROM blocks b CROSS JOIN LATERAL (VALUES
                       (CASE WHEN b.rev = '0004' AND NOT b.complete
                             THEN '0004 incomplete (run at 0004_phase2a_foundation or later)' END),
                       (CASE WHEN b.present AND NOT b.complete THEN b.rev || ' partial' END),
-                      (CASE WHEN b.present AND EXISTS (SELECT 1 FROM blocks e WHERE e.rev < b.rev AND NOT e.complete)
+                      (CASE WHEN b.present AND EXISTS (SELECT 1 FROM blocks e WHERE e.rank < b.rank AND NOT e.complete)
                             THEN b.rev || ' present after an absent block' END)) AS v(p)), '')
          -- A rev dropped from the list above would leave its flag NULL, which \gset unsets and \if
          -- reads as false with only a warning: so the list itself must hold all nine.

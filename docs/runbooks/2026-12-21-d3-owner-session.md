@@ -16,15 +16,19 @@ chained straight after `0010` (production's head) with `0011` after it. Everythi
 | 5b | `r3` (r3-v8) dry run, row gate, apply: the backfilled foreign places get their country and leave | #54 | 0010s | 2864 |
 | 6-7 | Added routes, feature points | #54 | 0010s | 2864 |
 | 8-9 | Proposals (compared with the branch), links | #50, #54 | 0010s | 2864 |
-| 10 | Acceptance checks | | 0010s | 2864 |
-| C3 | Weather plan and window (C3 run sheet; its 4a gate needs 0010s) | #47, #49 | 0010s | 2864 |
-| later | 0011-0013 (Stages E2, F, G), then `0014_multi_fatal_severity` (#53) and #70's story tags | #53, #70 | 0013+ | |
+| 9b | `MIG upgrade 0014_multi_fatal_severity`, grants, verify (#53's runbook, at its new chain position) | #53 | 0014 | 2864 |
+| 9c | `0015_story_death_tags` and `mf-tags-import` (#70's runbook, once #70 is merged; it chains 0015 after 0014) | #70 | 0015 | 2864 |
+| 10 | Acceptance checks | | 0014 (0015 with #70) | 2864 |
+| C3 | Weather plan and window (C3 run sheet; its 4a gate needs 0014, or 0015 once #70 is merged) | #47, #49 | as above | 2864 |
+| later | 0011-0013 (Stages E2, F, G) | | 0013 | |
 
-0014 (#53) and #70's tags migration sit behind 0011-0013, and 0013 drops the legacy weather table only behind R6's
-evidence (Stage G). So they are NOT in this session: as the chain stands they follow the C3 window and Stages E2/F/G.
-STOP for the owner: #53's runbook says training (Stage F, at 0012) fails on a database without 0014, which can only
-arrive after 0013 (Stage G). Either 0014 and the tags migration are re-chained after 0010s like the supplemental
-catalog (then they run here, after block 9), or the training order changes. This runbook does not decide it.
+Chain (main session, 2026-12-22, so the owner's order works and training is not blocked): 0010 -> 0010s -> 0014 ->
+0015 -> 0011 -> 0012 -> 0013. 0014 and 0015 depend on nothing 0011-0013 create (they change only the
+`accidents_clean` views and add `internal.story_death_tags`), and 0011-0013 never read those views; the grant and
+verify scripts rank blocks in chain order, not number order.
+
+TODO (main session, open): the owner excluded nine "tagged, outside the US, country blank" records; the non-US file
+holds seven. Add the two missing rows to `d3_state_backfill_nonus_2026-12-22.csv` (or confirm seven) before block 5.
 
 Every block runs from `<repo-root>/backend` (the main checkout on `main`, all PRs merged) with
 `. scripts/runbook_helpers.sh`, `export PATH=<libpq or postgresql@16 bin>:$PATH`, `TARGET_HOST=production` and
@@ -158,6 +162,15 @@ Expected dry run: `held {link_mp 36, link_supplemental 278, area_only 11, left_h
 `1208|1197|11`. `r10`: `d3_decided 326`, `r3_unlinked 1`, `r3_unlinked_mismatch 0`, `legacy_conflict 605`,
 `links {}`, `unresolved {}`. The one still held is 2818 (no route, no place, owner res-2818). `accidents_clean`
 stays 2864.
+
+**9b. Multi-fatal severity (#53).** #53's runbook `docs/runbooks/2026-12-21-0014-multi-fatal.md` P-blocks
+(its prod gate now expects `0010s_supplemental_catalog`): `MIG upgrade 0014_multi_fatal_severity`, then the owner runs
+`grants_phase2.sql`/`verify_roles_phase2.sql` (and phase 3's once 0012 exists). Expected on the branch:
+`0014_multi_fatal_severity`; `accidents_clean` 2864, of which `severity_level = 'multi_fatal'` 8 (park-service
+deaths only, before 9c's story tags).
+
+**9c. Story death tags (#70).** When #70 is merged: its runbook's 0015 blocks (`MIG upgrade 0015_story_death_tags`,
+grants, `mf-tags-import`). Its expected counts are #70's.
 
 **10. Acceptance (read-only).** `VERIFY tests/verify/test_phase2a_repair.py tests/verify/test_mp_catalog.py -q`:
 on the branch 27 passed, 2 failed (`test_r3_no_trusted_rows_at_raw_fallback_points_and_no_alaska_text_below_55n`,
