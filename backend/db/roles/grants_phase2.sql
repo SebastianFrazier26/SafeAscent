@@ -225,6 +225,9 @@ GRANT SELECT ON public.accident_route_links TO ingest;
 GRANT SELECT, INSERT, UPDATE, DELETE ON internal.r10_unresolved TO ingest;
 -- LLM pass (Task 15): the audit and the gates are append-only; a paid call is never rewritten.
 GRANT SELECT, INSERT ON internal.r10_llm_calls, internal.r10_llm_gates TO ingest;
+-- D3 d3-states (owner 2026-12-21): the reviewed backfill fills accidents.state where it is blank. In
+-- this block, not 0015's, so it can run on prod at 0010 ahead of the later migrations.
+GRANT UPDATE (state) ON public.accidents TO ingest;
 \endif
 
 -- Exposure plan (0011). The exposure job clears, reinserts and prunes snapshots, never updates a
@@ -241,8 +244,6 @@ GRANT SELECT, INSERT, DELETE ON internal.exposure_index TO ingest;
 -- A route is withdrawn by status, never deleted (accident links may name it), so no DELETE.
 \if :at_0015
 GRANT SELECT, INSERT, UPDATE ON public.supplemental_areas, public.supplemental_routes TO ingest;
--- D3 d3-states (owner 2026-12-21): the reviewed backfill fills accidents.state where it is blank.
-GRANT UPDATE (state) ON public.accidents TO ingest;
 \endif
 
 RESET ROLE;

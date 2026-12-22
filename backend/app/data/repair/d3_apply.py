@@ -172,7 +172,15 @@ async def run_d3_links(conn: AsyncConnection, args: argparse.Namespace) -> dict[
     held_rows = _read(Path(args.review_file))
     kept_rows = _read(Path(args.kept_file))
     links, no_link, held_counts = held_decisions(held_rows)
+    if args.mp_only:
+        # Before the supplemental catalog (0015) is on the target: links to added routes stay held.
+        waiting = [x for x in links if (x.route_id or 0) >= SUPPLEMENTAL_ID_FLOOR]
+        links = [x for x in links if (x.route_id or 0) < SUPPLEMENTAL_ID_FLOOR]
+        held_counts["waiting_supplemental"] = len(waiting)
     kept, kept_counts = kept_decisions(kept_rows, v2.OWNER_KEPT_ANSWERS)
+    if args.mp_only:
+        kept_counts["waiting_supplemental"] = sum(1 for k in kept if k.route_id >= SUPPLEMENTAL_ID_FLOOR)
+        kept = [k for k in kept if k.route_id < SUPPLEMENTAL_ID_FLOOR]
 
     held_now = {h.accident_id for h in await load_held(conn)}
     stale = sorted({x.accident_id for x in links} - held_now)

@@ -57,6 +57,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--review-file", help="decisions CSV for *-import steps")
     parser.add_argument("--out", help="output path for *-export steps")
     parser.add_argument("--kept-file", help="d3-links: the kept-link proposals CSV (held_links_v2 --kept-out)")
+    parser.add_argument("--mp-only", action="store_true",
+                        help="d3-links: apply only links to MP routes (before the supplemental catalog is applied)")
     parser.add_argument("--accept-unreviewed-sure", action="store_true",
                         help="d3-states: count 'sure' rows with no owner_decision as accepted")
     parser.add_argument(
