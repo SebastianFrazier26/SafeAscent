@@ -1575,6 +1575,7 @@ function ConfidenceBreakdown({ components }) {
       key: 'weather',
       title: 'Weather',
       level: components.weather?.level ?? null,
+      note: components.weather?.calibrated === false ? 'Not yet calibrated' : null,
       detail: describeWeather(components.weather ?? null),
     },
   ];
@@ -1604,6 +1605,8 @@ function ConfidenceBreakdown({ components }) {
                     <Typography variant="body1" fontWeight={600}>{row.title}</Typography>
                     {row.level ? (
                       <Chip label={CONFIDENCE_LABEL[row.level] ?? row.level} size="small" variant="outlined" />
+                    ) : row.note ? (
+                      <Chip label={row.note} size="small" variant="outlined" />
                     ) : null}
                   </Box>
                 }

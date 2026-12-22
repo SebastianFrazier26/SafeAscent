@@ -745,6 +745,24 @@ describe('RouteAnalyticsModal stored-score responses (additive API, Task 22)', (
     }
   });
 
+  it('uncalibrated weather is marked and switched-off weather says so', async () => {
+    breakdown.confidence_components = {
+      data: { level: 'high', evidence: { geo: 2.4, similar: 11.6 } },
+      weather: { level: null, source: 'rules', calibrated: false, multiplier: 1.5, range: [1.2, 1.9], factors: ['wet_rock'] },
+      days_ahead: { lead_day: 0, level: 'high' },
+    };
+    try {
+      const user = userEvent.setup();
+      render(<Modal routeData={route(1, 'Route A')} />);
+      await user.click(screen.getByRole('tab', { name: 'Risk Breakdown' }));
+      const weather = within(await screen.findByTestId('confidence-breakdown')).getByTestId('confidence-weather');
+      expect(weather).toHaveTextContent('Not yet calibrated');
+      expect(weather).toHaveTextContent(/does not count toward the confidence shown/);
+    } finally {
+      delete breakdown.confidence_components;
+    }
+  });
+
   it('a monthly score has no days-ahead row and says why the weather does not apply', async () => {
     breakdown.confidence_components = {
       data: { level: 'low', evidence: { geo: 0.4, similar: 2.1 } }, weather: null, days_ahead: null,

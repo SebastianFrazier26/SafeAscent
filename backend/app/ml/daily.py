@@ -92,14 +92,20 @@ def score_day(d: DayInputs) -> DayScores:
 CONF_RANK: Final[dict[str, int]] = {"low": 0, "medium": 1, "high": 2}
 
 
-def weather_confidence(cm_lo: float, cm_hi: float, t_high: float | None,
-                       t_medium: float | None) -> ForecastConfidence:
-    """The weather side's word from the width of the conditions multiplier's range (fitted factor CIs, widened
-    on later days for unforecast factors): cm_hi / cm_lo against the same tuned width cut-points the active
-    model version uses for its own ranges (Thresholds.conf_high / conf_medium), so no new hand-set number. A
+WeatherCuts = tuple[float | None, float | None]
+
+
+def weather_confidence(cm_lo: float, cm_hi: float, cuts: WeatherCuts | None) -> ForecastConfidence | None:
+    """The weather side's word from the width of the conditions multiplier's range, cm_hi / cm_lo, against the
+    weather word's own cut-points (condition_models.weather_conf_high / _medium), calibrated on held-out data
+    for this quantity (spec §2.1). The RR width cut-points are never borrowed: until the weather cut-points are
+    calibrated (`cuts` None, or both levels None) the word is None, so it does not enter the combined word. A
     disabled (None) level is skipped, as in posterior.confidence_level."""
     if not (1.0 <= cm_lo <= cm_hi):
         raise ValueError("need 1 <= cm_lo <= cm_hi")
+    if cuts is None or (cuts[0] is None and cuts[1] is None):
+        return None
+    t_high, t_medium = cuts
     ratio = cm_hi / cm_lo
     if t_high is not None and ratio <= t_high:
         return "high"

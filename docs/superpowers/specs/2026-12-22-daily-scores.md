@@ -268,21 +268,31 @@ shows what contributes." The served `confidence` is the **lowest** of up to thre
 
 1. **Accident evidence:** the version's `route_scores.conf_level` from `posterior.confidence_level`. That is the
    width of the RR range plus the evidence gate on "high". The gate's `n_high`, `n_geo` and `n_own` are no
-   longer hand-set: `tuning.select_conf` picks them jointly with the width cut-points, from search grids
-   (`N_HIGH_GRID`, `N_GEO_GRID`, `N_OWN_GRID`), with the same held-out tests:
-   - every counted level's coverage in `LEVEL_COVERAGE`;
-   - errors that do not fall as confidence drops;
-   - a calibrated "low".
-
-   Among passing candidates it takes the largest share rated High or Medium, then the smaller `t_high`, then
-   the stricter gate. The old values (10, 5, 1) survive only as `fixtures.FIXTURE_GATES` for synthetic tests.
-   A version trained before this keeps the gates it was trained with (stored in its thresholds).
-2. **Weather evidence** (daily scores whose CM came from fitted factors): `cm_hi / cm_lo` is checked against
-   the **same tuned width cut-points** of the active version (`conf_high`, `conf_medium`), so no new number.
-   - `cm_lo` and `cm_hi` come from the fitted factors' CIs (§1), so a factor with fewer exposed cases (a wider
-     CI) lowers it. On later days unforecast factors widen it (§2).
-   - Not applied (None) when the weather does not enter the score: rules off, no active conditions model, or no
-     forecast for the cell. The breakdown says which.
+   longer hand-set: `tuning.select_conf` picks them jointly with the width cut-points from search grids.
+   - **The gate can never be tuned off** (review of #71): `N_HIGH_GRID` and `N_OWN_GRID` exclude 0. `n_geo`
+     may be 0, which only lets the own-incident arm decide.
+   - A candidate passes only if every counted level's held-out coverage is in `LEVEL_COVERAGE`, **both pooled
+     and on the borrowed-evidence-only cells** (no own incident mass), where a loose gate would show "high"
+     on prior strength alone.
+   - It also needs errors that do not fall as confidence drops, and a calibrated "low".
+   - Among passing candidates it takes the largest share rated High or Medium, then the smaller `t_high`,
+     then the stricter gate.
+   - **Nested CV** (review of #71): choosing among ~1,600 candidates on the same folds overstates the coverage
+     reported. `tuning.nested_conf_coverage` selects on all but one fold and measures per-level coverage on
+     the left-out fold, pooled over folds. This outer coverage is recorded in the training report and model
+     card (`tuning.conf_nested_cv`). The version's thresholds are still selected on all folds.
+   - The old values (10, 5, 1) survive only as `fixtures.FIXTURE_GATES` for synthetic tests. A version trained
+     before this keeps the gates stored in its thresholds.
+2. **Weather evidence** (daily scores whose CM came from fitted factors): `cm_hi / cm_lo`, judged against the
+   weather word's **own** cut-points, `condition_models.weather_conf_high` / `_medium`.
+   - They are calibrated on this quantity with the same held-out coverage method: on held-out strata, the
+     per-level coverage of the case day's predicted-probability interval from the factor CIs, across
+     `RATIO_GRID` pairs, nested as above. That needs C3's ERA5 history and a season of archived forecasts,
+     so it is not built yet.
+   - **Until then the columns are NULL and the weather component is "not yet calibrated"**: shown in the
+     breakdown, left out of the word. The RR width cut-points are never borrowed (review of #71).
+   - It is also not applied (None) when the weather does not enter the score. The breakdown names the actual
+     reason: switched off (`disabled`), no factor with enough evidence (`no_model`), or no forecast.
 3. **Days ahead:** `forecast_confidence(lead)` with the owner-set cut-points (§1.6).
 
 A monthly score (outside the 7 days) has only component 1.

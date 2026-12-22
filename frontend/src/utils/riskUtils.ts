@@ -111,6 +111,7 @@ export interface ConfidenceComponents {
   weather: {
     level: Confidence | null;
     source: string | null;
+    calibrated?: boolean | null;
     multiplier: number | null;
     range: [number, number] | null;
     factors: string[];
@@ -123,15 +124,20 @@ export const formatDaysAhead = (lead: number): string =>
   lead === 0 ? 'Today' : lead === 1 ? 'Tomorrow' : `In ${lead} days`;
 
 /** The weather line of the breakdown: what the forecast changed, or why nothing did. */
+// Each reason names the actual cause (review of #71): "switched off" is not "not enough evidence".
 export const describeWeather = (w: ConfidenceComponents['weather']): string => {
   if (w === null) return 'No daily forecast covers this date: this is the monthly score.';
   if (w.source === 'no_forecast') return 'Forecast unavailable for this place: seasonal baseline only.';
-  if (w.source === 'disabled' || w.source === 'no_model' || w.level === null) {
-    return 'No weather adjustment: no weather factor has enough accident evidence yet.';
+  if (w.source === 'disabled') return 'Weather adjustment is switched off: seasonal baseline only.';
+  if (w.source === 'no_model') {
+    return 'No weather factor has enough accident evidence yet: seasonal baseline only.';
   }
-  if (w.factors.length === 0) return 'No weather factor applies on this day.';
-  const mult = w.multiplier === null ? '' : ` (×${w.multiplier.toFixed(2)})`;
-  return `${w.factors.map(conditionLabel).join(', ')}${mult}`;
+  const factors = w.factors.length === 0
+    ? 'No weather factor applies on this day.'
+    : `${w.factors.map(conditionLabel).join(', ')}${w.multiplier === null ? '' : ` (×${w.multiplier.toFixed(2)})`}`;
+  return w.calibrated === false
+    ? `${factors} Weather confidence is not yet calibrated, so it does not count toward the confidence shown.`
+    : factors;
 };
 
 export const RISK_DISCLAIMER =

@@ -287,3 +287,54 @@ def test_gate_selection_takes_the_largest_confident_share_then_the_stricter_gate
 def test_no_passing_gate_disables_both_levels(monkeypatch):
     monkeypatch.setattr(tuning_mod, "_levels_pass", lambda R, conf, keep, phi: False)
     assert select_conf(fold_results_toy(calibrated=True)[0], phi=1.0) is None
+
+
+
+def test_the_gate_can_never_be_tuned_off():
+    assert 0.0 not in tuning_mod.N_HIGH_GRID and 0.0 not in tuning_mod.N_OWN_GRID
+    assert min(tuning_mod.N_HIGH_GRID) > 0 and min(tuning_mod.N_OWN_GRID) > 0
+
+
+def test_levels_must_also_cover_on_borrowed_evidence_only_cells(monkeypatch):
+    good = fold_results_toy(calibrated=True)[0]
+    R = tuning_mod._cat(good)
+    # The toy has no own incidents anywhere; give half the cells some so there is a borrowed-only subgroup.
+    R = dataclasses.replace(R, y_own=np.where(np.arange(len(R.y_own)) % 2 == 0, 1.0, 0.0))
+    keep = ~R.insufficient
+    conf = np.where(keep, "high", "insufficient").astype(object)
+
+    # Pooled coverage is fine; the borrowed-only subgroup (y_own == 0) is badly under-covered.
+    def fake_cov(obs, shape, rate, scale, phi):
+        return 0.30 if len(obs) == int((keep & (R.y_own <= 0)).sum()) else 0.90
+
+    monkeypatch.setattr(tuning_mod, "interval_coverage", fake_cov)
+    monkeypatch.setattr(tuning_mod, "calibration", lambda mu, obs: type("C", (), {"passed": True})())
+    assert (R.y_own <= 0).any() and (R.y_own > 0).any()
+    assert tuning_mod._levels_pass(R, conf, keep, 1.0) is False
+    # With every cell carrying own-incident mass there is no borrowed subgroup to fail.
+    R2 = dataclasses.replace(R, y_own=np.ones_like(R.y_own))
+    assert tuning_mod._levels_pass(R2, conf, keep, 1.0) is True
+
+
+def test_nested_cv_selects_without_the_outer_fold(monkeypatch):
+    good = [fold_results_toy(calibrated=True, seed=s)[0][0] for s in range(3)]  # three distinct folds
+    seen = []
+    real = tuning_mod.select_conf
+
+    def spy(results, phi, *, d_star=math.inf):
+        seen.append({id(r) for r in results})
+        return real(results, phi, d_star=d_star)
+
+    monkeypatch.setattr(tuning_mod, "select_conf", spy)
+    out = tuning_mod.nested_conf_coverage(good, 1.0)
+    assert len(out["picks"]) == len(good) == len(seen)
+    for k, ids in enumerate(seen):
+        assert id(good[k]) not in ids and len(ids) == len(good) - 1
+    for lvl, cov in out["outer_coverage"].items():
+        assert cov is None or 0.0 <= cov <= 1.0
+
+
+def test_tune_records_nested_coverage(tuned31):
+    nested = tuned31.report["conf_nested_cv"]
+    assert set(nested["outer_coverage"]) == {"high", "medium", "low"} and nested["picks"]
+    json.dumps(nested)  # it goes into the model card

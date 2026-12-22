@@ -131,8 +131,17 @@ def upgrade() -> None:
         sa.Column("cm_cap_rock_family", sa.Double(), server_default=sa.text("1"), nullable=False),
         sa.Column("cm_cap_mountain", sa.Double(), server_default=sa.text("1"), nullable=False),
         sa.CheckConstraint(f"status IN {MODEL_STATUSES}", name="condition_models_status_check"),
+        # The weather confidence word's own width cut-points on cm_hi / cm_lo, calibrated on held-out data (spec
+        # §2.1). NULL = not yet calibrated: the weather component is then shown but left out of the word.
+        sa.Column("weather_conf_high", sa.Double(), nullable=True),
+        sa.Column("weather_conf_medium", sa.Double(), nullable=True),
         sa.CheckConstraint("cm_cap_rock_family BETWEEN 1 AND 3 AND cm_cap_mountain BETWEEN 1 AND 3",
                            name="condition_models_cap_check"),
+        sa.CheckConstraint("(weather_conf_high IS NULL OR weather_conf_high >= 1) AND "
+                           "(weather_conf_medium IS NULL OR weather_conf_medium >= 1) AND "
+                           "(weather_conf_high IS NULL OR weather_conf_medium IS NULL "
+                           "OR weather_conf_high <= weather_conf_medium)",
+                           name="condition_models_weather_conf_check"),
         sa.CheckConstraint("likely_weight >= 0 AND likely_weight <= 1", name="condition_models_weight_check"),
         sa.CheckConstraint("(status = 'active') = (activated_at IS NOT NULL) OR status = 'retired'",
                            name="condition_models_activated_check"),
