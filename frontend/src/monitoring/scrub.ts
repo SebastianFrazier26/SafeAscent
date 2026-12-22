@@ -1,4 +1,4 @@
-import type { Breadcrumb, ErrorEvent } from '@sentry/react';
+import type { Breadcrumb, Event } from '@sentry/react';
 
 // Query strings carry search text and coordinates; nothing in them helps debug a crash.
 export const stripQuery = (url: string): string => url.replace(/[?#].*$/, '');
@@ -11,7 +11,8 @@ const stripUrlFields = (data: Record<string, unknown> | undefined): void => {
   }
 };
 
-export const scrubEvent = (event: ErrorEvent): ErrorEvent => {
+// Errors and performance transactions carry the same request/user/breadcrumb fields.
+export const scrubEvent = <T extends Event>(event: T): T => {
   delete event.user;
   if (event.request) {
     if (event.request.url) event.request.url = stripQuery(event.request.url);
