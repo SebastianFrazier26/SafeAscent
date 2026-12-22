@@ -27,8 +27,9 @@ evidence in `~/Developer/SafeAscent-linksv2/data/review/chain5/` (gitignored). S
 
 - Production stays as it is outside these steps. **Railway auto-deploy is OFF** (owner, 2026-12-21 night) and stays
   off: re-enabling it ("Wait for CI", then auto-deploy) is a relaunch (Stage G) step, not this session's. Merging to
-  `main` deploys nothing. Do not run `railway up`, `railway redeploy` or change any Railway setting. The only Railway
-  call allowed is the read of `OPEN_METEO_API_KEY` into a block's subshell (C3-1), never printed.
+  `main` deploys nothing. Do not run `railway up`, `railway redeploy` or change any Railway setting. No Railway call
+  is needed: the paid blocks read `OPEN_METEO_API_KEY` from the owner's key file into the block's subshell (C3-1),
+  never printed.
 - Never print a secret or a connection string. Neon calls use `--no-secrets`. `TARGET_HOST` is always explicit.
 - The blocks run only in the session the owner talks to (the main session), never in a subagent.
 - **STOP** means: run nothing further on production, write down the block, the expected and the actual output, and
@@ -266,7 +267,8 @@ merged chain's register (`chain-rehearsal`) gave `series_total 4114`. **STOP** i
 ( cd <repo-root>/backend && . scripts/runbook_helpers.sh && export TARGET_HOST=production || exit 1
   # PRODUCTION (paid)
   W="$(cat ../data/review/era5w1_window_start.txt)" || exit 1
-  OPEN_METEO_API_KEY="$(railway variable list --service backend --json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("OPEN_METEO_API_KEY", ""))')" || exit 1
+  OM_KEY_FILE="$HOME/Developer/safeascent-private/.openmeteo-pro"; [ -s "$OM_KEY_FILE" ] && [ "$(stat -f %Lp "$OM_KEY_FILE")" = 600 ] || { echo "refusing: $OM_KEY_FILE missing, empty or not mode 600" >&2; exit 1; }
+  OPEN_METEO_API_KEY="$(tr -d '[:space:]' < "$OM_KEY_FILE")" || exit 1
   [ -n "${OPEN_METEO_API_KEY:-}" ] || { echo "refusing: OPEN_METEO_API_KEY missing" >&2; exit 1; }
   export OPEN_METEO_API_KEY
   bg_start ../data/review/logs/era5w1_topup_prod.log INGMOD app.pipelines.era5_window topup --window-start "$W" \
@@ -349,12 +351,15 @@ r5-v4 reverse imports). They are not rehearsed end to end and are not used unatt
   **Resolved by `feat/weather-archive` once merged (2026-12-22):** the archive keeps the 2016-2025 years and the prune
   keeps ERA5 rows, so a December run is not redone in January; January buys only the new year where the fill left
   it incomplete.
-- **B3. Plan tier and renewal date unverified.** Only the owner's Open-Meteo portal (S1), or the first paid call,
-  shows that the key is Professional; the renewal date decides whether the window sits in one billing month (C3-2).
-  The S3 branch slice would prove the tier (the archive refuses lower plans) for 20,000 units of allowance.
-- **B6. The archive rehearsal's paid calls were refused (2026-12-22).** The Open-Meteo key on Railway `backend`
-  got `HTTP 403 ... requires the API Professional or Enterprise plan` from the customer archive host. C3 cannot buy
-  until a key the archive accepts is on Railway (or exported in the block). Also: `0021` sits after `0013` today, and
+- **B3. Renewal date unverified.** The tier is confirmed (B6: the archive answered 200 after the upgrade); the renewal date decides whether the window sits in one billing month (C3-2).
+- **B6. The archive rehearsal's paid calls were refused (2026-12-22). 403 resolved 2026-12-22.** The Open-Meteo
+  key on Railway `backend` got `HTTP 403 ... requires the API Professional or Enterprise plan` from the customer
+  archive host: the key was on Standard. The owner upgraded that same key to Professional; one archive request
+  with it (one point, one day, one variable) then returned 200. C3-1 now reads the key from
+  `~/Developer/safeascent-private/.openmeteo-pro` (exists, non-empty, mode 600, never printed), not from Railway.
+  No guard refuses a key equal to the Railway runtime key: the owner has one key, now Professional, on both, so
+  such a guard would refuse the only working key (phase 4 Task 21's two-key split is not in place). The rehearsal
+  slice was not rerun. Also: `0021` sits after `0013` today, and
   `0011-0013` are Stages E2-G; for C3 to run before them, `0021` would have to be re-chained right after `0015`
   (it needs only `0004`'s schema `internal` and `0007`'s tables), and `verify_roles_phase2.sql`'s
   "presence matches alembic_version" check compares revision numbers, so it would need the same treatment as the
