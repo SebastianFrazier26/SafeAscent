@@ -2,11 +2,12 @@
 
 Standard excludes the archive API, so every ERA5 call happens inside a declared 30-day
 Professional window (January, on or after the 10th; the first window may start any day).
-One run, under the window lock for its whole length: register new points, prune non-incident
-rows older than 3 years, fill every series' ERA5 gaps (the prior year's days replace stopgap
+One run, under the window lock for its whole length: register new points, prune stopgap and
+forecast rows older than 3 years (ERA5 rows are never deleted), fill every series' ERA5 gaps (the prior year's days replace stopgap
 rows, plus a 90-day re-fetch behind each span's end; new series get 3 years; incident series
 reach back to --incident-start), then rebuild normals for buckets that are pending or out of
-period. --max-units caps the window's cumulative spend across runs.
+period, buying only the years the weather archive and the stored series lack. --max-units caps the window's
+cumulative spend across runs. `topup` is the yearly entry point: `--dry-run` prints what it would buy.
 
 Data jobs run from the CLI in the pipelines env (runbooks start them with bg_start), never
 from Celery.
@@ -26,7 +27,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from app.pipelines import era5_fill, normals
+from app.pipelines import era5_fill, normals, weather_archive
 from app.pipelines.era5_fill import (
     Chunk,
     Gap,
@@ -126,6 +127,69 @@ def _normals_units(n_buckets: int, today: date) -> int:
     return cost_units(n_buckets, len(DAILY_VARS), (date(end_year, 12, 31) - date(start_year, 1, 1)).days + 1)
 
 
+def projected_complete_years(
+    coverage: Sequence[SeriesCoverage], *, today: date, incident_start: date, start_year: int, end_year: int,
+) -> dict[tuple[int, str], set[int]]:
+    """The years of [start_year, end_year] each series will hold whole once the planned fill succeeds: the
+    fill makes every span reach from min(first, its needed start) to the lag edge."""
+    end, base = last_era5_day(today), history_start(today)
+    out: dict[tuple[int, str], set[int]] = {}
+    for s in coverage:
+        need = min(incident_start, base) if s.incident else base
+        lo = need if s.first is None else min(s.first, need)
+        out[(s.grid_bucket, s.tz)] = {y for y in range(start_year, end_year + 1)
+                                      if date(y, 1, 1) >= lo and date(y, 12, 31) <= end}
+    return out
+
+
+async def normals_after_fill(
+    conn: AsyncConnection, coverage: Sequence[SeriesCoverage], due: Sequence[tuple[int, str]], *, today: date,
+    incident_start: date,
+) -> list[normals.BucketPlan]:
+    """What normals.run will buy after this window's fill: years already archived or stored are free, and so
+    are the years the fill completes. Assumes the fill succeeds; a failed chunk's years are bought by normals."""
+    start_year, end_year = normals.window(today)
+    stored = await normals.stored_complete_years(conn, due, start_year, end_year)
+    projected = projected_complete_years(coverage, today=today, incident_start=incident_start,
+                                         start_year=start_year, end_year=end_year)
+    for b, tz in due:
+        stored.setdefault(b, set()).update(projected.get((b, tz), set()))
+    archived = await weather_archive.archived_years(conn, due, start_year, end_year)
+    return normals.plan_buckets(due, stored, archived, start_year, end_year)
+
+
+async def topup_dry_run(
+    conn: AsyncConnection,
+    *,
+    today: date,
+    incident_start: date,
+    batch: int,
+    years_per_chunk: int,
+    window: ProWindow,
+    max_units: int,
+) -> dict[str, object]:
+    """Read-only: the unit cost of `topup` (= run) now. Unregistered points are not counted (run registers
+    them first; `plan` estimates them)."""
+    _check_incident_start(incident_start)
+    coverage = await load_coverage(conn)
+    chunks = plan_fill(coverage, today=today, incident_start=incident_start, batch=batch,
+                       years_per_chunk=years_per_chunk, window=window)
+    due = await normals.normals_due(conn, today=today)
+    plans = await normals_after_fill(conn, coverage, due, today=today, incident_start=incident_start)
+    spent = await units_spent(conn, window)
+    fill_units = sum(c.units() for c in chunks)
+    normals_units = normals.purchase_units(plans)
+    start_year, end_year = normals.window(today)
+    return {
+        "mode": "topup-dry-run", "period": [start_year, end_year], "chunks": len(chunks), "fill_units": fill_units,
+        "normals_buckets_due": len(due), "normals_buckets_buying": sum(1 for p in plans if p.buy),
+        "normals_years_to_buy": sum(y1 - y0 + 1 for p in plans for y0, y1 in p.buy),
+        "normals_units": normals_units, "total_units": fill_units + normals_units,
+        "window_units_spent": spent, "max_units": max_units,
+        "fits_max_units": spent + fill_units + normals_units <= max_units,
+    }
+
+
 async def plan_report(
     conn: AsyncConnection,
     *,
@@ -135,8 +199,10 @@ async def plan_report(
     years_per_chunk: int,
     window: ProWindow | None,
 ) -> dict[str, object]:
-    """Read-only, so run register first. Stale non-incident spans are shown as the database holds
-    them; run prunes them before planning, so it never buys more fill than this reports."""
+    """Read-only, so run register first. The prune no longer changes spans (it deletes only stopgap and
+    forecast rows), so the fill planned here is the fill run buys. normals_units is the old upper bound (every
+    due bucket buys its whole window); normals_units_expected counts only the years neither the weather archive
+    nor the stored series will hold once this fill has succeeded."""
     _check_incident_start(incident_start)
     if window is not None and window.initial:
         await require_initial_allowed(conn, window)
@@ -147,6 +213,7 @@ async def plan_report(
     spent = await units_spent(conn, window) if window is not None else None
     fill_units = sum(c.units() for c in chunks)
     normals_units = _normals_units(len(due), today)
+    normals_plans = await normals_after_fill(conn, coverage, due, today=today, incident_start=incident_start)
     incident_new, route_new = await _unregistered_buckets(conn)
     end = last_era5_day(today)
     unregistered_units = (
@@ -158,7 +225,9 @@ async def plan_report(
     report: dict[str, object] = {
         "mode": "plan", "chunks": len(chunks), "fill_units": fill_units,
         "refresh_units": fill_units - sum(c.units() for c in plain), "normals_buckets": len(due),
-        "normals_units": normals_units, "unregistered_incident_buckets": incident_new,
+        "normals_units": normals_units, "normals_units_expected": normals.purchase_units(normals_plans),
+        "normals_years_to_buy": sum(y1 - y0 + 1 for p in normals_plans for y0, y1 in p.buy),
+        "unregistered_incident_buckets": incident_new,
         "unregistered_route_buckets": route_new, "unregistered_units_estimate": unregistered_units,
         "window_units_spent": spent, "total_units": total, "plan_stop_units": PLAN_STOP_UNITS,
         "over_plan_stop": total > PLAN_STOP_UNITS,
@@ -258,7 +327,7 @@ async def run_window(
                 spent_before = await units_spent(conn, window)
             budget = Budget(max_units=max_units, spent=spent_before)
             result |= {"units_spent_before": spent_before, "register": await register_logged(engine)}
-            # M7: before planning, so a stale non-incident span is planned as the 3 years it keeps.
+            # Before planning, as always; it deletes only stopgap/forecast rows now, so no span changes under the plan.
             result["prune"] = pruned = await _prune(engine, today)
             if "refused" in pruned:
                 # The incident set looks broken; buying against it could skip or misplace paid history.
@@ -313,6 +382,8 @@ async def _main(args: argparse.Namespace) -> tuple[dict[str, object], int]:
     if incident_start != era5_fill.INCIDENT_START_DEFAULT:
         raise SystemExit(f"--incident-start {incident_start} must be {era5_fill.INCIDENT_START_DEFAULT}, "
                          "the day an incident series needs to start")
+    if args.dry_run and args.command != "topup":
+        raise SystemExit("--dry-run applies to topup only (plan is already read-only)")
     if args.command == "register":
         engine = ingest_engine()
         try:
@@ -329,7 +400,17 @@ async def _main(args: argparse.Namespace) -> tuple[dict[str, object], int]:
             await engine.dispose()
         return report, 1 if report["over_plan_stop"] else 0
     if window is None:
-        raise SystemExit("run needs --window-start")
+        raise SystemExit(f"{args.command} needs --window-start")
+    if args.command == "topup" and args.dry_run:
+        engine = ingest_engine()
+        try:
+            async with engine.connect() as conn:
+                report = await topup_dry_run(conn, today=today, incident_start=incident_start, batch=args.batch,
+                                             years_per_chunk=args.years_per_chunk, window=window,
+                                             max_units=args.max_units)
+        finally:
+            await engine.dispose()
+        return report, 0
     require_open(window, today)
     with archive_client() as client:
         result = await run_window(ingest_engine, client, window=window, today=today, max_units=args.max_units,
@@ -340,7 +421,10 @@ async def _main(args: argparse.Namespace) -> tuple[dict[str, object], int]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["register", "plan", "run"])
+    # topup is run under its yearly name (owner ruling 2026-12-22): it buys only what is missing, so a rerun
+    # buys nothing; only topup takes --dry-run.
+    parser.add_argument("command", choices=["register", "plan", "run", "topup"])
+    parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--window-start")
     parser.add_argument("--initial-window", action="store_true")
     parser.add_argument("--max-units", type=int, default=0)

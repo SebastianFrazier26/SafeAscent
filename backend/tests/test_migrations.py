@@ -194,7 +194,7 @@ ROLES_DIR = BACKEND / "db" / "roles"
 # test sees PG16's automatic ADMIN grant to a role's creator, as prod will.
 OWNER_ROLE = "sa_test_owner"
 # ingest/trainer come from create_roles_phase2.sql (test_roles_phase2.py and the prod-order test).
-TEST_ROLES = ("ingest", "trainer", "migrator", "app", "analyst", OWNER_ROLE)
+TEST_ROLES = ("scorer", "ingest", "trainer", "migrator", "app", "analyst", OWNER_ROLE)
 PASSWORDS = {
     "owner": "test-owner-pw",
     "migrator": "test-migrator-password-0123456789abcdef",

@@ -26,7 +26,7 @@ SET ROLE migrator;
 -- tests/test_roles_phase2.py pins the two copies equal). to_regclass is safe here: migrator owns
 -- schema internal.
 SELECT trim(leading '; ' from problems) = '' AS blocks_ok, problems AS block_problems,
-       at_0005, at_0007, at_0008, at_0009, at_0010, at_0011
+       at_0005, at_0007, at_0008, at_0009, at_0010, at_0011, at_0021
 FROM (
   WITH objects (rev, rel) AS (VALUES
     ('0004', 'public.source_ingest_log'), ('0004', 'internal.accident_revisions'),
@@ -44,7 +44,8 @@ FROM (
     ('0009', 'public.scoring_unit_features'),
     ('0010', 'public.accident_legacy_links'), ('0010', 'public.accident_route_links'),
     ('0010', 'internal.r10_unresolved'), ('0010', 'internal.r10_llm_calls'), ('0010', 'internal.r10_llm_gates'),
-    ('0011', 'internal.exposure_index')),
+    ('0011', 'internal.exposure_index'),
+    ('0021', 'internal.weather_archive')),
   blocks AS (
     SELECT rev, bool_and(to_regclass(rel) IS NOT NULL) AS complete, bool_or(to_regclass(rel) IS NOT NULL) AS present
     FROM objects GROUP BY rev)
@@ -58,15 +59,16 @@ FROM (
          -- A rev dropped from the list above would leave its flag NULL, which \gset unsets and \if
          -- reads as false with only a warning: so the list itself must hold all eight.
          || CASE WHEN (SELECT array_agg(rev ORDER BY rev) FROM blocks)
-                      = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0011'] THEN ''
-                 ELSE '; block list does not hold exactly 0004-0011' END
+                      = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0011', '0021'] THEN ''
+                 ELSE '; block list does not hold exactly 0004-0011 and 0021' END
            AS problems,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0005'), false) AS at_0005,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0007'), false) AS at_0007,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0008'), false) AS at_0008,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0009'), false) AS at_0009,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0010'), false) AS at_0010,
-         coalesce(bool_or(complete) FILTER (WHERE rev = '0011'), false) AS at_0011
+         coalesce(bool_or(complete) FILTER (WHERE rev = '0011'), false) AS at_0011,
+         coalesce(bool_or(complete) FILTER (WHERE rev = '0021'), false) AS at_0021
   FROM blocks
 ) s \gset
 \if :blocks_ok
@@ -135,8 +137,8 @@ GRANT UPDATE (mp_route_id) ON public.accidents TO ingest;
 -- at 0007, so their grants on the older accidents, area_weekly_weather and the id sequence wait for
 -- 0007 too, never earlier.
 \if :at_0007
--- DELETE on cell_daily_conditions is only for the 3-year prune of non-incident
--- series (era5_window); the registry and normals are upserted, never deleted. app and analyst
+-- DELETE on cell_daily_conditions is only for the prune of stopgap and forecast rows older than 3
+-- years (era5_window; ERA5 rows are never deleted, owner ruling 2026-12-22); the registry and normals are upserted, never deleted. app and analyst
 -- read the new tables and view through migrator's default privileges; trainer gets nothing.
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.cell_daily_conditions TO ingest;
 GRANT SELECT, INSERT, UPDATE ON public.grid_bucket_series, public.cell_normals_status,
@@ -232,6 +234,15 @@ GRANT SELECT, INSERT ON internal.r10_llm_calls, internal.r10_llm_gates TO ingest
 \if :at_0011
 REVOKE UPDATE ON internal.exposure_index FROM ingest;
 GRANT SELECT, INSERT, DELETE ON internal.exposure_index TO ingest;
+\endif
+
+-- Weather archive (0021, owner ruling 2026-12-22): normals insert bought and derived years and update a
+-- year only when the stored series' values changed; nothing bought is ever deleted, so no DELETE or
+-- TRUNCATE. analyst reads it through the schema-wide SELECT above; app holds nothing in internal; trainer
+-- reads it from grants_phase3.sql; the nightly scorer has no USAGE on internal (grants_daily_scores.sql).
+\if :at_0021
+REVOKE DELETE, TRUNCATE ON internal.weather_archive FROM ingest;
+GRANT SELECT, INSERT, UPDATE ON internal.weather_archive TO ingest;
 \endif
 
 RESET ROLE;

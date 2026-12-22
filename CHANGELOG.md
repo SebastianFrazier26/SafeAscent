@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Weather archive and yearly top-up - 2026-12-22
+
+- Owner ruling 2026-12-22: the weather history is a full archive bought once, then topped up one year a year, and nothing bought is deleted. Migration `0021_weather_archive` adds `internal.weather_archive` (one row per bucket, series zone and year, one `REAL[]` per daily variable). Normals buy only the runs of years neither the archive nor the stored ERA5 series hold, archive them, copy stored years in for free, and compute from the archive alone; the January top-up buys at most the year that entered the window.
+- `era5_window topup` (= `run`) with a read-only `--dry-run` that prices fill and normals; `plan` adds `normals_units_expected`. Full first run on a production copy: 1,360,678 units (was 1,732,990).
+- The prune deletes only stopgap and forecast rows; ERA5 rows and spans are kept.
+- The normals window is one setting, `normals.YEARS` (owner-decided 2026-12-22: 10 years); changing it makes every bucket due.
+- Grants: `ingest` SELECT/INSERT/UPDATE on the archive (never DELETE), `trainer` SELECT, `scorer` nothing (verified where it exists). Spec: `docs/superpowers/specs/2026-12-22-weather-archive-design.md`.
+
 ### API: location breadcrumb in one query - 2026-12-21
 
 - `get_location_breadcrumb` (route detail) reads the whole `parent_id` chain with one recursive CTE instead of one query per level (up to 15). Same output: most general first, stopped at a state, at most 15 levels. A `parent_id` cycle is now walked once instead of repeating names up to the cap.

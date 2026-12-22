@@ -7,7 +7,8 @@ needs no log lookup: the next run recomputes the gaps from the span, so a unit i
 bought twice for the same day. Replacing stopgap rows is just the forward gap.
 
 Whether a series is an incident series is recomputed from the accidents every run: a series
-whose incident point moved away is an ordinary 3-year series again (pruned, never back-filled).
+whose incident point moved away is an ordinary series again: its bought history is kept (never deleted,
+owner ruling 2026-12-22) and never back-filled further.
 """
 
 from __future__ import annotations
@@ -417,12 +418,16 @@ class PruneRefused(Exception):
 
 
 async def prune(conn: AsyncConnection, *, today: date, history_years: int = HISTORY_YEARS) -> tuple[int, int]:
-    """Delete non-incident rows older than the 3-year window; return (incident series kept, rows deleted).
+    """Delete stopgap and forecast rows older than the 3-year window; return (incident series kept, rows deleted).
 
-    The incident set decides what survives, so an empty set or one that shrank sharply since
-    the last successful prune (a broken view, a lost tz backfill) would delete paid incident
-    history: refuse instead, before any row is touched. Runs on the caller's transaction; the
-    caller logs the outcome with log_prune in that same transaction."""
+    ERA5 rows are never deleted (owner ruling 2026-12-22: nothing bought is deleted), so spans are left as they
+    are: a non-incident series keeps whatever history it was bought, and a stale one continues forward from its
+    span's end, buying years the normals window would otherwise buy. Only the short-lived Forecast-API rows go.
+
+    The incident guard stays: an empty set or one that shrank sharply since the last successful prune (a broken
+    view, a lost tz backfill) points at broken inputs the window should not buy against, so refuse instead, before
+    any row is touched. Runs on the caller's transaction; the caller logs the outcome with log_prune in that
+    same transaction."""
     cutoff = history_start(today, history_years)
     inc = _incident_keys_sql()
     kept = int((await conn.execute(text(f"SELECT count(*) FROM ({inc}) k"))).scalar_one())
@@ -432,16 +437,8 @@ async def prune(conn: AsyncConnection, *, today: date, history_years: int = HIST
     if previous and kept < (1 - MAX_INCIDENT_DROP) * previous:
         raise PruneRefused(f"incident series dropped from {previous} to {kept}; refusing to prune", kept)
     deleted = (await conn.execute(text(
-        f"WITH inc AS ({inc}) DELETE FROM cell_daily_conditions c WHERE c.date < :cutoff "
-        "AND NOT EXISTS (SELECT 1 FROM inc WHERE inc.grid_bucket = c.grid_bucket AND inc.tz = c.tz)"
+        "DELETE FROM cell_daily_conditions WHERE date < :cutoff AND record_kind IN ('stopgap', 'forecast')"
     ), {"cutoff": cutoff})).rowcount
-    await conn.execute(text(
-        f"WITH inc AS ({inc}) UPDATE grid_bucket_series s SET "
-        "first_era5_date = CASE WHEN s.last_era5_date >= :cutoff THEN :cutoff END, "
-        "last_era5_date = CASE WHEN s.last_era5_date >= :cutoff THEN s.last_era5_date END "
-        "WHERE s.first_era5_date < :cutoff "
-        "AND NOT EXISTS (SELECT 1 FROM inc WHERE inc.grid_bucket = s.grid_bucket AND inc.tz = s.tz)"
-    ), {"cutoff": cutoff})
     return kept, int(deleted)
 
 

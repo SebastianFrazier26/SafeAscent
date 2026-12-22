@@ -608,6 +608,14 @@ def test_phase2_roles_least_privilege(role_cleanup, fresh_db, tmp_path, monkeypa
     _denied(app, "SELECT count(*) FROM internal.exposure_index")
     _denied(analyst, "BEGIN READ WRITE; DELETE FROM internal.exposure_index WHERE false; COMMIT")
 
+    # Weather archive (0021): ingest inserts and updates, never deletes (owner ruling 2026-12-22); app holds nothing.
+    _as(ingest, "SELECT count(*) FROM internal.weather_archive; "
+        "UPDATE internal.weather_archive SET run_id = NULL WHERE false")
+    _denied(ingest, "DELETE FROM internal.weather_archive WHERE false")
+    _denied(ingest, "TRUNCATE internal.weather_archive")
+    _as(analyst, "SELECT count(*) FROM internal.weather_archive")
+    _denied(app, "SELECT count(*) FROM internal.weather_archive")
+
     _denied(app, "SELECT count(*) FROM internal.mp_tick_aggregates")
     _denied(app, "SELECT count(*) FROM internal.accidents_raw")
     _as(app, "SELECT count(*) FROM source_ingest_log")
@@ -857,6 +865,9 @@ STAGED_MUTATIONS: dict[str, list[tuple[str, str, str | None]]] = {
         ("GRANT SELECT (description) ON internal.accidents_raw TO ingest",
          "ingest accidents_raw column privileges match the expected set: description",
          "REVOKE SELECT (description) ON internal.accidents_raw FROM ingest"),
+        # 0021: nothing bought is deleted; rerunning the grants revokes a stray DELETE.
+        ("GRANT DELETE ON internal.weather_archive TO ingest",
+         "ingest DELETE on internal.weather_archive matches the expected set", None),
     ],
 }
 PHASE3_FROM = ("0012_model_registry", "head")
@@ -964,4 +975,4 @@ def test_grants_and_verify_share_one_block_list():
 
     grants, verify = blocks(GRANTS_PHASE2), blocks(VERIFY_PHASE2)
     assert grants == verify
-    assert sorted({rev for rev, _ in grants}) == [f"{n:04d}" for n in range(4, 12)]
+    assert sorted({rev for rev, _ in grants}) == [f"{n:04d}" for n in range(4, 12)] + ["0021"]

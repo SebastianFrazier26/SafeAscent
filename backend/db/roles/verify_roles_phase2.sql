@@ -36,7 +36,8 @@ INSERT INTO block_objects VALUES
   ('0010', 'public.accident_legacy_links', 'r'), ('0010', 'public.accident_route_links', 'v'),
   ('0010', 'internal.r10_unresolved', 'r'), ('0010', 'internal.r10_llm_calls', 'r'),
   ('0010', 'internal.r10_llm_gates', 'r'),
-  ('0011', 'internal.exposure_index', 'r');
+  ('0011', 'internal.exposure_index', 'r'),
+  ('0021', 'internal.weather_archive', 'r');
 
 -- active: every relation of the block exists, so all of its expectations below apply.
 CREATE TEMP TABLE blocks AS
@@ -60,9 +61,9 @@ SELECT 'block ' || o.rev || ' relation exists with its expected kind: ' || o.tbl
 FROM block_objects o JOIN blocks b ON b.rev = o.rev
 WHERE b.present
 UNION ALL
-SELECT 'block list holds exactly 0004-0011',
+SELECT 'block list holds exactly 0004-0011 and 0021',
        (SELECT array_agg(rev ORDER BY rev) FROM blocks)
-         = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0011'];
+         = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0011', '0021'];
 
 -- An absent trailing block looks like an earlier revision, so the schema alone cannot tell "at 0010"
 -- from "0011 recorded but its table missing" (a bad stamp, a hand drop). alembic_version settles it:
@@ -154,7 +155,7 @@ INSERT INTO ingest_privs VALUES
   ('public.gnis_summits', 'DELETE'),
   ('internal.duplicate_decisions', 'SELECT'), ('internal.duplicate_decisions', 'INSERT'),
   ('internal.duplicate_decisions', 'UPDATE'),
-  -- Plan 3 (0007): conditions (DELETE for the prune), series registry, normals, read views.
+  -- Plan 3 (0007): conditions (DELETE for the stopgap/forecast prune), series registry, normals, read views.
   ('public.cell_daily_conditions', 'SELECT'), ('public.cell_daily_conditions', 'INSERT'),
   ('public.cell_daily_conditions', 'UPDATE'), ('public.cell_daily_conditions', 'DELETE'),
   ('public.grid_bucket_series', 'SELECT'), ('public.grid_bucket_series', 'INSERT'),
@@ -193,7 +194,10 @@ INSERT INTO ingest_privs VALUES
   ('internal.r10_llm_gates', 'SELECT'), ('internal.r10_llm_gates', 'INSERT'),
   -- Exposure (0011): snapshots are cleared, reinserted and pruned, never updated.
   ('internal.exposure_index', 'SELECT'), ('internal.exposure_index', 'INSERT'),
-  ('internal.exposure_index', 'DELETE');
+  ('internal.exposure_index', 'DELETE'),
+  -- Weather archive (0021): inserted and updated, never deleted (owner ruling 2026-12-22).
+  ('internal.weather_archive', 'SELECT'), ('internal.weather_archive', 'INSERT'),
+  ('internal.weather_archive', 'UPDATE');
 -- Plan 3 reads the 0006 clean views. R7: area_weekly_weather SELECT is table-level; UPDATE is
 -- column-level (longitude only), checked below.
 INSERT INTO ingest_privs
@@ -244,7 +248,7 @@ SELECT 'trainer holds no privilege on ' || tbl,
 -- Phase 3 grants these (verify_roles_phase3.sql owns trainer from here).
 FROM rels WHERE relkind <> 'S' AND tbl NOT IN ('public.accidents_clean', 'public.accident_route_links',
   'public.canonical_areas', 'public.canonical_routes', 'public.scorable_routes', 'public.scoring_unit_features',
-  'public.historical_predictions', 'internal.exposure_index');
+  'public.historical_predictions', 'internal.exposure_index', 'internal.weather_archive');
 
 -- ingest's column grants on mp_ticks: SELECT exactly what R8 reads (never climber_name),
 -- UPDATE exactly the two quarantine columns.

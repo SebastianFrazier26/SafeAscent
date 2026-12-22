@@ -720,7 +720,8 @@ def test_incident_flag_follows_the_same_rules_as_registration():
 
 
 @requires_pg
-def test_prune_keeps_incident_rows_and_refuses_an_empty_or_shrunken_incident_set():
+def test_prune_deletes_only_old_stopgap_and_forecast_rows_and_refuses_an_empty_or_shrunken_incident_set():
+    # Owner ruling 2026-12-22: nothing bought is deleted. A non-incident series keeps its old ERA5 rows and its span.
     inc_b, other_b = grid_bucket(40.05, -105.25), grid_bucket(41.05, -105.25)
     seed = (
         _accident(1, "2020-06-01", 40.05, -105.25)
@@ -729,6 +730,9 @@ def test_prune_keeps_incident_rows_and_refuses_an_empty_or_shrunken_incident_set
             f"INSERT INTO cell_daily_conditions (grid_bucket, tz, date, record_kind, source) VALUES ({b}, '{TZ}', '2019-06-01', 'era5', 'open_meteo_archive');"
             for b in (inc_b, other_b)
         )
+        + f"INSERT INTO cell_daily_conditions (grid_bucket, tz, date, record_kind, source) VALUES "
+          f"({other_b}, '{TZ}', '2019-06-02', 'stopgap', 'open_meteo_forecast'), "
+          f"({other_b}, '{TZ}', '2026-09-24', 'stopgap', 'open_meteo_forecast');"
     )
 
     async def scenario(url: str):
@@ -738,7 +742,8 @@ def test_prune_keeps_incident_rows_and_refuses_an_empty_or_shrunken_incident_set
                 kept, deleted = await prune(conn, today=TODAY)
                 await log_prune(conn, status="ok", kept=10, deleted=deleted, problem=None)
             async with engine.connect() as conn:
-                left = (await conn.execute(text("SELECT grid_bucket FROM cell_daily_conditions"))).scalars().all()
+                left = (await conn.execute(text(
+                    "SELECT grid_bucket, date, record_kind FROM cell_daily_conditions ORDER BY 1, 2"))).all()
                 spans = dict((await conn.execute(text("SELECT grid_bucket, first_era5_date FROM grid_bucket_series"))).all())
             refusals = []
             async with engine.connect() as conn:
@@ -752,19 +757,21 @@ def test_prune_keeps_incident_rows_and_refuses_an_empty_or_shrunken_incident_set
                 except PruneRefused as exc:
                     refusals.append(str(exc))
                 await conn.rollback()
-            return kept, deleted, left, spans, refusals
+            return kept, deleted, [tuple(r) for r in left], spans, refusals
         finally:
             await engine.dispose()
 
     with migrated_db(seed_sql=seed) as name:
         kept, deleted, left, spans, refusals = asyncio.run(scenario(sa_url(name)))
-    assert (kept, deleted, left) == (1, 1, [inc_b])
-    assert spans == {inc_b: date(2019, 1, 1), other_b: date(2023, 1, 1)}
+    assert (kept, deleted) == (1, 1)
+    assert left == sorted([(inc_b, date(2019, 6, 1), "era5"), (other_b, date(2019, 6, 1), "era5"),
+                           (other_b, date(2026, 9, 24), "stopgap")])
+    assert spans == {inc_b: date(2019, 1, 1), other_b: date(2019, 1, 1)}
     assert "dropped from 10 to 1" in refusals[0] and "no incident series" in refusals[1]
 
 
 @requires_pg
-def test_a_former_incident_series_is_pruned_to_three_years_and_never_back_filled():
+def test_a_former_incident_series_keeps_its_history_and_is_never_back_filled():
     old_b, new_b = grid_bucket(40.05, -105.25), grid_bucket(41.05, -105.25)
     # Accident 1's point was reviewed and moved from old_b to new_b after old_b was bought from 1989.
     seed = (
@@ -785,16 +792,16 @@ def test_a_former_incident_series_is_pruned_to_three_years_and_never_back_filled
                 kept, deleted = await prune(conn, today=TODAY)
             async with engine.connect() as conn:
                 cov = await load_coverage(conn)
-                left = (await conn.execute(text("SELECT date FROM cell_daily_conditions"))).scalars().all()
+                left = (await conn.execute(text("SELECT date FROM cell_daily_conditions ORDER BY date"))).scalars().all()
             return kept, deleted, cov, left
         finally:
             await engine.dispose()
 
     with migrated_db(seed_sql=seed) as name:
         kept, deleted, cov, left = asyncio.run(scenario(sa_url(name)))
-    assert (kept, deleted, left) == (1, 2, [date(2023, 1, 1)])
+    assert (kept, deleted, left) == (1, 0, [date(1989, 12, 26), date(2010, 1, 1), date(2023, 1, 1)])
     by_bucket = {c.grid_bucket: c for c in cov}
-    assert (by_bucket[old_b].incident, by_bucket[old_b].first) == (False, date(2023, 1, 1))
+    assert (by_bucket[old_b].incident, by_bucket[old_b].first) == (False, date(1989, 12, 26))
     gaps = series_gaps(cov, today=TODAY, incident_start=INCIDENT_START_DEFAULT)
     assert [(g.grid_bucket, g.start, g.direction) for g in gaps] == [(new_b, INCIDENT_START_DEFAULT, "backward")]
 
