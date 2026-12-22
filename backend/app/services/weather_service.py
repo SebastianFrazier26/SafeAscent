@@ -14,7 +14,6 @@ Caching (Phase 8):
 - Uses Redis for fast in-memory storage
 """
 import requests
-from fastapi.concurrency import run_in_threadpool
 from dataclasses import dataclass
 from datetime import date, timedelta
 from math import exp, sqrt
@@ -22,6 +21,7 @@ from typing import Optional, Dict, Any, List, Tuple
 import logging
 
 from app.config import settings
+from app.services.outbound import run_outbound
 from app.utils.cache import (
     cache_get,
     cache_set,
@@ -369,8 +369,8 @@ async def fetch_weather_statistics(
     try:
         window_end = target_date
         window_start = window_end - timedelta(days=WEATHER_STATS_LOOKBACK_DAYS - 1)
-        # Up to two 15 s archive requests: off the event loop, which every other request shares.
-        archive_payload = await run_in_threadpool(
+        # Up to two 15 s archive requests: off the event loop, on the outbound limiter.
+        archive_payload = await run_outbound(
             _fetch_archive_weather_daily,
             latitude=latitude,
             longitude=longitude,

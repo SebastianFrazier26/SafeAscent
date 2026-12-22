@@ -139,3 +139,33 @@ def test_a_slow_weather_call_does_not_stall_other_requests(seeded_scores, monkey
         asyncio.run(go())
     finally:
         release.set()
+
+
+def test_outbound_calls_have_their_own_thread_budget():
+    import anyio
+
+    from app.services import outbound
+
+    release = threading.Event()
+    running = []
+
+    def slow(i):
+        running.append(i)
+        release.wait(5)
+        return i
+
+    async def go():
+        async with anyio.create_task_group() as tg:
+            for i in range(outbound.OUTBOUND_THREADS + 4):
+                tg.start_soon(outbound.run_outbound, slow, i)
+            await anyio.sleep(0.3)
+            # Only OUTBOUND_THREADS run at once, and the default pool still has threads for other work.
+            assert len(running) == outbound.OUTBOUND_THREADS
+            assert await anyio.to_thread.run_sync(lambda: "free") == "free"
+            release.set()
+
+    try:
+        asyncio.run(go())
+    finally:
+        release.set()
+    assert sorted(running) == list(range(outbound.OUTBOUND_THREADS + 4))

@@ -35,6 +35,7 @@ from app.ml.dataset import STATIC_FEATURES
 from app.ml.explain import explain
 from app.ml.registry import BundleCorrupt, BundleMissing
 from app.services import map_payload, model_scores
+from app.services.outbound import run_outbound
 from app.services.weather_service import (
     WEATHER_API_URL,
     OPEN_METEO_API_KEY,
@@ -695,7 +696,7 @@ async def get_mp_route(
     lon = route.longitude or loc_lon
     if lat and lon:
         from app.services.elevation_service import fetch_elevation
-        elevation = await run_in_threadpool(fetch_elevation, lat, lon)
+        elevation = await run_outbound(fetch_elevation, lat, lon)
         route_data.elevation_meters = elevation
         # Also ensure lat/lon are set in response
         route_data.latitude = lat
@@ -759,7 +760,7 @@ async def get_route_forecast(
     # Fetch elevation for the route location
     elevation_meters = None
     if route.latitude and route.longitude:
-        elevation_meters = await run_in_threadpool(fetch_elevation, route.latitude, route.longitude)
+        elevation_meters = await run_outbound(fetch_elevation, route.latitude, route.longitude)
 
     forecast_days = []
     days = [start_date + timedelta(days=i) for i in range(7)]
@@ -768,9 +769,9 @@ async def get_route_forecast(
     month_scores = {m: await model_scores.get_score(db, mp_route_id, m)
                     for m in sorted({model_scores.stored_row_month(d) for d in days})}
 
-    # The seven days' fetches run side by side in the threadpool; a failed day stays that day's error.
+    # The seven days' fetches run side by side on the outbound limiter; a failed day stays that day's error.
     weathers = await asyncio.gather(
-        *(run_in_threadpool(fetch_current_weather_pattern, latitude=route.latitude, longitude=route.longitude,
+        *(run_outbound(fetch_current_weather_pattern, latitude=route.latitude, longitude=route.longitude,
                             target_date=d) for d in days),
         return_exceptions=True,
     )
@@ -1174,7 +1175,7 @@ async def get_time_of_day_analysis(
         if OPEN_METEO_API_KEY:
             params["apikey"] = OPEN_METEO_API_KEY
 
-        response = await run_in_threadpool(requests.get, WEATHER_API_URL, params=params, timeout=10)
+        response = await run_outbound(requests.get, WEATHER_API_URL, params=params, timeout=10)
         response.raise_for_status()
         hourly = response.json()["hourly"]
     except Exception as e:
@@ -1302,7 +1303,7 @@ async def _weather_volatility(route, mp_route_id: int, reference_date: date) -> 
         )
 
         if weather_stats and weather_stats.get("monthly_volatility"):
-            current_weather = await run_in_threadpool(
+            current_weather = await run_outbound(
                 fetch_current_weather_pattern,
                 latitude=route.latitude,
                 longitude=route.longitude,
