@@ -7,8 +7,8 @@ Same conventions as `2026-11-15-prod-rollout.md` ("How to use this runbook"): ma
 ## What the rule does
 
 - **Which points.** AAC rows whose snapshot point (`internal.accidents_raw`) has 5+ decimals in either coordinate, minus rows whose point is exactly their snapshot route link's MP location point (MP points carry 5 decimals; the script never geocoded linked rows). A row is decided only while its live point is still the snapshot point, or one r3o placed; an owner decision (`r3-review-*`, `r3o-review-*`) or any later move (an R3 summit move, an R3 null, a hand edit) leaves it alone.
-- **Order.** (1) the route link's catalog area point, same state; (2) a confident name match, GNIS summit then MP area, same state (exact folded name key, every feature with that key within 2 km of each other, and within 25 km of the Google point); (3) the cached Nominatim answer to the query the Google script sent, first in-state non-settlement result within 25 km; (4) otherwise the Google point stays, `coord_source = 'google_fallback'`. Rows with any candidate from (2) or (3) also go to the owner's review export.
-- **Writes.** A move writes `latlon`, `geocode_precision` (`crag` for an own catalog point, else `area`), `geocode_method` (`open_route_catalog`, `open_gnis_summit`, `open_mp_area`, `open_nominatim`) and `coord_source`, each audited in `internal.accident_revisions`. A fallback writes `coord_source` only. R3 now skips any row whose point r3o moved (`skipped.open_point`), so a later `r3` run never puts a Google point back.
+- **Order.** (1) the route link's catalog area point, same state; (2) a confident name match, GNIS summit then MP area, same state (exact folded name key, every feature with that key within 2 km of each other, and within 25 km of the Google point); (3) the cached Nominatim answer to the query the Google script sent, first in-state outdoor result (natural; leisure park or nature reserve; boundary protected area or national park; tourism viewpoint, hut, camp or picnic site) within 25 km; a town, road, shop or climbing gym is a namesake risk and goes to review; (4) otherwise the Google point stays, `coord_source = 'google_fallback'`. Rows with any candidate from (2) or (3) also go to the owner's review export.
+- **Writes.** A move writes `latlon`, `geocode_precision` (`crag` for an own catalog point, else `area`), `geocode_method` (`open_route_catalog`, `open_gnis_summit`, `open_mp_area`, `open_nominatim`) and `coord_source`, each audited in `internal.accident_revisions`. A fallback writes `coord_source` only. R3 now skips any row whose point r3o moved (`skipped.open_point`), so a later `r3` run never puts a Google point back. When R3 (or an R3 owner review) moves or nulls a row r3o labelled, it relabels `coord_source` in the same run (a summit move `gnis`, a null NULL, audited under R3's version), so a label never outlives its point; an owner-rejected R3a move back to a Google point is labelled `google_fallback`.
 
 ## Local dry run (2026-12-22, throwaway postgis/postgis:16-3.4)
 
@@ -29,6 +29,14 @@ Built from `~/Developer/safeascent-private/backups/pre-2a/accidents.dump` (4,790
 | without Nominatim: owner review / google_fallback with no candidate | 277 / 174 |
 
 Training effect (same database after `r4` and `r2r1`, `app.ml.incidents.place`): before r3o 1,342 cell / 845 state / 532 dropped of 2,719 clean rows. After r3o with `GOOGLE_FALLBACK_POINTS = "use"`: 1,526 / 661 / 532 (moved rows now carry a trusted `area` label). 673 clean rows are `google_fallback` (131 cell, 270 state, 272 dropped). `"drop_point"`: 1,395 / 792 / 532. `"drop_row"`: 2,046 rows, 1,395 / 391 / 260.
+
+## Owner decisions
+
+- **Training switch** `GOOGLE_FALLBACK_POINTS` (`use` / `drop_point` / `drop_row`): step 7.
+- **The 25 km anchor is the Google point (legal-review note).** Every name and Nominatim match is checked by its distance from the Google point (confident within 25 km; the review export also shows it). That is a use of Google content to pick its replacement, though the Google point is never stored as the result. Alternatives if the legal review rules it out: anchor on the state alone (more namesake risk, more review), or on the owner's review only.
+- **ODbL share-alike.** Nominatim points are ODbL. If the accident database (or a derivative of it, such as an export or a dataset release) is ever published, the OSM-derived points must be offered under ODbL with attribution, or replaced first. Internal use and the model are not "publishing"; showing a point on the map needs the "© OpenStreetMap contributors" credit.
+- **Review picks** for `r3o-review-export` (step 5).
+- **Display** of `google_fallback` points (purge plan item 7).
 
 ## Steps (owner session)
 

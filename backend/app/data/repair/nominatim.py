@@ -41,12 +41,15 @@ _REPO = Path(__file__).resolve().parents[4]
 CACHE_DIR = _REPO / "data" / "geocode_cache"
 CACHE_PATH = CACHE_DIR / "nominatim.json"
 QUERIES_PATH = CACHE_DIR / "nominatim_queries.json"
-# A settlement or an administrative area is what a geocoder falls back to when it does not know the
-# crag: the very centroid problem R3 labels. Such a result is a review candidate, never a confident point.
-SETTLEMENT_TYPES = frozenset(
-    {"city", "town", "village", "hamlet", "suburb", "neighbourhood", "quarter", "county", "state", "municipality",
-     "postcode", "country"}
-)
+# Only outdoor features can be a confident point (review 2026-12-22): a free-text query also matches
+# namesakes (a road, a shop, a town, a climbing gym, which OSM tags leisure=sports_centre), and a
+# town or county is the very centroid problem R3 labels. Everything else is a review candidate.
+OUTDOOR_CATEGORIES = frozenset({"natural"})
+OUTDOOR_TYPES: Mapping[str, frozenset[str]] = {
+    "leisure": frozenset({"nature_reserve", "park"}),
+    "boundary": frozenset({"protected_area", "national_park"}),
+    "tourism": frozenset({"viewpoint", "alpine_hut", "wilderness_hut", "camp_site", "picnic_site"}),
+}
 # Status codes after which the policy expects a client to stop, not retry.
 STOP_STATUSES = frozenset({403, 429})
 
@@ -62,8 +65,8 @@ class Place:
     lon: float
 
     @property
-    def settlement(self) -> bool:
-        return self.kind in SETTLEMENT_TYPES or (self.category, self.kind) == ("boundary", "administrative")
+    def outdoor(self) -> bool:
+        return self.category in OUTDOOR_CATEGORIES or self.kind in OUTDOOR_TYPES.get(self.category, frozenset())
 
 
 def query_for(location: str | None, mountain: str | None, state: str | None) -> str | None:

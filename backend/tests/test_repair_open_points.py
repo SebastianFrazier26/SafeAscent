@@ -107,11 +107,30 @@ def test_nominatim_answers_rows_without_a_name_match():
 @pytest.mark.parametrize("result", [
     _osm("Nowhere", 40.52, -105.5, kind="town", category="place"),
     _osm("Nowhere", 40.52, -105.5, kind="administrative", category="boundary"),
-    _osm("Nowhere", 38.0, -108.0),  # in state but far from Google's point
-], ids=["settlement", "admin-area", "far"])
-def test_nominatim_settlements_and_far_results_go_to_review(result):
+    _osm("Nowhere", 40.52, -105.5, kind="sports_centre", category="leisure"),  # a climbing gym
+    _osm("Nowhere", 40.52, -105.5, kind="residential", category="highway"),
+    _osm("Nowhere", 40.52, -105.5, kind="hotel", category="tourism"),
+    _osm("Nowhere", 40.52, -105.5, kind="locality", category="place"),
+    _osm("Nowhere", 38.0, -108.0),  # an outdoor feature in state but far from Google's point
+], ids=["settlement", "admin-area", "gym", "road", "hotel", "locality", "far"])
+def test_nominatim_non_outdoor_and_far_results_go_to_review(result):
     d = op.decide(_row(location="Nowhere"), (GNIS, MP), {"Nowhere, CO": [result]})
     assert d.outcome == "review" and d.candidates[0].ref == "osm:n1"
+
+
+@pytest.mark.parametrize("category,kind", [
+    ("natural", "peak"), ("natural", "cliff"), ("leisure", "nature_reserve"), ("leisure", "park"),
+    ("boundary", "protected_area"), ("boundary", "national_park"), ("tourism", "viewpoint"),
+])
+def test_nominatim_outdoor_features_are_accepted(category, kind):
+    d = op.decide(_row(location="Nowhere"), (GNIS, MP), {"Nowhere, CO": [_osm("Nowhere", 40.52, -105.5, kind, category)]})
+    assert d.outcome == "nominatim"
+
+
+def test_nominatim_skips_a_namesake_to_the_first_outdoor_result():
+    results = [_osm("Nowhere", 40.51, -105.5, "residential", "highway", osm_id=1), _osm("Nowhere", 40.52, -105.5, osm_id=2)]
+    d = op.decide(_row(location="Nowhere"), (GNIS, MP), {"Nowhere, CO": results})
+    assert (d.outcome, d.reason) == ("nominatim", "osm:n2")
 
 
 def test_nominatim_results_in_another_state_are_ignored():
@@ -152,6 +171,31 @@ def test_changes_label_a_move_and_only_label_a_fallback():
     keep = op.changes_for(op.Decision(1, "review"))
     assert [(c.field, c.new_value) for c in keep] == [("coord_source", "google_fallback")]
     assert "coord_source" in REPAIRABLE_FIELDS
+
+
+def test_r3_moves_and_nulls_relabel_only_rows_r3o_labelled():
+    from app.data.repair import geocode
+    assert geocode.coord_source_follow(1, (40.5, -105.5), None, "gnis_summit") == []
+    assert geocode.coord_source_follow(1, geocode.KEEP, "google_fallback", "fallback_state") == []
+    [move] = geocode.coord_source_follow(1, (40.5, -105.5), "google_fallback", "gnis_summit")
+    assert (move.field, move.new_value, move.method) == ("coord_source", "gnis", "gnis_summit")
+    [null] = geocode.coord_source_follow(1, None, "mp_area", "fallback_state_contradiction")
+    assert null.new_value is None
+    assert geocode.coord_source_follow(1, (40.5, -105.5), "gnis", "gnis_summit") == []
+
+
+def test_owner_r3_decisions_keep_the_label_true():
+    from app.data.repair import geocode
+    from app.pipelines.gnis import Summit
+    row = geocode.GeoRow(1, "aac", "Fixture Summit", "CO", 40.5100001, -105.5100001, None)
+    back = {c.field: c.new_value for c in geocode.rejection_changes(row, "gnis")}
+    assert back["coord_source"] == "google_fallback" and back["latlon"] == (40.5100001, -105.5100001)
+    hand = geocode.GeoRow(1, "aac", "Fixture Summit", "CO", 40.51, -105.51, None)
+    assert "coord_source" not in {c.field for c in geocode.rejection_changes(hand, None)}
+    summit = Summit(10, "Fixture Summit", "fixture summit", "CO", 40.5, -105.5)
+    picked = {c.field: c.new_value for c in geocode.owner_review_changes(1, "10", [summit], "google_fallback")}
+    assert picked["coord_source"] == "gnis"
+    assert "coord_source" not in {c.field for c in geocode.owner_review_changes(1, "10", [summit], None)}
 
 
 def test_mp_area_index_keeps_only_areas_with_their_own_point_below_the_state_root():
@@ -411,6 +455,22 @@ def test_r3o_dry_run_apply_rerun_and_r3_leaves_open_points_alone(tmp_path):
             async with engine.connect() as conn:
                 r3 = await run_r3(conn, argparse.Namespace(apply=False))
             assert r3["skipped"]["open_point"] == 4
+            # A later R3 run (a GNIS reload) moves two google_fallback rows to summits: the label follows.
+            async with engine.begin() as conn:
+                await conn.execute(text("INSERT INTO gnis_summits (gnis_id, name, name_key, state_code, lat, lon) "
+                                        "VALUES (13, 'Unmatched Thing', 'unmatched thing', 'CO', 38.0, -104.0)"))
+                await run_r3(conn, argparse.Namespace(apply=True))
+            async with engine.begin() as conn:
+                moved = await _rows(conn, "SELECT accident_id, latitude, longitude, coord_source FROM accidents "
+                                          "WHERE accident_id IN (4, 8) ORDER BY 1")
+                relabel = await _rows(conn, "SELECT accident_id, old_value, new_value FROM internal.accident_revisions "
+                                            "WHERE field = 'coord_source' AND rule_version LIKE 'r3-v%' ORDER BY 1")
+                after = await op.run_r3o(conn, _args(cache, apply=True))
+            assert moved == [(4, 40.5, -105.5, "gnis"), (8, 38.0, -104.0, "gnis")]
+            assert relabel == [(4, "google_fallback", "gnis"), (8, "google_fallback", "gnis")]
+            # Rows 4 and 8 are R3's now. Row 13's hand edit was put back to the snapshot point by R3
+            # (its unaudited-drift rule), so r3o decides it like any other Google point.
+            assert after["skipped"] == {"owner_decided": 1, "point_moved": 2}
         finally:
             await engine.dispose()
 

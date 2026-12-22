@@ -5,7 +5,7 @@ train models and beside non-Google maps; GNIS (public domain), the MP catalog an
 (ODbL) do not.
 
 Which points are Google's: the script's provider was never stored, so an AAC snapshot point with at
-least GOOGLE_MIN_DECIMALS decimals in either coordinate stands in for it (Google answers with 7;
+least geocode.GOOGLE_MIN_DECIMALS decimals in either coordinate stands in for it (Google answers with 7;
 hand-placed points carry 4 or fewer), unless it is exactly its snapshot route link's MP location
 point: MP points carry 5 decimals, and on the pre-2a dump all 1,003 linked 5-decimal rows are
 their location's point, copied from MP, never geocoded. A row qualifies only while its live point
@@ -22,7 +22,9 @@ Each qualifying row takes, in order:
    wins. A key matching several separate places, or one place farther than CONFIDENT_KM, is a
    review candidate, not a match.
 3. nominatim: the cached answer (nominatim.py) to the query the Google script sent; its first
-   result in the row's state that is not a settlement or administrative area, within CONFIDENT_KM.
+   result in the row's state that is an outdoor feature (nominatim.Place.outdoor: natural, a park or
+   nature reserve, a protected area, a viewpoint or hut), within CONFIDENT_KM. Anything else (a
+   town, a road, a shop, a climbing gym) is a namesake risk and goes to review.
 4. otherwise the Google point stays, coord_source google_fallback. Rows with any candidate from 2
    or 3 also go to the owner's review export (r3o-review-export / r3o-review-import).
 
@@ -46,7 +48,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.data.repair import nominatim, review
 from app.data.repair.framework import LOCATION, Change, fetch_accidents, run_step
-from app.data.repair.geocode import GNIS_ALIASES, clean_mp_name, crag_norm
+from app.data.repair.geocode import GNIS_ALIASES, clean_mp_name, crag_norm, google_like
 from app.data.repair.sources import source_family
 from app.pipelines.area_tree import LocationRow, build_area_tree, root_state
 from app.pipelines.geo import haversine_km
@@ -60,7 +62,6 @@ R3O_VERSION = "r3o-v1"
 R3O_REVIEW_VERSION = "r3o-review-v1"
 OWNER_PREFIXES = ("r3-review-", "r3o-review-")
 COORD_SOURCES = ("catalog", "gnis", "mp_area", "nominatim", "google_fallback")
-GOOGLE_MIN_DECIMALS = 5
 # R3's POINT_STATE_KM. The feasibility check (2026-12-22) put the median name match 3.9 km from
 # Google's point and 19% beyond 50 km, the namesake risk this bound is for.
 CONFIDENT_KM = 25.0
@@ -77,16 +78,6 @@ METHODS: dict[str, str] = {
     "nominatim_pending": "google_fallback",
 }
 Point = tuple[float, float]
-
-
-def decimals(value: float) -> int:
-    # repr is the shortest round-trip text, as Postgres prints float8, so 39.12 never reads as 39.1200000001.
-    _, _, frac = repr(float(value)).partition(".")
-    return 0 if frac == "0" else len(frac)
-
-
-def google_like(lat: float | None, lon: float | None) -> bool:
-    return lat is not None and lon is not None and max(decimals(lat), decimals(lon)) >= GOOGLE_MIN_DECIMALS
 
 
 def open_key(name: str | None) -> str:
@@ -240,7 +231,7 @@ def nominatim_match(row: OpenRow, results: Sequence[Mapping[str, Any]]) -> tuple
         Candidate(p.ref, p.name, p.state, p.lat, p.lon, _km(row, p.lat, p.lon), f"{p.category}/{p.kind}")
         for p in in_state
     ]
-    best = next((p for p in in_state if not p.settlement), None)
+    best = next((p for p in in_state if p.outdoor), None)
     if best is not None and (km := _km(row, best.lat, best.lon)) <= CONFIDENT_KM:
         return best, km, candidates
     return None, math.nan, candidates
