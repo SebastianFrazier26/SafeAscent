@@ -1,7 +1,7 @@
 /**
  * SafeAscent - Main Application (Material Design)
  *
- * Homepage with interactive map and route safety predictions.
+ * Homepage with interactive map and relative risk estimates for climbing routes.
  */
 import { useCallback, useState } from 'react';
 import {
@@ -21,6 +21,7 @@ import { Terrain as TerrainIcon } from '@mui/icons-material';
 import MapView from './components/MapView';
 import PredictionForm from './components/PredictionForm';
 import BottomSheet, { type SheetSnap } from './components/BottomSheet';
+import HowScoresWork from './components/HowScoresWork';
 import { useApiHealth, type ApiHealth } from './hooks/useApiHealth';
 
 const HEALTH_DISPLAY: Record<ApiHealth, { label: string; color: string; pulse: boolean }> = {
@@ -64,6 +65,7 @@ function HowItWorks() {
           />
         </ListItem>
       </List>
+      <HowScoresWork />
     </Paper>
   );
 }
@@ -101,7 +103,7 @@ function App() {
               SafeAscent
             </Typography>
             <Typography variant="caption" sx={{ color: 'primary.50', display: { xs: 'none', md: 'block' } }}>
-              route safety predictions & weather reporting
+              relative risk estimates for climbing routes
             </Typography>
             <Typography
               variant="caption"

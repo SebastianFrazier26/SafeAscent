@@ -7,6 +7,7 @@ import { Box, ButtonBase, Collapse, Divider, Paper, Typography } from '@mui/mate
 import { ExpandLess, ExpandMore } from '@mui/icons-material';
 import { LEGEND_PANEL_BG, LEGEND_SWATCHES, legendSwatchBorder } from '../utils/riskUtils';
 import RiskSwatch from './RiskSwatch';
+import HowScoresWork from './HowScoresWork';
 
 // Positioned by its parent (MapView's bottom-left stack), not absolutely, so the loading
 // indicator can sit beside it instead of underneath. Starts collapsed on phones, where the
@@ -18,7 +19,7 @@ export default function RiskLegend({ defaultExpanded = true }) {
     <Paper
       elevation={3}
       component="section"
-      aria-label="Safety score legend"
+      aria-label="Relative risk legend"
       sx={{
         p: expanded ? 2 : 1,
         maxWidth: { xs: 'calc(100vw - 32px)', sm: 280 },
@@ -38,7 +39,7 @@ export default function RiskLegend({ defaultExpanded = true }) {
         sx={{ width: '100%', justifyContent: 'space-between', gap: 1, borderRadius: 1, px: 0.5 }}
       >
         <Typography variant="subtitle2" component="span" fontWeight={600}>
-          Safety Score Legend
+          Relative Risk Legend
         </Typography>
         {expanded ? <ExpandLess fontSize="small" /> : <ExpandMore fontSize="small" />}
       </ButtonBase>
@@ -74,6 +75,7 @@ export default function RiskLegend({ defaultExpanded = true }) {
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
           📍 <strong>Markers:</strong> Individual routes • Clusters show the average when at least half their routes have a score; otherwise gray if most of the rest lack evidence, or an empty ring if most are unavailable • Hatched: low confidence
         </Typography>
+        <HowScoresWork />
       </Collapse>
     </Paper>
   );
