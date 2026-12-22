@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Repair step r11-fallback: the 4 Yosemite NPS rows - 2026-12-22
+
+- New repair step `r11-fallback` (rule `r11-fallback-v1`, dry run by default, audited in `internal.accident_revisions`): re-decides every `facts_csv` row with the facts loader's fallback-point rule from #77, so a trusted label at an R3 fallback point becomes `region_fallback`. On production it changes exactly 5101, 5102, 5108 and 5109 (`park_centroid` -> `region_fallback`); rehearsed on a branch from production, acceptance 29 passed after. Production run: `docs/runbooks/2026-12-22-yosemite-fallback-relabel.md` (not run).
 ### Verify: the two long-standing acceptance failures - 2026-12-22
 
 - `test_cm_training_set_has_no_aac_placeholder_dates`: the 2 production rows (AAC 13201217279, 2024-08-15; 13201217642, 2025-11-15) are real dates, each stated in its article ("On August 15, ...", "On November 15, ..."). The check now names the offending `source_id`s and exempts only text-checked ids (`AAC_DAYS_STATED_IN_TEXT`).
