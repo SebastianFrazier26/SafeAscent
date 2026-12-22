@@ -290,3 +290,18 @@ def test_place_names_match_regardless_of_spacing():
     p = propose(_row(state="Colorado", place="Eldorado Canyon State Park, Red Garden Wall", route="Rewritten",
                      cleared=None), cat)
     assert (p.action, p.route_id) == (LINK, 8000000001)
+
+
+def test_a_longer_name_is_not_a_confident_pick_while_the_plain_name_exists_in_the_state():
+    cat = _catalog([(900000020, "Headless Horseman", 900000123, False), (900000021, "Horseman", 900000120, True)])
+    p = propose(_row(state="Colorado", place="Lumpy Ridge, The Book", route="Horseman", cleared=None), cat)
+    assert p.action == ADD and p.level_route_id == 900000021
+    near = _catalog([(900000020, "Headless Horseman", 900000123, False), (900000021, "Horseman", 900000122, False)])
+    q = propose(_row(state="Colorado", place="Lumpy Ridge, The Book", route="Horseman", cleared=None), near)
+    assert (q.action, q.route_id) == (LINK, 900000021)
+    elsewhere = _catalog([(900000020, "Headless Horseman", 900000123, False), (900000021, "Horseman", 900000124, False)])
+    far = propose(_row(state="Colorado", place="Lumpy Ridge, The Book", route="Horseman", cleared=None), elsewhere)
+    assert (far.action, far.route_id, far.confidence) == (LINK, 900000020, HIGH)
+    alone = _catalog([(900000020, "Headless Horseman", 900000123, False)])
+    assert propose(_row(state="Colorado", place="Lumpy Ridge, The Book", route="Horseman", cleared=None),
+                   alone).confidence == HIGH

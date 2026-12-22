@@ -454,6 +454,19 @@ def _propose(row: HeldRow, catalog: Catalog, backfill: Mapping[int, str] | None 
         return s.under is not None and s.under.routes <= BROAD_AREA_ROUTES and not (common and regional(s.under))
 
     good = [s for s in scored if specific(s) or (s.km is not None and s.km <= near_km and place.anchors)]
+    # Owner 2026-12-21 (card c4860): "Horseman" at the Trapps matched "Headless Horseman" there while a
+    # plain "Horseman" sat in our list with no crag. A name found only inside a longer one is never a
+    # confident pick while a route of exactly the record's name could be at the record's own crag: filed
+    # with no crag, or at or near the named place. One plainly elsewhere ("Bongo Fury" in San Diego for
+    # an Owens River Gorge record) does not count.
+    plain = [_score(r, rel, place, catalog) for r, rel in found if rel == "exact"]
+    if good and all(s.relation == "loose" for s in good) and place.anchors:
+        if any(p.route.state_level for p in plain):
+            good = []
+        elif near := [p for p in plain if p.under is not None or (p.km is not None and p.km <= NEAR_KM)]:
+            s0 = min(good, key=lambda s: s.km if s.km is not None else 1e9)
+            return mk(LINK, LOW, f"Only a longer name matches here ({catalog.where(s0.route)}); a route named exactly "
+                                 f"'{raw_route}' is also near: {catalog.where(near[0].route)}.", s0.route.route_id, ids)
     if good:
         good.sort(key=lambda s: (s.relation != "exact", 0 if specific(s) else 1,
                                  s.under.routes if s.under else 10**9, s.km if s.km is not None else 1e9))
