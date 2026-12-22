@@ -318,3 +318,13 @@ def test_owner_place_only_answer_keeps_the_named_area_and_no_route(monkeypatch):
     assert (q.action, q.area_id, q.confidence) == (LEAVE, None, LOW)
     r = propose(_row(79, state="Colorado", place="Rocky Mountain National Park", route="", cleared=None), CAT)
     assert (r.action, r.area_id, r.confidence) == (LEAVE, 900000121, HIGH)
+
+
+def test_owner_place_only_prefers_the_area_named_exactly_as_the_owner_wrote_it(monkeypatch):
+    extra = [(900000160, "Thatchtop Mountain", "CO", 40.28, -105.65, (900000120, 900000160)),
+             (900000161, "Thatchtop Mt (SE aspect)", "CO", 40.27, -105.64, (900000120, 900000161))]
+    cat = Catalog.build(CAT.routes.values(), [*CAT.areas.values(), *(Area(*a, 0) for a in extra)])
+    monkeypatch.setitem(v2.OWNER_PLACE_ONLY, 80, ("Thatchtop Mountain", "test"))
+    p = propose(_row(80, state="Colorado", place="Rocky Mountain National Park, Thatchtop", route="Snake",
+                     cleared=None), cat)
+    assert (p.area_id, p.confidence) == (900000160, HIGH)

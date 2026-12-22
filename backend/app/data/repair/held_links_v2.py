@@ -459,6 +459,9 @@ def _place_only(row: HeldRow, catalog: Catalog, backfill: Mapping[int, str] | No
         key = {_sq(k) for k in place_keys(target)}
         hits = [a for a in catalog.areas.values()
                 if len(a.chain) > 1 and a.state_code == place.state and key & {_sq(k) for k in place_keys(a.name)}]
+        # "Thatchtop Mountain" also keys "Thatchtop Mt (SE aspect)"; the name as the owner wrote it decides.
+        if len(hits) > 1:
+            hits = [a for a in hits if _clean_place(a.name).strip().lower() == target.lower()] or hits
     else:
         area = best_area(place, catalog)
         hits = [area] if area else []
