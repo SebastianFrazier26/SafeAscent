@@ -18,18 +18,17 @@ import 'mapbox-gl/dist/mapbox-gl.css';
 import RiskLegend from './RiskLegend';
 import ChunkErrorBoundary from './ChunkErrorBoundary';
 import { useRouteSafety } from '../hooks/useRouteSafety';
+import { routeSafetyProps } from '../utils/riskUtils';
 import {
-  NO_RISK_HEX,
-  NO_RISK_TEXT_HEX,
-  RISK_BAND_THRESHOLDS,
-  RISK_COLOR_HEX,
-  RISK_TEXT_ON_HEX,
-  MARKER_OUTLINE_HEX,
-  hatchImage,
-  routeSafetyProps,
-} from '../utils/riskUtils';
-import { hexToRgba, mixHex } from '../utils/color';
-import { clusterColorExpression } from '../utils/clusterColor';
+  CLUSTER_INTERACTIVE_LAYER_IDS,
+  CLUSTER_SOURCE_OPTIONS,
+  CLUSTER_VIEW_LAYERS,
+  HATCH_IMAGE,
+  HATCH_IMAGE_ID,
+  HATCH_PIXEL_RATIO,
+  RISK_INTERACTIVE_LAYER_IDS,
+  RISK_VIEW_LAYERS,
+} from './mapLayers';
 
 const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN;
 
@@ -39,67 +38,6 @@ const loadRouteAnalyticsModal = () => import('./RouteAnalyticsModal');
 // React.lazy caches a rejected import, so a retry needs a fresh lazy component.
 const lazyRouteAnalyticsModal = () => lazy(loadRouteAnalyticsModal);
 
-const [RISK_LOW_MAX, RISK_MODERATE_MAX, RISK_HIGH_MAX] = RISK_BAND_THRESHOLDS;
-// Heatmap layers overlap by this many points either side of each band edge so adjacent
-// colours blend. It is a rendering overlap only; markers/clusters/legend use exact edges.
-const HEATMAP_BLEND = 2;
-// 'gray' is insufficient evidence only. An unavailable route (color_code null) falls through
-// to the match default: an empty white ring, never gray and never a band colour.
-const ROUTE_COLOR_MATCH_ARMS = [
-  ...Object.entries(RISK_COLOR_HEX).flat(),
-  'gray', NO_RISK_HEX,
-];
-const UNAVAILABLE_FILL = 'rgba(0, 0, 0, 0)';
-// An unfilled cluster's count sits on the map itself, so it takes the route-label colour.
-const CLUSTER_RING_TEXT_HEX = '#2c3e50';
-const HATCH_IMAGE_ID = 'risk-hatch';
-// Drawn at 2x so its 24px image covers the 12px cluster-view marker at icon-size 1.
-const HATCH_PIXEL_RATIO = 2;
-const HATCH_IMAGE = hatchImage(24);
-const HATCH_FILTER = ['==', ['get', 'hatch'], true];
-// Heatmap ramps come from the band palette so the heatmap cannot drift from the markers.
-// Edges and peaks lean toward the neighbouring band's hue so overlapping layers blend.
-const BLACK = '#000000';
-const heatRamp = (stops) => [
-  'interpolate', ['linear'], ['heatmap-density'],
-  ...stops.flatMap(([density, hex, alpha]) => [density, hexToRgba(hex, alpha)]),
-];
-const HEATMAP_COLOR = {
-  base: heatRamp([
-    [0, BLACK, 0],
-    [0.05, NO_RISK_HEX, 0.25],
-    [0.3, NO_RISK_HEX, 0.35],
-    [1, NO_RISK_HEX, 0.4],
-  ]),
-  low: heatRamp([
-    [0, RISK_COLOR_HEX.green, 0],
-    [0.05, RISK_COLOR_HEX.green, 0.4],
-    [0.2, RISK_COLOR_HEX.green, 0.6],
-    [0.5, RISK_COLOR_HEX.green, 0.7],
-    [1, mixHex(RISK_COLOR_HEX.green, RISK_COLOR_HEX.yellow, 0.4), 0.75],
-  ]),
-  moderate: heatRamp([
-    [0, RISK_COLOR_HEX.yellow, 0],
-    [0.05, mixHex(RISK_COLOR_HEX.yellow, RISK_COLOR_HEX.green, 0.25), 0.4],
-    [0.2, RISK_COLOR_HEX.yellow, 0.65],
-    [0.5, RISK_COLOR_HEX.yellow, 0.8],
-    [1, mixHex(RISK_COLOR_HEX.yellow, RISK_COLOR_HEX.orange, 0.5), 0.85],
-  ]),
-  elevated: heatRamp([
-    [0, RISK_COLOR_HEX.orange, 0],
-    [0.05, mixHex(RISK_COLOR_HEX.orange, RISK_COLOR_HEX.yellow, 0.3), 0.5],
-    [0.2, RISK_COLOR_HEX.orange, 0.7],
-    [0.5, RISK_COLOR_HEX.orange, 0.85],
-    [1, mixHex(RISK_COLOR_HEX.orange, RISK_COLOR_HEX.red, 0.7), 0.9],
-  ]),
-  high: heatRamp([
-    [0, RISK_COLOR_HEX.red, 0],
-    [0.05, mixHex(RISK_COLOR_HEX.red, RISK_COLOR_HEX.orange, 0.3), 0.55],
-    [0.2, RISK_COLOR_HEX.red, 0.75],
-    [0.5, RISK_COLOR_HEX.red, 0.9],
-    [1, mixHex(RISK_COLOR_HEX.red, BLACK, 0.25), 0.95],
-  ]),
-};
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
 
 // Default view: Centered on Rocky Mountains (major climbing destination)
@@ -123,7 +61,10 @@ const MAP_STYLES = {
  */
 export default function MapView({ selectedRouteForZoom }) {
   const mapRef = useRef();
-  const [viewState, setViewState] = useState(INITIAL_VIEW_STATE);
+  // Uncontrolled: a controlled view re-rendered this whole component on every animation
+  // frame of a pan. This is set once per gesture and read only by the style-keyed remount
+  // on a season switch, so the view survives it.
+  const [restoreView, setRestoreView] = useState(INITIAL_VIEW_STATE);
 
   // Selected date for safety calculations (default: today)
   const today = startOfToday();
@@ -177,10 +118,6 @@ export default function MapView({ selectedRouteForZoom }) {
 
   // Season filter: 'rock' (default) or 'winter' (ice/mixed routes)
   const [seasonFilter, setSeasonFilter] = useState('rock');
-
-  // Track current zoom level for conditional heatmap rendering
-  const [_currentZoom, setCurrentZoom] = useState(INITIAL_VIEW_STATE.zoom);
-  const HEATMAP_MIN_ZOOM = 6; // Only show heatmap when zoomed in past this level
 
   // Map style changes are handled by the key prop on MapGL component
   // This forces a full remount when style changes, avoiding race conditions
@@ -261,8 +198,6 @@ export default function MapView({ selectedRouteForZoom }) {
             `${API_BASE_URL}/mp-routes/map-with-safety?target_date=${dateStr}&season=${seasonFilter}`,
             3
           );
-          const { meta } = data;
-          console.log(`📊 Bulk fetch stats: ${meta.cached_routes}/${meta.total_routes} cached, ${meta.missing_routes} missing`);
         } catch (bulkError) {
           console.warn('Bulk safety fetch failed; falling back to routes-only endpoint.', bulkError);
           // Fallback keeps routes visible even if safety payload has transient network issues.
@@ -286,7 +221,6 @@ export default function MapView({ selectedRouteForZoom }) {
 
         // Convert to GeoJSON format with auto-spacing for overlapping routes
         const features = [];
-        let overlappingRouteCount = 0;
         let routesWithSafety = 0;
 
         coordMap.forEach((routesAtLocation, _coordKey) => {
@@ -318,7 +252,6 @@ export default function MapView({ selectedRouteForZoom }) {
             });
           } else {
             // Multiple routes at same location - arrange in tight grid cluster
-            overlappingRouteCount += routesAtLocation.length;
             const numRoutes = routesAtLocation.length;
 
             const baseOffset = 0.00004; // ~4.4 meters at equator
@@ -363,11 +296,6 @@ export default function MapView({ selectedRouteForZoom }) {
           type: 'FeatureCollection',
           features: features,
         };
-
-        console.log(`✅ Loaded ${geojson.features.length} ${seasonFilter} routes with ${routesWithSafety} safety scores`);
-        if (overlappingRouteCount > 0) {
-          console.log(`📍 Auto-spaced ${overlappingRouteCount} overlapping routes`);
-        }
 
         setRoutes(geojson);
         setError(null);
@@ -423,7 +351,6 @@ export default function MapView({ selectedRouteForZoom }) {
 
     if (needsSeasonSwitch) {
       // Switch to the correct season - route data will reload via useEffect
-      console.log(`🔄 Auto-switching season: ${routeType} route requires ${isWinterRoute ? 'winter' : 'rock'} season`);
       setSeasonFilter(isWinterRoute ? 'winter' : 'rock');
       // Don't zoom yet - wait for routes to reload (handled in next render)
       return;
@@ -448,26 +375,8 @@ export default function MapView({ selectedRouteForZoom }) {
       setTimeout(() => {
         setSelectedRoute(routeFeature);
       }, 500);
-    } else if (!routeFeature) {
-      console.log(`⚠️ Route ${selectedRouteForZoom.route_id} not found in current map data`);
     }
   }, [selectedRouteForZoom, routes, seasonFilter]);
-
-  /**
-   * Log when map view mode changes
-   */
-  useEffect(() => {
-    if (mapViewMode === 'clusters') {
-      console.log('🗺️ Switched to CLUSTER VIEW - Navigation mode with route aggregation');
-    } else {
-      console.log('🎨 Switched to RISK COVERAGE VIEW - Stratified heatmap with smooth blending');
-      console.log('   → Base: Gray heatmap shows ALL climbing areas (contrast for non-climbing areas)');
-      console.log('   → Risk layers with overlapping boundaries for smooth transitions:');
-      console.log(`   → Bands ${RISK_BAND_THRESHOLDS.join('/')}, heatmap overlap ±${HEATMAP_BLEND}`);
-      console.log('   → Smaller radius (70px) for tighter coverage');
-      console.log('   → No gray in Oklahoma/central US = no climbing routes there');
-    }
-  }, [mapViewMode]);
 
   /**
    * Handle click on route marker or cluster
@@ -514,10 +423,12 @@ export default function MapView({ selectedRouteForZoom }) {
 
     // Show hover tooltip for route markers (not clusters)
     if (feature.layer.id === 'unclustered-point' || feature.layer.id === 'individual-routes') {
-      setHoveredRoute({
+      // mousemove fires per pixel; returning the same object skips the re-render.
+      setHoveredRoute((prev) => (prev?.id === feature.properties.id ? prev : {
+        id: feature.properties.id,
         name: feature.properties.name,
         coordinates: feature.geometry.coordinates,
-      });
+      }));
     } else {
       setHoveredRoute(null);
     }
@@ -531,19 +442,14 @@ export default function MapView({ selectedRouteForZoom }) {
   }, []);
 
   /**
-   * Handle map load - verify heatmap layer
+   * Handle map load - register the hatch image
    */
   const handleMapLoad = useCallback(() => {
     const map = mapRef.current?.getMap();
     if (!map) return;
     // MapGL is keyed on the style, so every style switch remounts and re-runs this.
     if (!map.hasImage(HATCH_IMAGE_ID)) map.addImage(HATCH_IMAGE_ID, HATCH_IMAGE, { pixelRatio: HATCH_PIXEL_RATIO });
-
-    // Log map info after load
-    console.log('🗺️ Map loaded successfully');
-    console.log(`Default view mode: ${mapViewMode}`);
-    console.log('Toggle between Cluster and Risk Coverage views using the control panel');
-  }, [mapViewMode]);
+  }, []);
 
 
   return (
@@ -552,20 +458,13 @@ export default function MapView({ selectedRouteForZoom }) {
         <MapGL
           key={currentMapStyle}
           ref={mapRef}
-          {...viewState}
-          onMove={(evt) => {
-            setViewState(evt.viewState);
-            setCurrentZoom(evt.viewState.zoom);
-          }}
+          initialViewState={restoreView}
+          onMoveEnd={(evt) => setRestoreView(evt.viewState)}
           onLoad={handleMapLoad}
           onClick={handleMarkerClick}
           onMouseMove={handleMouseMove}
           onMouseLeave={handleMouseLeave}
-          interactiveLayerIds={
-            mapViewMode === 'clusters'
-              ? ['unclustered-point', 'clusters']
-              : ['individual-routes']
-          }
+          interactiveLayerIds={mapViewMode === 'clusters' ? CLUSTER_INTERACTIVE_LAYER_IDS : RISK_INTERACTIVE_LAYER_IDS}
           mapboxAccessToken={MAPBOX_TOKEN}
           mapStyle={currentMapStyle}
           style={{ width: '100%', height: '100%' }}
@@ -575,315 +474,27 @@ export default function MapView({ selectedRouteForZoom }) {
           <NavigationControl position="top-right" />
           <ScaleControl position="bottom-right" />
 
-          {/* CLUSTER VIEW MODE - Navigation with route aggregation */}
           {routes && mapViewMode === 'clusters' && (
             <Source
               key={`routes-clusters-${seasonFilter}`}
               id="routes"
               type="geojson"
               data={filteredRoutes}
-              cluster={true}
-              clusterMaxZoom={16}
-              clusterRadius={30}
-              clusterProperties={{
-                risk_score_sum: ['+', ['coalesce', ['get', 'risk_score'], 0]],
-                // Unscored routes must not count toward the average, or they drag it greener.
-                risk_score_count: ['+', ['case', ['==', ['typeof', ['get', 'risk_score']], 'number'], 1, 0]],
-                insufficient_count: ['+', ['case', ['==', ['get', 'data_status'], 'insufficient_data'], 1, 0]],
-              }}
+              {...CLUSTER_SOURCE_OPTIONS}
             >
-              {/* Clustered points - scored average when half are scored, else gray or the unavailable ring */}
-              <Layer
-                id="clusters"
-                type="circle"
-                source="routes"
-                filter={['has', 'point_count']}
-                paint={{
-                  'circle-color': clusterColorExpression(RISK_COLOR_HEX, NO_RISK_HEX, UNAVAILABLE_FILL),
-                  'circle-radius': [
-                    'step',
-                    ['get', 'point_count'],
-                    15, 100, 22, 750, 30,
-                  ],
-                  'circle-stroke-width': 1.5,
-                  'circle-stroke-color': MARKER_OUTLINE_HEX,
-                }}
-              />
-
-              {/* Cluster labels */}
-              <Layer
-                id="cluster-count"
-                type="symbol"
-                source="routes"
-                filter={['has', 'point_count']}
-                layout={{
-                  'text-field': ['get', 'point_count_abbreviated'],
-                  'text-font': ['DIN Offc Pro Medium', 'Arial Unicode MS Bold'],
-                  'text-size': 14,
-                }}
-                paint={{
-                  'text-color': clusterColorExpression(RISK_TEXT_ON_HEX, NO_RISK_TEXT_HEX, CLUSTER_RING_TEXT_HEX),
-                }}
-              />
-
-              {/* Individual unclustered markers */}
-              <Layer
-                id="unclustered-point"
-                type="circle"
-                source="routes"
-                filter={['!', ['has', 'point_count']]}
-                paint={{
-                  'circle-color': [
-                    'match',
-                    ['get', 'color_code'],
-                    ...ROUTE_COLOR_MATCH_ARMS,
-                    UNAVAILABLE_FILL
-                  ],
-                  'circle-radius': 6,
-                  'circle-stroke-width': 1.5,
-                  'circle-stroke-color': MARKER_OUTLINE_HEX,
-                }}
-              />
-
-              <Layer
-                id="unclustered-hatch"
-                type="symbol"
-                source="routes"
-                filter={['all', ['!', ['has', 'point_count']], HATCH_FILTER]}
-                layout={{
-                  'icon-image': HATCH_IMAGE_ID,
-                  'icon-allow-overlap': true,
-                  'icon-ignore-placement': true,
-                }}
-              />
-
-              {/* Route labels */}
-              <Layer
-                id="route-labels"
-                type="symbol"
-                source="routes"
-                filter={['!', ['has', 'point_count']]}
-                minzoom={11}
-                layout={{
-                  'text-field': ['get', 'name'],
-                  'text-font': ['DIN Offc Pro Medium', 'Arial Unicode MS Bold'],
-                  'text-size': 11,
-                  'text-variable-anchor': ['top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right'],
-                  'text-radial-offset': 1.2,
-                  'text-justify': 'auto',
-                  'text-max-width': 10,
-                  'text-allow-overlap': false,
-                  'text-optional': true,
-                }}
-                paint={{
-                  'text-color': '#2c3e50',
-                  'text-halo-color': '#ffffff',
-                  'text-halo-width': 2,
-                  'text-halo-blur': 1,
-                }}
-              />
+              {CLUSTER_VIEW_LAYERS.map((layer) => <Layer key={layer.id} {...layer} />)}
             </Source>
           )}
 
-          {/* RISK COVERAGE VIEW MODE - Regional risk overlay with all individual routes */}
-          {/* Heatmap "heat" is always visible for overview; individual dots only when zoomed in */}
           {routes && mapViewMode === 'risk' && (
             <Source
               key={`routes-risk-${seasonFilter}`}
               id="routes"
               type="geojson"
               data={filteredRoutes}
-              cluster={false}  // NO clustering in risk view
+              cluster={false}
             >
-              {/* Layered Heatmap Approach - One heatmap per risk category */}
-              {/* Each layer shows smooth density for routes in that risk bracket */}
-              {/* Higher risk layers render on top for correct visual priority */}
-              {/* Heatmap layers visible at ALL zoom levels for wide-zoom overview */}
-
-              {/* BASE LAYER: Gray heatmap showing ALL climbing areas */}
-              {/* Provides contrast - gray = climbing data exists, no gray = no climbing data */}
-              <Layer
-                id="climbing-coverage-base"
-                type="heatmap"
-                source="routes"
-                // No filter - ALL routes contribute to gray base
-                paint={{
-                  'heatmap-weight': 1,
-                  'heatmap-radius': [
-                    'interpolate', ['exponential', 1.5], ['zoom'],
-                    0, 25, 4, 40, 6, 55, 8, 70, 10, 55, 12, 40, 14, 25, 16, 12,
-                  ],
-                  'heatmap-intensity': 1.0,
-                  'heatmap-color': HEATMAP_COLOR.base,
-                  'heatmap-opacity': 0.7,
-                }}
-              />
-
-              {/* Layer 1: lowest band, slate heatmap (band + HEATMAP_BLEND overlap) */}
-              <Layer
-                id="risk-low"
-                type="heatmap"
-                source="routes"
-                filter={['all', ['has', 'risk_score'], ['<', ['get', 'risk_score'], RISK_LOW_MAX + HEATMAP_BLEND]]}
-                paint={{
-                  'heatmap-weight': 1,
-                  'heatmap-radius': [
-                    'interpolate', ['exponential', 1.5], ['zoom'],
-                    0, 25, 4, 40, 6, 55, 8, 70, 10, 55, 12, 40, 14, 25, 16, 12,
-                  ],
-                  'heatmap-intensity': [
-                    'interpolate', ['linear'], ['zoom'],
-                    0, 1.0, 6, 1.2, 10, 1.4,
-                  ],
-                  'heatmap-color': HEATMAP_COLOR.low,
-                  'heatmap-opacity': [
-                    'interpolate', ['linear'], ['zoom'],
-                    0, 0.8, 8, 0.85, 12, 0.75, 14, 0.6, 16, 0.3,
-                  ],
-                }}
-              />
-
-              {/* Layer 2: MODERATE RISK - Yellow heatmap */}
-              <Layer
-                id="risk-moderate"
-                type="heatmap"
-                source="routes"
-                filter={['all', ['>=', ['get', 'risk_score'], RISK_LOW_MAX - HEATMAP_BLEND], ['<', ['get', 'risk_score'], RISK_MODERATE_MAX + HEATMAP_BLEND]]}
-                paint={{
-                  'heatmap-weight': 1,
-                  'heatmap-radius': [
-                    'interpolate', ['exponential', 1.5], ['zoom'],
-                    0, 25, 4, 40, 6, 55, 8, 70, 10, 55, 12, 40, 14, 25, 16, 12,
-                  ],
-                  'heatmap-intensity': [
-                    'interpolate', ['linear'], ['zoom'],
-                    0, 1.0, 6, 1.2, 10, 1.4,
-                  ],
-                  'heatmap-color': HEATMAP_COLOR.moderate,
-                  'heatmap-opacity': [
-                    'interpolate', ['linear'], ['zoom'],
-                    0, 0.8, 8, 0.85, 12, 0.75, 14, 0.6, 16, 0.3,
-                  ],
-                }}
-              />
-
-              {/* Layer 3: ELEVATED RISK - Orange heatmap */}
-              <Layer
-                id="risk-elevated"
-                type="heatmap"
-                source="routes"
-                filter={['all', ['>=', ['get', 'risk_score'], RISK_MODERATE_MAX - HEATMAP_BLEND], ['<', ['get', 'risk_score'], RISK_HIGH_MAX + HEATMAP_BLEND]]}
-                paint={{
-                  'heatmap-weight': 1,
-                  'heatmap-radius': [
-                    'interpolate', ['exponential', 1.5], ['zoom'],
-                    0, 25, 4, 40, 6, 55, 8, 70, 10, 55, 12, 40, 14, 25, 16, 12,
-                  ],
-                  'heatmap-intensity': [
-                    'interpolate', ['linear'], ['zoom'],
-                    0, 1.0, 6, 1.2, 10, 1.4,
-                  ],
-                  'heatmap-color': HEATMAP_COLOR.elevated,
-                  'heatmap-opacity': [
-                    'interpolate', ['linear'], ['zoom'],
-                    0, 0.8, 8, 0.85, 12, 0.75, 14, 0.6, 16, 0.3,
-                  ],
-                }}
-              />
-
-              {/* Layer 4: HIGH RISK - Red heatmap */}
-              <Layer
-                id="risk-high"
-                type="heatmap"
-                source="routes"
-                filter={['>=', ['get', 'risk_score'], RISK_HIGH_MAX - HEATMAP_BLEND]}
-                paint={{
-                  'heatmap-weight': 1,
-                  'heatmap-radius': [
-                    'interpolate', ['exponential', 1.5], ['zoom'],
-                    0, 25, 4, 40, 6, 55, 8, 70, 10, 55, 12, 40, 14, 25, 16, 12,
-                  ],
-                  'heatmap-intensity': [
-                    'interpolate', ['linear'], ['zoom'],
-                    0, 1.0, 6, 1.2, 10, 1.4,
-                  ],
-                  'heatmap-color': HEATMAP_COLOR.high,
-                  'heatmap-opacity': [
-                    'interpolate', ['linear'], ['zoom'],
-                    0, 0.8, 8, 0.85, 12, 0.75, 14, 0.6, 16, 0.3,
-                  ],
-                }}
-              />
-
-              {/* Individual route markers - only visible when zoomed in */}
-              {/* The 160K dots would overwhelm the view at wide zooms */}
-              <Layer
-                id="individual-routes"
-                type="circle"
-                source="routes"
-                minzoom={HEATMAP_MIN_ZOOM}
-                paint={{
-                  'circle-color': [
-                    'match',
-                    ['get', 'color_code'],
-                    ...ROUTE_COLOR_MATCH_ARMS,
-                    UNAVAILABLE_FILL
-                  ],
-                  // Smaller markers in risk view to avoid clutter
-                  'circle-radius': [
-                    'interpolate',
-                    ['linear'],
-                    ['zoom'],
-                    0, 1,     // Tiny at world view
-                    6, 2,
-                    8, 3,     // Small at default
-                    12, 5,
-                    16, 7,    // Normal size when zoomed in
-                  ],
-                  'circle-stroke-width': 1,
-                  'circle-stroke-color': MARKER_OUTLINE_HEX,
-                }}
-              />
-
-              <Layer
-                id="individual-hatch"
-                type="symbol"
-                source="routes"
-                minzoom={HEATMAP_MIN_ZOOM}
-                filter={HATCH_FILTER}
-                layout={{
-                  'icon-image': HATCH_IMAGE_ID,
-                  'icon-allow-overlap': true,
-                  'icon-ignore-placement': true,
-                  // Tracks the circle radius above (radius / 6, the cluster-view radius).
-                  'icon-size': ['interpolate', ['linear'], ['zoom'], 0, 1 / 6, 6, 2 / 6, 8, 3 / 6, 12, 5 / 6, 16, 7 / 6],
-                }}
-              />
-
-              {/* Route labels - show at same zoom as cluster view */}
-              <Layer
-                id="route-labels"
-                type="symbol"
-                source="routes"
-                minzoom={11}  // Same as cluster view
-                layout={{
-                  'text-field': ['get', 'name'],
-                  'text-font': ['DIN Offc Pro Medium', 'Arial Unicode MS Bold'],
-                  'text-size': 10,
-                  'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
-                  'text-radial-offset': 1.0,
-                  'text-justify': 'auto',
-                  'text-max-width': 10,
-                  'text-allow-overlap': false,
-                  'text-optional': true,
-                }}
-                paint={{
-                  'text-color': '#2c3e50',
-                  'text-halo-color': '#ffffff',
-                  'text-halo-width': 2,
-                  'text-halo-blur': 1,
-                }}
-              />
+              {RISK_VIEW_LAYERS.map((layer) => <Layer key={layer.id} {...layer} />)}
             </Source>
           )}
 
