@@ -1,5 +1,7 @@
-"""Daily scores (spec 2026-12-22): the nightly run registry and its per-route day rows in schema model,
-and the forecast-only weather fields in a small rolling public table. RR, type group and confidence are
+"""Daily scores (spec 2026-12-22, rev 2 after the owner's rules ruling): the nightly run registry and its
+per-route day rows, the weekly compression of those rows (kept for years), the fitted conditions model
+(versioned factors estimated from accident days against control days; nothing hand-set), all in schema
+model, and the forecast-only weather fields in a small rolling public table. RR, type group and confidence are
 not copied into the day rows: they are the run's version's model.route_scores row for the day's month.
 
 Numbering is fixed by the main session: 0014 (#53 multi-fatal) -> 0015 story_death_tags -> 0016 trigram search
@@ -18,7 +20,9 @@ branch_labels = None
 depends_on = None
 
 RUN_STATUSES = "('running', 'published', 'failed', 'superseded')"
-CM_SOURCES = "('rules', 'disabled', 'no_forecast')"
+CM_SOURCES = "('rules', 'disabled', 'no_forecast', 'no_model')"
+MODEL_STATUSES = "('candidate', 'active', 'retired', 'rejected')"
+FAMILIES = "('rock_family', 'mountain')"
 # NaN sorts above every number in Postgres, so "< 'Infinity'" refuses NaN as well as +inf.
 FINITE = " AND ".join(f"({c} > '-Infinity'::float4 AND {c} < 'Infinity'::float4)"
                       for c in ("cm", "cm_lo", "cm_hi", "percentile", "pct_q05", "pct_q95"))
@@ -42,7 +46,10 @@ def upgrade() -> None:
         sa.Column("rows_written", sa.Integer(), nullable=True),
         sa.Column("units_spent", sa.Double(), server_default=sa.text("0"), nullable=False),
         sa.Column("note", sa.Text(), nullable=True),
+        # Which Open-Meteo host the run used (owner Q9: free tier first, paid fallback); the caps sum per tier.
+        sa.Column("tier", sa.Text(), nullable=True),
         sa.CheckConstraint(f"status IN {RUN_STATUSES}", name="daily_runs_status_check"),
+        sa.CheckConstraint("tier IS NULL OR tier IN ('free', 'paid')", name="daily_runs_tier_check"),
         sa.CheckConstraint("units_spent >= 0", name="daily_runs_units_check"),
         sa.CheckConstraint("(status = 'running') = (finished_at IS NULL)", name="daily_runs_finished_check"),
         schema="model",
@@ -78,6 +85,80 @@ def upgrade() -> None:
         schema="model",
     )
     op.create_table(
+        "condition_models",
+        sa.Column("version", sa.Text(), primary_key=True),
+        sa.Column("status", sa.Text(), nullable=False),
+        sa.Column("fitted_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column("activated_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("data_hash", sa.Text(), nullable=False),
+        sa.Column("n_cases", sa.Integer(), nullable=False),
+        sa.Column("n_cases_likely", sa.Integer(), nullable=False),
+        sa.Column("likely_weight", sa.Double(), nullable=False),
+        sa.Column("alpha", sa.Double(), nullable=False),
+        sa.Column("min_exposed_cases", sa.Integer(), nullable=False),
+        sa.Column("definitions", postgresql.JSONB(), nullable=False),
+        sa.Column("validation", postgresql.JSONB(), nullable=False),
+        sa.CheckConstraint(f"status IN {MODEL_STATUSES}", name="condition_models_status_check"),
+        sa.CheckConstraint("likely_weight >= 0 AND likely_weight <= 1", name="condition_models_weight_check"),
+        sa.CheckConstraint("(status = 'active') = (activated_at IS NOT NULL) OR status = 'retired'",
+                           name="condition_models_activated_check"),
+        schema="model",
+    )
+    op.create_index("ux_condition_models_one_active", "condition_models", [sa.text("(true)")], unique=True,
+                    schema="model", postgresql_where=sa.text("status = 'active'"))
+    dbl = sa.Double()
+    op.create_table(
+        "condition_factors",
+        sa.Column("version", sa.Text(), sa.ForeignKey("model.condition_models.version", ondelete="CASCADE"),
+                  nullable=False),
+        sa.Column("factor", sa.Text(), nullable=False),
+        sa.Column("family", sa.Text(), nullable=False),
+        sa.Column("beta", dbl, nullable=True),
+        sa.Column("se", dbl, nullable=True),
+        sa.Column("rr", dbl, nullable=True),
+        sa.Column("ci_lo", dbl, nullable=True),
+        sa.Column("ci_hi", dbl, nullable=True),
+        sa.Column("p_value", dbl, nullable=True),
+        sa.Column("p_holm", dbl, nullable=True),
+        sa.Column("beta_exact_only", dbl, nullable=True),
+        sa.Column("n_strata", sa.Integer(), nullable=False),
+        sa.Column("n_exposed_cases", sa.Integer(), nullable=False),
+        sa.Column("adopted", sa.Boolean(), nullable=False),
+        sa.Column("multiplier", dbl, nullable=True),
+        sa.Column("reason", sa.Text(), nullable=False),
+        sa.PrimaryKeyConstraint("version", "factor", "family"),
+        sa.CheckConstraint(f"family IN {FAMILIES}", name="condition_factors_family_check"),
+        # Rules only raise risk (owner Q4) and the product is capped at 3 (Q11): an adopted factor carries a
+        # fitted multiplier above 1 and at most 3; a factor that is not adopted carries none.
+        sa.CheckConstraint("adopted = (multiplier IS NOT NULL)", name="condition_factors_multiplier_flag_check"),
+        sa.CheckConstraint("multiplier IS NULL OR (multiplier > 1 AND multiplier <= 3)",
+                           name="condition_factors_multiplier_check"),
+        sa.CheckConstraint("NOT adopted OR (rr > 1 AND ci_lo > 1)", name="condition_factors_adopted_check"),
+        schema="model",
+    )
+    op.create_table(
+        "route_weekly_scores",
+        sa.Column("week_start", sa.Date(), nullable=False),
+        sa.Column("route_id", sa.BigInteger(), sa.ForeignKey("canonical_routes.route_id", ondelete="RESTRICT"),
+                  nullable=False),
+        sa.Column("model_version", sa.Text(), sa.ForeignKey("model.registry.version", ondelete="RESTRICT"),
+                  nullable=False),
+        sa.Column("n_days", sa.SmallInteger(), nullable=False),
+        sa.Column("percentile", real, nullable=False),
+        sa.Column("pct_q05", real, nullable=False),
+        sa.Column("pct_q95", real, nullable=False),
+        sa.Column("cm_mean", real, nullable=False),
+        sa.Column("cm_max", real, nullable=False),
+        sa.Column("rule_mask", sa.SmallInteger(), nullable=False),
+        sa.PrimaryKeyConstraint("week_start", "route_id", "model_version"),
+        sa.CheckConstraint("extract(isodow FROM week_start) = 1", name="route_weekly_scores_monday_check"),
+        sa.CheckConstraint("n_days BETWEEN 1 AND 7", name="route_weekly_scores_days_check"),
+        sa.CheckConstraint("0 <= pct_q05 AND pct_q05 <= percentile AND percentile <= pct_q95 AND pct_q95 <= 100",
+                           name="route_weekly_scores_pct_order_check"),
+        sa.CheckConstraint("1 <= cm_mean AND cm_mean <= cm_max AND cm_max <= 3", name="route_weekly_scores_cm_check"),
+        schema="model",
+    )
+    op.create_table(
         "forecast_cell_extras",
         sa.Column("grid_bucket", sa.Integer(), nullable=False),
         sa.Column("tz", sa.Text(), nullable=False),
@@ -85,6 +166,8 @@ def upgrade() -> None:
         sa.Column("rain_mm", sa.REAL(), nullable=True),
         sa.Column("weather_code", sa.SmallInteger(), nullable=True),
         sa.Column("precip_prob_max", sa.SmallInteger(), nullable=True),
+        # The forecast model's grid elevation for the cell, which the lapse-rate adjustment (owner Q8) starts from.
+        sa.Column("elevation_m", sa.REAL(), nullable=True),
         sa.Column("run_id", postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column("fetched_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.PrimaryKeyConstraint("grid_bucket", "tz", "date"),
@@ -98,8 +181,16 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Every row here is re-derivable by the next nightly run, so a downgrade never loses paid data.
+    # Weekly scores are the long-term record (owner Q6, kept for years) and cannot be recomputed once the
+    # daily rows behind them are pruned, so a downgrade refuses while any exist.
+    n = op.get_bind().exec_driver_sql("SELECT count(*) FROM model.route_weekly_scores").scalar_one()
+    if n:
+        raise RuntimeError(f"refusing to downgrade 0018: model.route_weekly_scores has {n} rows")
     op.drop_table("forecast_cell_extras")
+    op.drop_table("route_weekly_scores", schema="model")
+    op.drop_table("condition_factors", schema="model")
+    op.drop_index("ux_condition_models_one_active", "condition_models", schema="model")
+    op.drop_table("condition_models", schema="model")
     op.drop_table("route_daily_scores", schema="model")
     op.drop_index("ux_daily_runs_one_published", "daily_runs", schema="model")
     op.drop_table("daily_runs", schema="model")

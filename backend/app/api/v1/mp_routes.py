@@ -239,7 +239,7 @@ def _day_score_fields(stored: Optional[model_scores.StoredScore]) -> dict:
         return dict(_MISSING_SCORE)
     f = _validated_score_fields(stored)
     return {k: f[k] for k in ("risk_score", "color_code", "data_status", "confidence", "score_range", "score_basis",
-                              "lead_day", "forecast_confidence", "conditions")}
+                              "score_basis_note", "lead_day", "forecast_confidence", "conditions")}
 
 
 async def get_route_with_location_coords(db: AsyncSession, mp_route_id: int):

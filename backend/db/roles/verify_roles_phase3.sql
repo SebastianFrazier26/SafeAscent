@@ -13,10 +13,19 @@ INSERT INTO trainer_privs
 SELECT t, 'SELECT' FROM unnest(ARRAY[
   'public.accidents_clean', 'public.accident_route_links', 'public.canonical_areas', 'public.canonical_routes',
   'public.scorable_routes', 'public.scoring_unit_features', 'public.historical_predictions',
-  'internal.exposure_index', 'model.registry', 'model.route_scores']) AS t;
+  'internal.exposure_index', 'model.registry', 'model.route_scores',
+  'public.accident_conditions', 'public.cell_daily_conditions', 'public.cell_climatology',
+  'public.cell_climate_normals', 'public.route_static_features', 'model.condition_models',
+  'model.condition_factors']) AS t;
 INSERT INTO trainer_privs VALUES
   ('model.registry', 'INSERT'), ('model.registry', 'UPDATE'),
-  ('model.route_scores', 'INSERT'), ('model.route_scores', 'DELETE');
+  ('model.route_scores', 'INSERT'), ('model.route_scores', 'DELETE'),
+  ('model.condition_models', 'INSERT'), ('model.condition_models', 'UPDATE'),
+  ('model.condition_factors', 'INSERT');
+
+-- Before 0018 its tables do not exist yet (the rollout verifies at every Phase 3 revision).
+DELETE FROM trainer_privs WHERE tbl IN ('model.condition_models', 'model.condition_factors')
+  AND to_regclass('model.condition_models') IS NULL;
 
 -- Extension-owned relations (PostGIS's PUBLIC SELECT on spatial_ref_sys) are skipped, as in
 -- verify_roles.sql. By oid throughout: the owner running this may hold no USAGE on internal or model.
@@ -42,11 +51,11 @@ INSERT INTO role_checks VALUES
   ('ingest cannot CREATE in model', NOT has_schema_privilege('ingest', 'model', 'CREATE')),
   ('schema model is owned by migrator',
      (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'model') = 'migrator'),
-  ('schema model grants only USAGE to trainer, app and analyst',
+  ('schema model grants only USAGE to trainer, app, analyst and scorer',
      NOT EXISTS (
        SELECT 1 FROM pg_namespace n CROSS JOIN LATERAL aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a
        WHERE n.nspname = 'model' AND a.grantee <> n.nspowner
-         AND NOT (a.grantee IN (to_regrole('trainer'), to_regrole('app'), to_regrole('analyst'))
+         AND NOT (a.grantee IN (to_regrole('trainer'), to_regrole('app'), to_regrole('analyst'), to_regrole('scorer'))
                   AND a.privilege_type = 'USAGE' AND NOT a.is_grantable))),
   ('PUBLIC holds nothing on schema model or its relations',
      NOT EXISTS (SELECT 1 FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a
@@ -67,7 +76,9 @@ SELECT 'trainer allowlist relation exists: ' || t, EXISTS (SELECT 1 FROM rels WH
 FROM (SELECT DISTINCT tbl AS t FROM trainer_privs) e
 UNION ALL
 SELECT 'model relation exists: ' || t, EXISTS (SELECT 1 FROM rels WHERE tbl = t)
-FROM unnest(ARRAY['model.registry', 'model.route_scores']) AS t;
+FROM unnest(ARRAY['model.registry', 'model.route_scores', 'model.daily_runs', 'model.route_daily_scores',
+                   'model.route_weekly_scores', 'model.condition_models', 'model.condition_factors']) AS t
+WHERE t IN ('model.registry', 'model.route_scores') OR to_regclass('model.daily_runs') IS NOT NULL;
 
 -- trainer, per relation across public, internal and model: privileges exactly the allowlist.
 -- has_table_privilege misses column grants, so the column-capable privileges are also checked with
@@ -124,7 +135,13 @@ SELECT r.tbl || ' grants only the expected privileges',
                     AND ((a.grantee IN (to_regrole('app'), to_regrole('analyst')) AND a.privilege_type = 'SELECT')
                          OR (a.grantee = to_regrole('trainer')
                              AND EXISTS (SELECT 1 FROM trainer_privs e
-                                         WHERE e.tbl = r.tbl AND e.priv = a.privilege_type)))))
+                                         WHERE e.tbl = r.tbl AND e.priv = a.privilege_type))
+                         -- scorer's exact allowlist is verify_roles_daily.sql's; here it may only touch
+                         -- the daily tables and read the model it scores with.
+                         OR (a.grantee = to_regrole('scorer')
+                             AND r.tbl IN ('model.daily_runs', 'model.route_daily_scores', 'model.route_weekly_scores',
+                                           'model.registry', 'model.route_scores', 'model.condition_models',
+                                           'model.condition_factors')))))
        AND NOT EXISTS (SELECT 1 FROM pg_attribute att CROSS JOIN LATERAL aclexplode(att.attacl) x
                        WHERE att.attrelid = r.oid)
 FROM rels r WHERE r.schema = 'model';

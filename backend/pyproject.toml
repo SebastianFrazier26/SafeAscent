@@ -177,7 +177,8 @@ module = [
     "app.pipelines.exposure_components",
     "app.pipelines.exposure",
     "app.pipelines.forecast",
-    "app.ml.rules",
+    "app.ml.conditions_model",
+    "app.ml.conditions_store",
     "app.ml.daily",
     "app.models.types",
 ]

@@ -60,7 +60,11 @@ def compact_safety(stored: model_scores.StoredScore | None) -> dict[str, Any] | 
         "risk_score": risk_score,
         "color_code": color_code,
         "data_status": data_status,
-        "confidence": stored.conf_level if data_status == "ok" else None,
+        # The served confidence, not the month row's: a daily score's is the lower of the model's and the
+        # lead day's, and the map must show what the detail panel shows.
+        "confidence": model_scores.score_fields(stored)["confidence"] if data_status == "ok" else None,
+        # Owner Q10: the map labels a monthly score as monthly, so the basis rides along with every marker.
+        "score_basis": stored.score_basis,
     }
 
 

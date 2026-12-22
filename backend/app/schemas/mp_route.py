@@ -97,6 +97,7 @@ class StoredScoreFields(BaseModel):
     # Daily scores (spec 2026-12-22): "daily" when the score is the day's rank under the weather rules,
     # "monthly" when it is the month's baseline (no published forecast run covers the date).
     score_basis: Optional[Literal["daily", "monthly"]] = None
+    score_basis_note: Optional[str] = None
     lead_day: Optional[int] = Field(default=None, ge=0, le=6)
     forecast_confidence: Optional[Literal["high", "medium", "low"]] = None
     conditions_multiplier: Optional[float] = Field(default=None, ge=1.0)
@@ -252,6 +253,7 @@ class CompactSafety(BaseModel):
     color_code: SafetyColorCode
     data_status: DataStatus
     confidence: Optional[Literal["high", "medium", "low"]] = None
+    score_basis: Literal["daily", "monthly"] = "monthly"
 
 
 class MpRouteCompact(BaseModel):

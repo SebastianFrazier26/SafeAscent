@@ -83,8 +83,12 @@ class Settings(BaseSettings):
     DAILY_FORECAST_MONTHLY_UNIT_CAP: int = 900_000
     DAILY_FORECAST_NIGHT_UNIT_CAP: int = 30_000
     DAILY_FORECAST_UNITS_PER_MINUTE: int = 400
-    # With no key the forecast fetch refuses unless this is set (free tier: non-commercial terms only).
-    OPEN_METEO_FORECAST_ALLOW_PUBLIC: bool = False
+    # Owner Q9: the free (non-commercial) host first, the paid key when tonight's units would pass the free
+    # caps. The caps sit 10% under the published free limits (10,000/day, 300,000/month, read 2026-12-21)
+    # because the API's live forecast calls share them.
+    OPEN_METEO_FORECAST_TIER: Literal["free_then_paid", "free", "paid"] = "free_then_paid"
+    OPEN_METEO_FREE_DAY_CAP: int = 9_000
+    OPEN_METEO_FREE_MONTH_CAP: int = 270_000
     DAILY_ARCHIVE_DAYS: int = 14
 
     model_config = SettingsConfigDict(

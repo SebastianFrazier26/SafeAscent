@@ -13,9 +13,10 @@ import math
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from typing import Literal
 
 import httpx
 from pydantic import ValidationError, model_validator
@@ -70,11 +71,24 @@ def units_for(n_locations: int, n_vars: int = len(FORECAST_VARS), n_days: int = 
     return n_locations * math.ceil(n_vars / 10) * math.ceil(n_days / 14)
 
 
-def check_budget(planned: int, month_spent: float, *, month_cap: int, night_cap: int) -> None:
+Tier = Literal["free", "paid"]
+
+
+def choose_tier(planned: int, spent: Mapping[str, tuple[float, float]], *, has_free: bool, has_paid: bool,
+                night_cap: int, paid_month_cap: int, free_day_cap: int, free_month_cap: int) -> Tier:
+    """Owner Q9: the free host while tonight fits its day and month caps, else the paid key while it fits
+    the paid monthly cap. `spent[tier]` is (units today, units this month). Raises when neither fits."""
     if planned > night_cap:
         raise BudgetExceeded(f"planned {planned} units exceeds the nightly cap {night_cap}")
-    if month_spent + planned > month_cap:
-        raise BudgetExceeded(f"month spend {month_spent:.0f} + planned {planned} exceeds the monthly cap {month_cap}")
+    f_day, f_month = spent.get("free", (0.0, 0.0))
+    if has_free and f_day + planned <= free_day_cap and f_month + planned <= free_month_cap:
+        return "free"
+    p_month = spent.get("paid", (0.0, 0.0))[1]
+    if has_paid and p_month + planned <= paid_month_cap:
+        return "paid"
+    raise BudgetExceeded(f"planned {planned} units fits neither the free caps ({f_day:.0f}/{free_day_cap} today, "
+                         f"{f_month:.0f}/{free_month_cap} this month) nor the paid cap ({p_month:.0f}/{paid_month_cap})"
+                         + ("" if has_paid else "; no paid key configured"))
 
 
 class UnitBucket:
@@ -193,6 +207,7 @@ class ExtraRow:
     rain_mm: float | None
     weather_code: int | None
     precip_prob_max: int | None
+    elevation_m: float | None = None
 
 
 def _bounded(v: float | None, lo: float, hi: float, ref: str, name: str, report: ValidationReport) -> float | None:
@@ -216,17 +231,18 @@ def extra_rows(loc: Location, response: ForecastResponse, report: ValidationRepo
         code = _bounded(d.weather_code[i], 0.0, 99.0, ref, "code", report)
         prob = _bounded(d.precipitation_probability_max[i], 0.0, 100.0, ref, "prob", report)
         out.append(ExtraRow(loc.grid_bucket, loc.tz, day, rain, None if code is None else int(code),
-                            None if prob is None else int(round(prob))))
+                            None if prob is None else int(round(prob)), response.elevation))
     return out
 
 
 EXTRAS_SQL = text(
-    "INSERT INTO forecast_cell_extras (grid_bucket, tz, date, rain_mm, weather_code, precip_prob_max, run_id, "
-    "fetched_at) SELECT b, t, d, r, c, p, :run_id, now() FROM unnest(CAST(:b AS integer[]), CAST(:t AS text[]), "
-    "CAST(:d AS date[]), CAST(:r AS real[]), CAST(:c AS smallint[]), CAST(:p AS smallint[])) AS x(b, t, d, r, c, p) "
+    "INSERT INTO forecast_cell_extras (grid_bucket, tz, date, rain_mm, weather_code, precip_prob_max, elevation_m, "
+    "run_id, fetched_at) SELECT b, t, d, r, c, p, e, :run_id, now() FROM unnest(CAST(:b AS integer[]), "
+    "CAST(:t AS text[]), CAST(:d AS date[]), CAST(:r AS real[]), CAST(:c AS smallint[]), CAST(:p AS smallint[]), "
+    "CAST(:e AS real[])) AS x(b, t, d, r, c, p, e) "
     "ON CONFLICT (grid_bucket, tz, date) DO UPDATE SET rain_mm = EXCLUDED.rain_mm, "
-    "weather_code = EXCLUDED.weather_code, precip_prob_max = EXCLUDED.precip_prob_max, run_id = EXCLUDED.run_id, "
-    "fetched_at = now()")
+    "weather_code = EXCLUDED.weather_code, precip_prob_max = EXCLUDED.precip_prob_max, "
+    "elevation_m = EXCLUDED.elevation_m, run_id = EXCLUDED.run_id, fetched_at = now()")
 
 
 async def upsert_extras(conn: AsyncConnection, rows: Sequence[ExtraRow], *, run_id: uuid.UUID) -> None:
@@ -235,7 +251,7 @@ async def upsert_extras(conn: AsyncConnection, rows: Sequence[ExtraRow], *, run_
     await conn.execute(EXTRAS_SQL, {
         "run_id": run_id, "b": [r.grid_bucket for r in rows], "t": [r.tz for r in rows],
         "d": [r.date for r in rows], "r": [r.rain_mm for r in rows], "c": [r.weather_code for r in rows],
-        "p": [r.precip_prob_max for r in rows]})
+        "p": [r.precip_prob_max for r in rows], "e": [r.elevation_m for r in rows]})
 
 
 @dataclass

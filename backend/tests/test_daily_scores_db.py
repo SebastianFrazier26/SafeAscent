@@ -28,22 +28,45 @@ def _seed():
     return SEED + scores_seed_sql("active") + FEATURES
 
 
-def _body(params, thunder_day=None):
+# The cell's own climatology for every day of the year: a wet day is >= its p90 (5 mm here).
+CLIMATOLOGY = f"""
+INSERT INTO cell_climatology (grid_bucket, doy, tmax_p90, tmin_p10, precip_p90, gust_p90, n_years,
+  period_start_year, period_end_year, climatology_version)
+SELECT {BUCKET}, d, 30, -5, 5, 20, 30, 1991, 2020, 'test' FROM generate_series(1, 366) AS d;
+"""
+# A fitted, active conditions model that adopted wet rock (as the estimator would write it).
+CONDITIONS = """
+INSERT INTO model.condition_models (version, status, activated_at, data_hash, n_cases, n_cases_likely, likely_weight,
+  alpha, min_exposed_cases, definitions, validation)
+VALUES ('cm-test', 'active', now(), 'h', 1500, 150, 0.5, 0.05, 100, '{}', '{}');
+INSERT INTO model.condition_factors (version, factor, family, beta, se, rr, ci_lo, ci_hi, p_value, p_holm,
+  beta_exact_only, n_strata, n_exposed_cases, adopted, multiplier, reason) VALUES
+  ('cm-test', 'wet_rock', 'rock_family', 0.405, 0.1, 1.5, 1.2, 1.9, 0.0001, 0.001, 0.4, 1400, 220, true, 1.5,
+   'adopted'),
+  ('cm-test', 'wind', 'rock_family', 0.05, 0.1, 1.05, 0.86, 1.28, 0.6, 1.0, 0.04, 1400, 180, false, NULL,
+   'not significant after Holm');
+"""
+
+
+def _body(params, wet_day=None):
     start, end = date.fromisoformat(params["start_date"]), date.fromisoformat(params["end_date"])
     days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
     n = len(days)
-    return {"latitude": 40.2, "longitude": -105.3, "timezone": params["timezone"], "daily": {
+    return {"latitude": 40.2, "longitude": -105.3, "elevation": 2100.0, "timezone": params["timezone"], "daily": {
         "time": [d.isoformat() for d in days], "temperature_2m_max": [24.0] * n, "temperature_2m_min": [10.0] * n,
-        "precipitation_sum": [0.0] * n, "snowfall_sum": [0.0] * n, "wind_speed_10m_max": [3.0] * n,
-        "wind_gusts_10m_max": [6.0] * n, "rain_sum": [0.0] * n,
-        "weather_code": [95 if d == thunder_day else 1 for d in days], "precipitation_probability_max": [None] * n}}
+        "precipitation_sum": [12.0 if d == wet_day else 0.0 for d in days], "snowfall_sum": [0.0] * n,
+        "wind_speed_10m_max": [3.0] * n, "wind_gusts_10m_max": [6.0] * n,
+        "rain_sum": [12.0 if d == wet_day else 0.0 for d in days],
+        "weather_code": [61 if d == wet_day else 1 for d in days], "precipitation_probability_max": [None] * n}}
 
 
-def _client(fail=False, thunder_day=None):
+def _client(fail=False, wet_day=None, log=None):
     def handler(request):
+        if log is not None:
+            log.append(request.url.host)
         if fail:
             return httpx.Response(500, json={})
-        return httpx.Response(200, json=_body(dict(request.url.params), thunder_day))
+        return httpx.Response(200, json=_body(dict(request.url.params), wet_day))
 
     async def nosleep(_):
         return None
@@ -51,17 +74,21 @@ def _client(fail=False, thunder_day=None):
     return ForecastClient("k", transport=httpx.MockTransport(handler), sleep=nosleep, max_retries=0)
 
 
-def _run(name, client, *, rules=True, d0=D0, month_cap=900_000, night_cap=30_000):
-    from app.tasks.daily_scores import run_daily
+def _run(name, client, *, rules=True, d0=D0, night_cap=30_000, paid=None, free_day=9_000):
+    from app.tasks.daily_scores import Caps, Clients, run_daily
 
     async def go(engine):
         async def nosleep(_):
             return None
         try:
-            return await run_daily(engine, client, d0=d0, rules_enabled=rules, bucket=UnitBucket(400, sleep=nosleep),
-                                   month_cap=month_cap, night_cap=night_cap, archive_days=14)
+            return await run_daily(engine, Clients(free=client, paid=paid), d0=d0, rules_enabled=rules,
+                                   bucket=UnitBucket(400, sleep=nosleep),
+                                   caps=Caps(night=night_cap, paid_month=900_000, free_day=free_day,
+                                             free_month=270_000), archive_days=14)
         finally:
             await client.aclose()
+            if paid is not None:
+                await paid.aclose()
 
     return run_on_engine(name, go)
 
@@ -85,50 +112,106 @@ def test_0018_checks_refuse_bad_rows():
             run_sql(name, "UPDATE model.daily_runs SET status = 'published'")  # finished_at must be set
 
 
-def test_nightly_run_publishes_rules_rows_and_stores_the_forecast():
-    with migrated_db(seed_sql=_seed()) as name:
-        thunder = D0 + timedelta(days=2)
-        out = _run(name, _client(thunder_day=thunder))
-        assert out["ok"] and out["cells"] == 1 and out["cells_ok"] == 1 and out["units"] == 1
-        assert out["rows"] == 2 * 7  # two sufficient July routes; the insufficient one gets no day row
-        runs = fetch(name, "SELECT status, cm_enabled, rules_version, units_spent FROM model.daily_runs")
-        assert runs == [("published", True, "rules-v1-proposal", 1.0)]
-        rows = fetch(name, "SELECT score_date, lead_day, cm, cm_source, rule_mask FROM model.route_daily_scores "
-                           "WHERE route_id = 900000001 ORDER BY score_date")
-        assert [r[1] for r in rows] == list(range(7)) and {r[3] for r in rows} == {"rules"}
-        storm = next(r for r in rows if r[0] == thunder)
-        assert storm[2] == pytest.approx(1.5 ** 0.9, rel=1e-5) and storm[4] == 1
-        assert all(r[2] == 1.0 and r[4] == 0 for r in rows if r[0] != thunder)
-        kinds = fetch(name, "SELECT record_kind, count(*) FROM cell_daily_conditions GROUP BY 1 ORDER BY 1")
-        assert kinds == [("forecast", 7), ("stopgap", 1)]
-        assert fetch(name, "SELECT count(*), count(*) FILTER (WHERE weather_code = 95) FROM forecast_cell_extras") == \
-            [(8, 1)]
+def _seed_fitted():
+    return _seed() + CLIMATOLOGY + CONDITIONS
+
+
+def test_0018_conditions_and_weekly_checks():
+    with migrated_db(seed_sql=_seed_fitted()) as name:
+        bad_factor = ("INSERT INTO model.condition_factors (version, factor, family, rr, ci_lo, ci_hi, n_strata, "
+                      "n_exposed_cases, adopted, multiplier, reason) VALUES ('cm-test', 'x{i}', 'rock_family', {rr}, "
+                      "{lo}, 2, 1, 1, {adopted}, {mult}, 'r')")
+        for i, (rr, lo, adopted, mult) in enumerate([(1.5, 0.9, "true", 1.5), (0.8, 0.7, "true", 1.2),
+                                                     (1.5, 1.2, "true", "NULL"), (1.5, 1.2, "false", 1.5),
+                                                     (4.0, 3.5, "true", 4.0)]):
+            with pytest.raises(asyncpg.CheckViolationError):
+                run_sql(name, bad_factor.format(i=i, rr=rr, lo=lo, adopted=adopted, mult=mult))
+        with pytest.raises(asyncpg.UniqueViolationError):  # one active conditions model
+            run_sql(name, "INSERT INTO model.condition_models (version, status, activated_at, data_hash, n_cases, "
+                          "n_cases_likely, likely_weight, alpha, min_exposed_cases, definitions, validation) VALUES "
+                          "('cm-2', 'active', now(), 'h', 1, 0, 0.5, 0.05, 100, '{}', '{}')")
+        weekly = ("INSERT INTO model.route_weekly_scores (week_start, route_id, model_version, n_days, percentile, "
+                  "pct_q05, pct_q95, cm_mean, cm_max, rule_mask) VALUES ('{ws}', 900000001, 'eb_v1-t22-fixture', 7, "
+                  "50, 40, 60, 1, 1.2, 0)")
+        run_sql(name, weekly.format(ws="2026-07-06"))
+        with pytest.raises(asyncpg.CheckViolationError):  # weeks start on Monday
+            run_sql(name, weekly.format(ws="2026-07-07"))
+
+
+def test_fitted_factor_raises_the_wet_day_and_nothing_else():
+    with migrated_db(seed_sql=_seed_fitted()) as name:
+        wet = D0 + timedelta(days=2)
+        out = _run(name, _client(wet_day=wet))
+        assert out["ok"] and out["cm_version"] == "cm-test" and out["factors_adopted"] == 1 and out["tier"] == "free"
+        assert out["rows"] == 2 * 7 and out["cells"] == 1 and out["units"] == 1
+        assert fetch(name, "SELECT status, rules_version, tier, units_spent FROM model.daily_runs") == \
+            [("published", "cm-test", "free", 1.0)]
+        rows = fetch(name, "SELECT score_date, lead_day, cm, cm_lo, cm_hi, cm_source, rule_mask "
+                           "FROM model.route_daily_scores WHERE route_id = 900000001 ORDER BY score_date")
+        by_day = {r[0]: r for r in rows}
+        assert by_day[wet][2:] == (pytest.approx(1.5), pytest.approx(1.2), pytest.approx(1.9), "rules", 1)
+        assert by_day[D0][2:] == (1.0, 1.0, 1.0, "rules", 0)  # day 0, dry: nothing can be added
+        # Later dry days: wet rock may still happen, so only the upper bound carries it (its fitted CI top).
+        assert by_day[D0 + timedelta(days=1)][2:5] == (1.0, 1.0, pytest.approx(1.9))
+        # The unadopted wind factor never enters anything.
+        assert fetch(name, "SELECT count(*) FROM model.route_daily_scores WHERE rule_mask NOT IN (0, 1)") == [(0,)]
+        assert fetch(name, "SELECT count(*), max(elevation_m) FROM forecast_cell_extras") == [(8, 2100.0)]
+
+
+def test_no_active_conditions_model_keeps_cm_one():
+    with migrated_db(seed_sql=_seed() + CLIMATOLOGY) as name:
+        out = _run(name, _client(wet_day=D0))
+        assert out["ok"] and out["cm_version"] is None
+        assert fetch(name, "SELECT DISTINCT cm, cm_hi, cm_source FROM model.route_daily_scores") == \
+            [(1.0, 1.0, "no_model")]
 
 
 def test_rerun_supersedes_and_disabled_rules_store_cm_one():
-    with migrated_db(seed_sql=_seed()) as name:
-        assert _run(name, _client(thunder_day=D0))["ok"]
-        assert _run(name, _client(thunder_day=D0), rules=False)["ok"]
+    with migrated_db(seed_sql=_seed_fitted()) as name:
+        assert _run(name, _client(wet_day=D0))["ok"]
+        assert _run(name, _client(wet_day=D0), rules=False)["ok"]
         assert fetch(name, "SELECT run_id, status FROM model.daily_runs ORDER BY run_id") == \
             [(1, "superseded"), (2, "published")]
         assert fetch(name, "SELECT DISTINCT run_id, cm, cm_source FROM model.route_daily_scores") == \
             [(2, 1.0, "disabled")]
 
 
-def test_failed_fetch_with_rules_is_not_published():
-    with migrated_db(seed_sql=_seed()) as name:
+def test_failed_fetch_with_a_fitted_model_is_not_published():
+    with migrated_db(seed_sql=_seed_fitted()) as name:
         out = _run(name, _client(fail=True))
         assert not out["ok"] and out["cells_ok"] == 0
         assert fetch(name, "SELECT status FROM model.daily_runs") == [("failed",)]
         assert fetch(name, "SELECT count(*) FROM model.route_daily_scores") == [(0,)]
 
 
-def test_budget_guard_fails_before_any_request():
-    with migrated_db(seed_sql=_seed()) as name:
+def test_free_tier_full_falls_back_to_paid_then_refuses():
+    with migrated_db(seed_sql=_seed_fitted()) as name:
+        free_log, paid_log = [], []
+        out = _run(name, _client(log=free_log), free_day=0, paid=_client(log=paid_log))
+        assert out["ok"] and out["tier"] == "paid" and paid_log and not free_log
+        out = _run(name, _client(), free_day=0, night_cap=30_000)
+        assert not out["ok"] and out["reason"] == "budget" and "no paid key" in out["detail"]
         out = _run(name, _client(), night_cap=0)
         assert not out["ok"] and out["reason"] == "budget"
-        assert fetch(name, "SELECT status, units_spent FROM model.daily_runs") == [("failed", 0.0)]
-        assert fetch(name, "SELECT count(*) FROM cell_daily_conditions") == [(0,)]
+        assert fetch(name, "SELECT count(*) FROM model.daily_runs WHERE status = 'failed' AND units_spent = 0") == [(2,)]
+
+
+def test_weekly_compression_then_prune():
+    with migrated_db(seed_sql=_seed_fitted()) as name:
+        monday = date(2026, 7, 6)
+        wet = monday + timedelta(days=2)
+        for i in range(16):  # through Tuesday of the third week
+            assert _run(name, _client(wet_day=wet), d0=monday + timedelta(days=i))["ok"]
+        weeks = fetch(name, "SELECT week_start, route_id, n_days, cm_max, rule_mask FROM model.route_weekly_scores "
+                            "WHERE route_id = 900000001 ORDER BY week_start")
+        assert weeks == [(monday, 900000001, 7, pytest.approx(1.5), 1),
+                         (monday + timedelta(days=7), 900000001, 7, 1.0, 0)]
+        # Re-running a week adds nothing.
+        assert _run(name, _client(), d0=monday + timedelta(days=15))["weekly_rows"] == 0
+        # Daily rows older than the 14-day archive are gone; the weekly rows stay.
+        assert fetch(name, "SELECT min(score_date) FROM model.route_daily_scores")[0][0] >= \
+            monday + timedelta(days=15 - 14)
+        assert fetch(name, "SELECT count(*) FROM model.route_weekly_scores") == [(4,)]
 
 
 def test_prune_keeps_two_runs_whole_and_lead_zero_after():
@@ -147,23 +230,19 @@ def test_no_active_version_runs_nothing():
 
 
 def test_lock_held_elsewhere_skips():
-    from app.tasks.daily_scores import LOCK_KEY
+    from sqlalchemy import text
+
+    from app.tasks.daily_scores import LOCK_KEY, Caps, Clients, run_daily
 
     with migrated_db(seed_sql=_seed()) as name:
         async def go(engine):
             async with engine.connect() as other:
-                from sqlalchemy import text
                 await other.execute(text("SELECT pg_advisory_lock(:k)"), {"k": LOCK_KEY})
                 await other.commit()
-                from app.tasks.daily_scores import run_daily
-
-                async def nosleep(_):
-                    return None
                 c = _client()
                 try:
-                    return await run_daily(engine, c, d0=D0, rules_enabled=True,
-                                           bucket=UnitBucket(400, sleep=nosleep), month_cap=1, night_cap=1,
-                                           archive_days=14)
+                    return await run_daily(engine, Clients(c, None), d0=D0, rules_enabled=True,
+                                           bucket=UnitBucket(400), caps=Caps(1, 1, 1, 1), archive_days=14)
                 finally:
                     await c.aclose()
 
@@ -179,8 +258,8 @@ def seeded_daily(scores_redis):
     from app.main import app
     from tests.pgtest import sa_url
 
-    with migrated_db(seed_sql=_seed()) as name:
-        assert _run(name, _client(thunder_day=D0 + timedelta(days=1)))["ok"]
+    with migrated_db(seed_sql=_seed_fitted()) as name:
+        assert _run(name, _client(wet_day=D0 + timedelta(days=1)))["ok"]
         url = sa_url(name)
 
         async def override():
@@ -200,16 +279,18 @@ def seeded_daily(scores_redis):
 
 def test_api_serves_the_day_row_and_falls_back_to_the_month(test_client, seeded_daily):
     url = "/api/v1/mp-routes/900000001/safety"
-    storm = test_client.post(url, params={"target_date": (D0 + timedelta(days=1)).isoformat()}).json()
+    wet = test_client.post(url, params={"target_date": (D0 + timedelta(days=1)).isoformat()}).json()
     calm = test_client.post(url, params={"target_date": D0.isoformat()}).json()
-    assert storm["score_basis"] == calm["score_basis"] == "daily"
-    assert storm["lead_day"] == 1 and storm["forecast_confidence"] == "high" and storm["conditions"] == ["thunderstorm"]
+    assert wet["score_basis"] == calm["score_basis"] == "daily" and "Daily score" in wet["score_basis_note"]
+    assert wet["lead_day"] == 1 and wet["forecast_confidence"] == "high" and wet["conditions"] == ["wet_rock"]
+    assert wet["conditions_multiplier"] == 1.5
     assert calm["conditions"] == [] and calm["conditions_multiplier"] == 1.0
-    lo, hi = storm["score_range"]
-    assert lo <= storm["risk_score"] <= hi
+    lo, hi = wet["score_range"]
+    assert lo <= wet["risk_score"] <= hi
     # Past the run's 7 days, the July month row is served as it is, labelled monthly.
     later = test_client.post(url, params={"target_date": (D0 + timedelta(days=10)).isoformat()}).json()
     assert later["score_basis"] == "monthly" and later["risk_score"] == 40.0 and later.get("lead_day") is None
+    assert later["score_basis_note"].startswith("Monthly average")
     gray = test_client.post("/api/v1/mp-routes/900000003/safety", params={"target_date": D0.isoformat()}).json()
     assert gray["data_status"] == "insufficient_data" and gray["score_basis"] == "monthly"
 
@@ -228,7 +309,7 @@ def test_map_and_forecast_read_day_rows(test_client, seeded_daily, monkeypatch):
     fc = test_client.get("/api/v1/mp-routes/900000001/forecast", params={"start_date": D0.isoformat()}).json()
     days = fc["forecast_days"]
     assert [d["lead_day"] for d in days] == list(range(7)) and {d["score_basis"] for d in days} == {"daily"}
-    assert days[1]["conditions"] == ["thunderstorm"] and days[1]["risk_score"] >= days[0]["risk_score"]
+    assert days[1]["conditions"] == ["wet_rock"] and days[1]["risk_score"] >= days[0]["risk_score"]
 
 
 def test_compact_map_cache_misses_when_a_new_run_publishes(test_client, seeded_daily):
@@ -238,7 +319,11 @@ def test_compact_map_cache_misses_when_a_new_run_publishes(test_client, seeded_d
     url = "/api/v1/mp-routes/map-with-safety/compact"
     params = {"target_date": (D0 + timedelta(days=1)).isoformat(), "season": "rock"}
     first = test_client.get(url, params=params).json()
-    assert next(x for x in first["routes"] if x["mp_route_id"] == 900000001)["safety"]["risk_score"] is not None
+    compact = next(x for x in first["routes"] if x["mp_route_id"] == 900000001)["safety"]
+    full = next(x for x in test_client.get("/api/v1/mp-routes/map-with-safety", params=params).json()["routes"]
+                if x["mp_route_id"] == 900000001)["safety"]
+    assert compact["score_basis"] == "daily" and compact["risk_score"] == full["risk_score"]
+    assert compact["confidence"] == full["confidence"]
     assert _run(seeded_daily, _client())["ok"]  # same date again: a new published run
     test_client.get(url, params=params)
     # Both routes share one cell, so their ranks (and the body) can match; the key must still differ.

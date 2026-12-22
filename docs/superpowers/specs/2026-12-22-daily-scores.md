@@ -1,126 +1,176 @@
-# Daily risk scores: weather rules on the monthly model (design, 2026-12-22)
+# Daily risk scores: weather factors fitted to our accidents, on the monthly model (design, rev 2, 2026-12-22)
 
-Status: **proposal**. The storage, fetch, ranking and serving parts are built on `feat/daily-scores`
-behind flags; every rule number below waits for owner sign-off (questions at the end).
+Status: **design ruled; estimation waits for C3 data**. Rev 1 proposed hand-set rule multipliers. The owner
+rejected that on 2026-12-22, and this revision replaces it. Storage, fetch, ranking and serving are built on
+`feat/daily-scores` (PR #71) behind flags.
 
 ## Owner rulings this design follows (2026-12-22)
 
-- Daily scores are "weather rules on top of the monthly model, fetched nightly".
-- The relaunch waits until daily scores work.
-- Range: 7 days, the map's date picker limited to match, "with higher confidence on sooner days".
+- Daily scores are "weather rules on top of the monthly model, fetched nightly". The relaunch waits until
+  daily scores work, and (Q3) until C3, so no provisional rules ship.
+- 7 days, the map's date picker limited to match, "with higher confidence on sooner days".
+- **Governing ruling on the rules:** "Our goal isnt to see if weather is bad and then assign a score. ITS TO
+  CORRELATE ACCIDNTS AND THE WEATHER AROUND WHEN THEY HAPPENED WITH CURRENT WEATHER PATTERNS. SO ADDING JUST
+  RAIN = DANGEROUS DOESN"T HOLD" and "make it all evidence based ... absolutely none of this can come from
+  guessed or made up numbers." So no multiplier, threshold-to-risk mapping or lead-day weight in this design
+  is chosen by hand. Every multiplier is a relative risk estimated from our own accidents, or it is 1.
+- Candidate factors (starting hypotheses only, owner's sheet): wet rock, wet sandstone (dormant), snow on rock,
+  freeze-thaw, warm ice, weather-service alerts (dormant), avalanche danger (dormant). Thunderstorm, new snow,
+  heat, cold and wind were dropped as hand rules but "you can use if they show up" in the evidence.
+- Q1 a new `scorer` role, worker only, writing only daily tables and forecast rows. Q4 rules only raise risk.
+  Q5 the range widens with lead day plus a confidence word; also spec an optional second confidence score.
+  Q6 compress daily scores into one weekly score at week end and keep at least 5 years. Q7 avalanche.org
+  after a terms check, never double-counted with snow factors. Q8 lapse rate 6.5 °C/km from cell to route.
+  Q9 free tier with paid fallback. Q10 outside the 7 days: the monthly score, clearly labelled monthly.
+  Q11 cap 3.0.
+- Accident dates: lookups found 253 exact and 153 likely dates. The owner said to count the likely ones and
+  tag them so the model can weight or drop them. That gives about 1,470–1,660 day-precise accidents.
 
 ## Where this sits in the Phase 3 design
 
-The Phase 3 spec defines the display score as the percentile of **RR × CM** within a type group, for
-the date (`2026-09-27-phase3-model-v2-design.md:63`), with `rules.py` as the conditions layer of v2.1
-(`:150`, `:523`) and a nightly `route_daily_scores` (`:161`). Plan DP2 (`2026-10-15-phase3-model-v2.md:4445`)
-dropped the daily table for MVP-1 because CM = 1 made daily rows copies of monthly ones, and said "the
-daily table arrives with v2.1 rules". This is that arrival. What stays as built:
+The Phase 3 spec defines the display score as the percentile of **RR × CM** within a type group, for the
+date (`2026-09-27-phase3-model-v2-design.md:63`), and plans the learned CM (case-crossover, conditional
+logistic regression) for v2.3 behind an event-count gate (`:151`, `:530`). The owner's ruling brings that
+learned CM forward and drops the hand-rule stage (v2.1) entirely. RR stays the active version's monthly
+`model.route_scores` row.
 
-- **RR** is the active version's `model.route_scores` row for the route and the date's month (the trainer
-  writes it; nothing here retrains or re-fits).
-- **CM** is a product of versioned rule multipliers computed per (weather cell, local day, route).
-- The **display score** is the percentile of RR × CM per type group per day (below).
+## 1. The conditions multiplier: estimated, not set
 
-## 1. The conditions multiplier (CM) rules: proposal `rules-v1-proposal`
+### 1.1 Design: time-stratified case-crossover
 
-### General form
+- **Case:** one day-precise climbing accident (`accident_conditions`, day offset 0) linked to a catalog route
+  with a known type group (`accident_route_links`). Its exposure is the weather on its local day in its
+  0.1° cell (`cell_daily_conditions`, `record_kind = 'era5'`).
+- **Referents (control days):** the same cell, the same calendar month and weekday, in up to 8 other years
+  on either side (up to ~70 days). Days with another accident in that cell are dropped. The design holds
+  constant everything about the place (popularity, rock, access) and the season, so a factor's estimate is
+  how much more often accidents fall on days with that weather than on the same place's ordinary days of
+  the same season. That is the owner's "correlate accidents and the weather around when they happened".
+- **Model:** conditional logistic regression, with one stratum per case. It is fitted per family (rock: sport,
+  trad, rock; mountain: alpine, ice, mixed), with group-restricted factors (warm ice only for ice and mixed).
+  A group gets its own fit once it alone has enough cases (the gate below, per group).
+- **Trend term:** a linear year offset between control and case years (per decade), as a nuisance covariate.
+  It absorbs long-run growth in climbing and reporting across the referent years.
+- **Monthly and seasonal pattern:** this is held by design. Each stratum sits inside one calendar month, so
+  the month's baseline (the monthly model's job) is not re-learned here. Month-by-month accident trends
+  stay in the monthly RR.
+- **Precision weighting:** exact dates weight 1. Likely dates weight 0.5 (`LIKELY_WEIGHT`) and are tagged on
+  the case. A sensitivity refit without them must agree in direction for a factor to be adopted. Variance
+  is the robust sandwich, clustered by stratum, because the weights are precision weights, not counts.
+- **Missing data:** a day with any missing input for a factor is dropped as a referent. A case whose own day is
+  missing drops its stratum. Missing is never "not exposed".
 
-- One rule per factor. Each rule returns one multiplier ≥ 1.0 (its highest tier that fires) or 1.0.
-- CM_raw = product over rules, capped at **CM_MAX = 3.0**.
-- Rules only raise risk (no multiplier below 1). The monthly RR already averages the month's weather,
-  so a fair day is the baseline, not "safer than usual". This keeps the UI rule that nothing reads as
-  "safe" (Q4 asks whether to allow < 1).
-- Missing is never zero: a rule whose inputs are NULL contributes 1.0 and is recorded as `missing`.
-  A cell with no forecast row at all gets CM = 1 with `cm_source = 'no_forecast'`, shown as
-  "seasonal baseline only (forecast unavailable)".
-- Every threshold and multiplier is a **placeholder until C3** (see "Evidence" below) unless a cited
-  guideline fixes the threshold itself; the multiplier sizes are never from a source yet.
+Code: `app/ml/conditions_model.py` (pure: factor definitions, strata, the fit, gates, validation) and
+`app/ml/conditions_store.py` (reads the dataset as `trainer`, writes versioned factors, `activate`).
 
-### Inputs (Open-Meteo Forecast API, daily, local day of the cell's IANA zone)
+### 1.2 Factors as anomalies against the cell's own climatology
 
-| Variable | Use |
-|---|---|
-| `temperature_2m_max`, `temperature_2m_min` | heat, cold, freeze-thaw, warm ice |
-| `precipitation_sum`, `rain_sum`, `snowfall_sum` | wet rock, new snow |
-| `wind_speed_10m_max`, `wind_gusts_10m_max` (m/s) | wind, cold-with-wind |
-| `weather_code` (WMO 4677: 95 thunderstorm, 96/99 with hail) | thunderstorm |
-| `precipitation_probability_max` | weights precipitation and thunderstorm rules by likelihood |
+There are no tuned thresholds. Each factor is an ETCCDI-style percentile index against the cell's own
+day-of-year climatology (`cell_climatology`, from ERA5), or a physical state:
 
-Nine variables, so one request location-day block costs one Open-Meteo call (see cost). The first six
-are the existing `cell_daily_conditions` columns (same units, same validator). `rain_sum`,
-`weather_code` and `precipitation_probability_max` have no column there; they go to a small rolling
-side table (`forecast_cell_extras`) rather than an `ALTER` of a table that will hold tens of millions
-of ERA5 rows (0007's design note). `past_days=1` adds yesterday (stored as `stopgap`, the existing
-precedence keeps any ERA5 day), which the wet-rock and new-snow rules need as a 48-hour lag.
+| Factor | Groups | Definition | Tier |
+|---|---|---|---|
+| `wet_rock` | rock | precip ≥ max(1 mm, cell doy p90) and tmax > 0 °C at the route | owner candidate |
+| `wet_sandstone` | rock, sandstone | a wet day (≥ 1 mm, ETCCDI) on D−1 or D | owner candidate (dormant: lithology unfilled) |
+| `snow_on_rock` | rock | measurable snowfall (≥ 1 cm) on D−1 or D | owner candidate |
+| `freeze_thaw` | mountain | tmin < 0 < tmax at the route | owner candidate |
+| `warm_ice` | ice, mixed | tmax ≥ cell doy p90 (TX90p) and > 0 °C at the route | owner candidate |
+| `heat` | rock, alpine | tmax ≥ doy p90 (TX90p) | evidence only |
+| `cold` | all | tmin ≤ doy p10 (TN10p) | evidence only |
+| `wind` | all | max gust ≥ doy p90 | evidence only |
+| `new_snow` | mountain | measurable snowfall on D−1 or D | evidence only |
+| `thunderstorm`, `nws_alert`, `avalanche_danger` | — | — | not estimable yet: no history stored (lightning/weather-code history, NWS alert history, avalanche ratings) |
 
-Forecasts are for the 0.1° cell at the model grid's elevation, not the route's. Alpine summits run
-colder and windier than the cell; the alpine thresholds below are set lower to allow for that, and an
-elevation lapse correction is Q8.
+The 1 mm wet day and 1 cm measurable snow are the published ETCCDI and WMO definitions. The p90 and p10
+cuts are the ETCCDI index levels. Sensitivity at p75 and p95 is reported in the model card and does not
+pick the level.
 
-### The rules
+**Lapse rate (Q8).** Before a 0 °C test, cell temperatures are moved to the route's elevation at
+6.5 °C/km (`LAPSE_C_PER_M`), from `route_static_features.elevation_m` minus the cell elevation. Training
+uses `cell_climate_normals.ref_elevation_m`, and the nightly run uses the forecast response's `elevation`,
+stored in `forecast_cell_extras`. Percentile anomalies are unaffected, because both sides shift alike. With
+either elevation unknown, the cell value is used. The Open-Meteo response already downscales to the
+requested point's DEM elevation. That is from the API docs as remembered, **to verify** before C3.
 
-Group names are the six scorable type groups: `sport`, `trad`, `rock` (toprope/aid), `alpine`, `ice`, `mixed`.
-"Rock groups" means sport, trad and rock.
+### 1.3 Adoption gates
 
-| # | Rule id | Groups | Fires when (local day D) | Multiplier | Threshold source |
-|---|---|---|---|---|---|
-| R1 | `thunderstorm` | all | `weather_code` ∈ {95, 96, 99} | rock 1.5, alpine/ice/mixed 1.8 | WMO 4677 codes (Open-Meteo docs); NWS lightning safety guidance (no safe place outdoors in a thunderstorm). |
-| R2 | `wet_rock` | rock groups | `rain_sum` D ≥ 2 mm → tier 1; ≥ 10 mm → tier 2 | 1.2 / 1.4 | Friction loss on wet rock; widely published climbing-area guidance. Thresholds are placeholders. |
-| R2b | `wet_sandstone` | rock groups on sandstone | `rain_sum` over D−1..D ≥ 5 mm and lithology = sandstone | 1.3 (multiplies R2) | Desert sandstone areas ask climbers to wait 24–48 h after rain (land-manager guidance; exact source to verify). **Dormant**: `lithology` is not filled yet (Macrostrat step not built). |
-| R3 | `new_snow` | alpine, ice, mixed | `snowfall_sum` over D−1..D ≥ 15 cm → tier 1; ≥ 30 cm → tier 2 | 1.3 / 1.6 | ~30 cm of new snow in 24 h is the classic avalanche-danger indicator in avalanche-education material (e.g. McClung & Schaerer, *The Avalanche Handbook*; to verify the edition and page). |
-| R3b | `snow_on_rock` | rock groups | `snowfall_sum` D ≥ 2 cm | 1.2 | Placeholder. |
-| R4 | `freeze_thaw` | alpine, ice, mixed | `tmin` < 0 °C < `tmax` | 1.15 | Freeze-thaw cycling and rock/ice fall (frost-weathering literature); placeholder size. |
-| R5 | `warm_ice` | ice, mixed | `tmax` ≥ 5 °C | 1.4 | Ice softens and detaches above freezing; placeholder threshold. |
-| R6 | `heat` | rock groups: `tmax` ≥ 32 °C; alpine: `tmax` ≥ 25 °C at the cell | 1.1 / 1.2 | NWS heat guidance (≥ 90 °F "extreme caution" band) for rock; heatwave-driven rockfall on permafrost faces (Ravanel, Magnin & Deline 2017, *Sci. Total Environ.*, Mont Blanc 2003/2015; to verify) for alpine. |
-| R7 | `cold` | all | `tmax` ≤ −15 °C, or `tmin` ≤ −20 °C with gusts ≥ 10 m/s | 1.2 | NWS wind-chill chart: frostbite in ≤ 30 min around −15 °F (−26 °C) wind chill. Placeholder thresholds at cell level. |
-| R8 | `wind` | all | gust ≥ 15 m/s → tier 1; ≥ 20 m/s → tier 2 | rock 1.1/1.25, alpine/ice/mixed 1.15/1.5 | Beaufort scale (gale, force 8, from 17.2 m/s sustained). Placeholder tiers. |
-| R9 | `nws_alert` | all (by alert type) | Active NWS alert in `nws_alert_codes` for the cell-day: Winter Storm/Blizzard Warning, Red Flag Warning, Extreme Heat Warning, Flash Flood Warning, Avalanche Warning | 1.3–1.8 by type | NWS alerts (api.weather.gov, public domain). **Dormant**: no NWS client yet; the column exists (0007). |
-| R10 | `avalanche_danger` | alpine, ice, mixed | avalanche.org forecast-zone danger ≥ 3 (Considerable) → 1.3; ≥ 4 (High) → 1.8 | 1.3 / 1.8 | North American Public Avalanche Danger Scale. **Dormant**: needs an avalanche.org client and a terms check (Q7). |
+A factor's multiplier is its fitted relative risk exp(β), capped at 3.0 (Q11). It is adopted only if all of
+these hold:
 
-Precipitation and thunderstorm likelihood: when `precipitation_probability_max` (p) is present, R1,
-R2, R2b, R3 and R3b use the expected multiplier `1 + p·(m − 1)` instead of `m`. A 30 % chance of
-thunderstorms then moves a rock route by ×1.15, not ×1.5. When p is NULL the full `m` applies.
+1. RR > 1 (Q4: rules only raise risk; a protective estimate is reported, never used).
+2. Holm-adjusted p < 0.05 across every (factor, family) tested. Equivalently, the family-wise-adjusted
+   interval excludes 1. The unadjusted 95% CI lower bound must also be > 1.
+3. **N ≥ 100 exposed accident days** (`MIN_EXPOSED_CASES`). This is the Phase 3 spec's existing v2.3 gate. With
+   ~1,500 cases and 1:~12 referents, SE(log RR) ≈ 0.10 at 100 exposed cases. Under Holm with ~18 tests,
+   80% power needs log RR ≈ (2.99 + 0.84) × 0.10 ≈ 0.39, i.e. RR ≈ 1.5. Fewer exposed cases cannot separate
+   a moderate effect from noise. This is an approximate power calculation, recomputed on the real data in the
+   model card.
+4. The direction holds when likely-dated cases are excluded.
+5. The adopted set improves held-out conditional log-likelihood on the latest 20% of case years. That is
+   refit on the earlier years, scored on the later ones. The held-out mean probability given to the true
+   accident day is reported against the null 1/stratum-size, as the calibration check. If the set does not
+   beat the null, nothing is adopted.
 
-### Evidence: what replaces the placeholders, and when
+With nothing adopted, CM = 1 everywhere and the daily score equals the monthly percentile.
 
-- **C3 (paid ERA5 window)** fills incident-day weather for day-precise accidents from 1990. Then each
-  rule's factor gets a case-crossover estimate on our own data (the v2.3 design in the Phase 3 spec:
-  controls at the same location and weekday, same month, other years): an odds ratio per rule and
-  type group, with a rule's multiplier set to its estimate where it has ≥ 100 exposed cases (the spec's
-  v2.3 gate), and kept at the placeholder (or dropped, Q2) where it has fewer.
-- Until then the multipliers are **judgement placeholders**, stated as such in the model card and the
-  "how scores work" page. `RULES_VERSION` changes whenever any number changes, and is stored on every run.
+### 1.4 Stored and served
 
-## 2. Confidence by lead time ("higher confidence on sooner days")
+`fit` writes `model.condition_models` (version, data hash, case counts, likely weight, alpha, N, definitions,
+validation) and one `model.condition_factors` row per (factor, family): β, SE, RR, CI, p, Holm p, the
+exact-only β, n strata, n exposed cases, adopted, multiplier and the reason. A fit is a `candidate`. It is
+used only after `activate` (owner-present step, one active version, partial unique index). The nightly job
+reads only adopted factors of the active version. Database CHECKs refuse an adopted factor without RR > 1
+and CI lower bound > 1, or with a multiplier outside (1, 3].
 
-Two parts, both computed in the nightly run, so the API only reads them.
+### 1.5 Avalanche danger (Q7): terms check, 2026-12-22
 
-1. **Shrink the weather signal with lead time.** The effective multiplier is
-   `CM_eff = CM_raw ^ w(lead)`, with skill weights
+- `https://api.avalanche.org/` answers only "Please contact avalanche.org / American Avalanche Association
+  for permission".
+- avalanche.org's terms page returns a Cloudflare block to automated clients, so it could not be read.
+- So there is **no permission to use the API**, and no client is built. The owner can email the American
+  Avalanche Association (A3) for permission, ideally with historical danger ratings, without which the factor
+  cannot be estimated either.
+- When it lands, `EXCLUSIVE` in `conditions_model.py` already makes avalanche danger take precedence over
+  `new_snow` and `snow_on_rock`, so one snowfall never counts twice.
 
-   | lead day | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
-   |---|---|---|---|---|---|---|---|
-   | w | 1.00 | 0.95 | 0.90 | 0.80 | 0.70 | 0.60 | 0.50 |
+### 1.6 What runs now vs after C3
 
-   Far days lean toward the monthly baseline because the forecast knows less about them. The weights
-   are placeholders; they get replaced by measured forecast skill (forecast-vs-ERA5 hit rate per rule by
-   lead day, from the Previous Model Runs API in a Professional window, or by archiving our own nightly
-   forecasts for a season and scoring them against ERA5).
-2. **Widen the range with lead time.** The band on log CM is `±s(lead)`, `s = 0.05 + 0.05·lead`
-   (D0 ±5 %, D6 ±35 %), giving `CM_lo = CM_eff·e^(−s)` floored at 1.0 and `CM_hi = CM_eff·e^(s)` capped at
-   CM_MAX. The day's score range is then `[rank(rr_q05 × CM_lo), rank(rr_q95 × CM_hi)]` against the same
-   reference as the score, so it always brackets the score and widens with lead day.
-3. **A per-day label**, `forecast_confidence`: D0–D1 `high`, D2–D3 `medium`, D4–D6 `low`. The served
-   `confidence` is the lower of this and the monthly model's `conf_level` (Q5 offers showing both).
+- **Now:** all code and the synthetic-world tests. Those tests recover a known RR inside its CI, adopt nothing
+  on null data, never adopt a protective factor, block at under 100 exposed cases, cap at 3, and check the
+  likely-date sensitivity. Also the nightly fetch, ranking (CM = 1) and weekly compression.
+- **After C3** (ERA5 rows for incident and route series, plus `cell_climatology`): `fit` on real data, then the
+  model card (estimates, CIs, power, p75/p95 sensitivity, held-out check), owner review, and `activate`.
+  Before C3, `fit` reports "no usable strata" and writes nothing.
+- **Needs a column first:** the likely-date tag. Until the accidents table carries it, `fit --likely-ids FILE`
+  takes the ids.
 
-The ensemble API (true forecast spread) needs Professional, so a spread-based band is not used outside a
-Professional month.
+## 2. Confidence by lead time (Q5)
+
+No guessed skill curve is used:
+
+- **Day 0:** the forecast is taken as the day. CM and its range come from the fired factors' fitted
+  multipliers and 95% CIs only.
+- **Days 1–6:** an adopted factor the forecast does not show may still happen. Its CI upper bound joins
+  `cm_hi`, so the score range widens on later days without inventing a number. That allowance drops for a
+  factor once its **measured** miss rate at that lead day is under 1%. The miss rate is how often the forecast
+  said "no" and ERA5 later said "yes".
+- **Measuring forecast skill:** archive the nightly forecast's factor indicators per cell and lead day, and
+  score them against ERA5 after C3's annual window. Alternatively, buy the Previous Model Runs API inside a
+  Professional month. Until then, `miss_rate` returns unknown and the allowance stays.
+- **Confidence word:** `forecast_confidence` is an ordinal label (D0–1 high, D2–3 medium, D4–6 low). It is not
+  a number in the score; the range carries the numbers.
+- **Proposal: second confidence score.** An optional 0–1 "data confidence" combining:
+  - the monthly model's evidence (n_eff geo and similar),
+  - the fired factors' evidence (exposed cases, CI width),
+  - the lead day's measured skill.
+
+  It is defined as a product of normalized terms and shown beside the existing confidence. Proposal only, not
+  built: its weights would themselves need evidence (calibration against held-out accidents).
 
 ## 3. Ranking
 
 For each score date D and type group g, over every route of g whose month(D) row is sufficient:
-`risk = rr_mean × CM_eff`, and `percentile` is the weighted mid-rank (`app.ml.posterior.percentile_in`,
+`risk = rr_mean × CM`, and `percentile` is the weighted mid-rank (`app.ml.posterior.percentile_in`,
 weight 1 per route) of `risk` among those routes. `pct_q05`/`pct_q95` rank `rr_q05 × CM_lo` and
 `rr_q95 × CM_hi` against the same reference. With CM ≡ 1 this reproduces the monthly percentiles (the
 monthly rank is route-weighted the same way; a test pins it), so flipping the rules flag on changes
@@ -131,53 +181,66 @@ with no monthly row stays unavailable.
 
 ## 4. Storage
 
-Schema `model`, migration `0018_route_daily_scores` (after 0014-0017 in the main session's
-numbering, expected `down_revision` `0017_map_hidden_routes`; applied in an owner session with
-`MIGRATOR_DATABASE_URL`, like every migration).
+Migration `0018_route_daily_scores`. The main session fixed the numbering: 0014 (#53) → 0015 story death
+tags → 0016 trigram indexes → 0017 map hidden routes → 0018 this. Its `down_revision` is 0013 until those
+merge, then `0017_map_hidden_routes`. It is applied in an owner session with `MIGRATOR_DATABASE_URL`.
 
-- `model.daily_runs`: one row per nightly run. `run_id` (identity), `run_date` (score day 0),
-  `model_version` (FK registry), `rules_version`, `cm_enabled`, `status` (`running | published | failed | superseded`),
-  `started_at`, `finished_at`, `cells_total`, `cells_ok`, `cells_failed`, `rows_written`, `units_spent`, `note`.
-  A partial unique index allows one `published` run per `(model_version, run_date)`.
-- `model.route_daily_scores`: `PK(run_id, score_date, route_id)`, `lead_day`, `cm`, `cm_lo`, `cm_hi`,
-  `cm_source` (`rules | disabled | no_forecast`), `rule_mask` (bit per fired rule, smallint), `percentile`,
-  `pct_q05`, `pct_q95` (real; display rounds to 0.1). RR, type group and `conf_level` are not copied: they
-  are read from the run's `model_version` row in `route_scores` at serve time.
-- `public.forecast_cell_extras`: `PK(grid_bucket, tz, date)`, `rain_mm`, `weather_code`, `precip_prob_max`,
-  `run_id`, `fetched_at`. Rolling: rows older than 14 days are deleted by the nightly job.
+- `model.daily_runs`: one row per nightly run. Columns:
+  - `run_id`, `run_date`, `model_version`
+  - `rules_version` (the active conditions model's version, or `none`)
+  - `cm_enabled`, `status` (`running | published | failed | superseded`)
+  - `tier` (`free | paid`), `units_spent`, counts, `note`
 
-**Sizing.** Scorable routes are bounded by the catalog (~168K MP routes, spec:161; fewer are scorable).
-One run writes ≤ 7 × 168K ≈ 1.2M rows at ~70 B plus ~35 B of PK index ≈ 125 MB. Retention: the two
-newest published runs whole (current and fallback) plus the lead-0 rows of older runs for
-`DAILY_ARCHIVE_DAYS` (default 14; Q6) as the as-of record the spec asks for (`:47`). Steady state ≈
-2 × 1.2M + 14 × 168K ≈ 4.7M rows ≈ 0.5 GB on Neon. `forecast_cell_extras` is ~4.6K cells × 22 days ≈ 100K rows.
+  There is one `published` run per (model version, date).
+- `model.route_daily_scores`: `PK(run_id, score_date, route_id)` plus:
+  - `lead_day`, `cm`, `cm_lo`, `cm_hi`
+  - `cm_source` (`rules | disabled | no_forecast | no_model`)
+  - `rule_mask` (bit per fired factor)
+  - `percentile`, `pct_q05`, `pct_q95`
+
+  RR and confidence stay in `route_scores`.
+- `model.route_weekly_scores` (Q6): `PK(week_start, route_id, model_version)`. Each row is a Monday
+  `week_start`, `n_days`, and the week's mean percentile and range, mean and max CM, and OR'd factor mask,
+  computed from the lead-0 (as-of) rows.
+  - Each night compresses the two finished weeks before it. That is idempotent, and a failed Monday is
+    covered on Tuesday.
+  - Kept for years (no prune). The migration's downgrade refuses while rows exist.
+  - ~168K routes × 52 weeks ≈ 8.7M rows/year at ~60 B + index ≈ 0.8 GB/year, so 5 years ≈ 4 GB. Rows are
+    written only for sufficient routes, so this is an upper bound.
+- `model.condition_models`, `model.condition_factors`: §1.4.
+- `public.forecast_cell_extras`: rain, weather code, precipitation probability and the forecast grid elevation
+  per cell-day. Rolling 14 days.
+
+**Daily retention.** The two newest published runs are kept whole. Older runs keep lead-0 rows for
+`DAILY_ARCHIVE_DAYS` (14, for debugging and for the weekly compression). After that only the weekly row
+remains. Steady state ≈ 4.7M daily rows ≈ 0.5 GB.
 
 ## 5. The nightly job
 
-Celery beat `daily-scores` at **10:30 UTC** (every US zone, Hawaii included, is already on the same
-calendar date, so D0 is one date for all cells; GFS/ECMWF 00Z runs are out by then). It runs on the
-existing worker. Steps, each idempotent:
+Celery beat `daily-scores` at **10:30 UTC**. Every US zone is on the same date by then, and the 00Z runs are
+out. It runs on the worker as `scorer` (`SCORER_DATABASE_URL`). The steps:
 
-1. Skip (WARNING, no ping) unless `DAILY_SCORES_ENABLED` and `SCORER_DATABASE_URL` are set.
-2. Postgres advisory lock (a second beat or a redelivered task exits at once).
-3. Read the active version; none → fail ping, no run.
-4. Insert `daily_runs` row `running`.
-5. Cells: distinct `(grid_bucket, tz)` of `route_static_features` × `feature_points` for scorable routes.
-6. **Budget guard**: projected units (`locations × ceil(vars/10) × ceil(days/14)`, the archive client's
-   ceiling formula) + this calendar month's `units_spent` must stay under `DAILY_FORECAST_MONTHLY_UNIT_CAP`
-   (default 900,000, under Standard's 1M), and the night under `DAILY_FORECAST_NIGHT_UNIT_CAP`
-   (default 30,000). Over → fail, nothing fetched.
-7. Fetch: async `httpx`, one timezone per request, `FORECAST_BATCH = 50` locations per request,
-   ≤ 4 requests in flight, a token bucket of `DAILY_FORECAST_UNITS_PER_MINUTE` (default 400, under the free
-   tier's 600/min), 429/5xx retried with back-off. Never logs the API key (same redaction as the archive client).
-8. Write `cell_daily_conditions` (forecast/stopgap rows through the existing validated `day_rows` +
-   `upsert_rows`, so ERA5 precedence holds) and `forecast_cell_extras`, one transaction per batch.
-9. Score: read routes with their cell, month rows and lithology; compute CM per (route, day) with the
-   rules module (or CM = 1 if `DAILY_CM_RULES_ENABLED` is off); rank; insert under the run id.
-10. Publish: if ≥ 80 % of cells fetched (`MIN_CELL_SHARE`; with rules off the share does not matter, CM is 1
-    anyway), mark the run `published` and an earlier published run of the same date `superseded` in one
-    transaction; else `failed`.
-11. Prune (retention above) and ping `HEALTHCHECKS_DAILY_URL` (`/fail` on failure).
+1. Skip unless `DAILY_SCORES_ENABLED` and the scorer URL are set.
+2. Take an advisory lock, and mark stale `running` runs failed.
+3. Read the active RR version (none → fail) and the active conditions model. None active → CM = 1 with
+   `cm_source = 'no_model'`.
+4. Find the cells of the scored routes.
+5. **Choose the tier (Q9).** The free host while tonight's units fit its day and month caps:
+   - Those caps are 9,000 and 270,000, which is 10% under the published 10,000/day and 300,000/month, because
+     the API's live forecast calls share them.
+   - Else the paid key while the paid monthly cap (900,000) fits. Else fail before any request.
+   - `OPEN_METEO_FORECAST_TIER` = `free_then_paid` (default), `free` or `paid`.
+6. Fetch yesterday plus 7 days per cell:
+   - async, one timezone per request, 50 cells per request, ≤ 4 in flight;
+   - a units-per-minute token bucket (400, under the free 600/min);
+   - retries on 429/5xx; the key is never logged.
+7. Write `cell_daily_conditions` through the existing validator and upsert, so ERA5 precedence holds, and
+   write `forecast_cell_extras`.
+8. Score each route-day. Compute the factor indicators against the cell's climatology with the lapse rate,
+   then CM, `cm_lo` and `cm_hi` from the adopted factors (§1, §2). Then rank (§3).
+9. Publish if at least 80% of cells were fetched, or if CM is 1 anyway (rules off, or nothing adopted).
+   Supersede an earlier run of the same date.
+10. Compress finished weeks (§4), prune, and ping healthchecks.
 
 ### Failure modes
 
@@ -185,8 +248,9 @@ existing worker. Steps, each idempotent:
 |---|---|
 | Some cells fail to fetch | Those routes get CM = 1, `cm_source = 'no_forecast'`; the API labels the day "seasonal baseline only". |
 | Most cells fail (< 80 % ok) | Run `failed`, not published. The API keeps serving the last published run for the dates it covers (its D1 is today's D0), and the monthly score with `score_basis = 'monthly'` beyond that. Healthcheck `/fail`. |
-| Budget would be exceeded | Run `failed` before any request; monthly fallback as above. |
-| No active model | No run; `/fail`. |
+| Free caps full and no paid key, or paid cap full | Run `failed` before any request; monthly fallback as above. |
+| No active RR model | No run; `/fail`. |
+| No active conditions model, or nothing adopted | CM = 1, `cm_source = 'no_model'` or rules with no factor; published. |
 | Open-Meteo returns a bad body | The validator quarantines the row (existing `ValidationReport`); the cell counts as failed. |
 | Beat fires twice / task redelivered | Advisory lock; the second exits. A rerun the same day publishes a new run that supersedes the first. |
 | Worker dies mid-run | Run stays `running`; next night marks stale `running` runs `failed` and prunes their rows. |
@@ -196,7 +260,7 @@ existing worker. Steps, each idempotent:
 - `model_scores.get_day_score(s)(db, route_id(s), date)`: one statement joins the newest `published`
   run of the active version, its `route_daily_scores` row for the date, and the `route_scores` row for the
   date's month. If the daily row exists, percentile and range come from it, `score_basis = 'daily'`, and
-  `lead_day`, `forecast_confidence`, `cm` and the fired rule ids are added. If not, the monthly row is
+  `lead_day`, `forecast_confidence`, `cm` and the fired factor ids (`conditions`) are added. If not, the monthly row is
   served with `score_basis = 'monthly'` (the explicit fallback, never a guess). Insufficient and
   unavailable are unchanged.
 - `/mp-routes/map-with-safety`, `/map-with-safety/compact` (#62), `/mp-routes/{id}/safety`, `/risk-breakdown`:
@@ -207,59 +271,41 @@ existing worker. Steps, each idempotent:
   The weather part of that endpoint still calls Open-Meteo live (`weather_service`); moving it onto
   `cell_daily_conditions` is a follow-up kept out of this branch because the perf branches edit that
   endpoint.
+- Q10: every response carries `score_basis` (`daily | monthly`) and `score_basis_note`, a plain sentence ("Monthly average for this route type and month; no daily forecast score covers this date."). The compact map marker carries `score_basis` too.
 - Cache key: `safety:v2:{model_version}:{run_id or m}:{route_id}:{date}`. A new published run or a
   promotion misses the cache by construction.
 - The frontend date picker is limited to D0..D6 of the published run (frontend work, separate branch).
 
 ## 7. Cost (Open-Meteo)
 
-Read 2026-12-21 from open-meteo.com/en/pricing and /en/terms (the price figures themselves sit in a
-Stripe widget the static page does not show; the dollar amounts below were read by the repo on
-2026-09-28, `docs/superpowers/plans/2026-09-28-phase2a-conditions-refresh.md:19`. Re-check before buying):
+Read 2026-12-21 from open-meteo.com/en/pricing and /en/terms:
 
 - Free: non-commercial only, 600/min, 5,000/h, 10,000/day, 300,000/month. The terms list "private or
   non-profit websites or apps that do not have subscriptions or advertising" as non-commercial.
-- Standard: 1M calls/month, commercial licence, forecast APIs, no archive/ensemble ($29/month, 2026-09-28).
-- Professional: 5M calls/month, adds archive/ensemble/previous runs ($99/month, 2026-09-28).
-- One call = one location for ≤ 10 variables and ≤ 14 days; more is counted fractionally.
+- Standard: 1M calls/month. Professional: 5M. The dollar figures sit in a Stripe widget the static page does
+  not show; the repo read $29 and $99 on 2026-09-28. Re-check before buying.
 
-This job: 9 variables, 8 days (7 ahead + yesterday) → 1 call per cell. Route series today: ~4,100–4,600
-cells (normals buckets 4,107, runbook C3-9) → **~4.6K calls/night, ~140K/month**. At the spec's upper
-estimate of 15K cells: 15K/night, 450K/month. Either fits Standard; the low end also fits the free tier's
-daily and monthly caps, the high end does not (10K/day). During the January Professional window the same
-key carries both; the window's 4.5M stop leaves 500K, enough for one month of this job.
+This job costs 1 call per cell (9 variables, 8 days). That is ~4,100–4,600 cells, so ~4.6K/night and
+~140K/month: inside the free caps (Q9: free first). At the spec's 15K-cell upper estimate the free day cap no
+longer fits and the paid fallback takes over.
 
-## 8. What is built on the branch vs. waiting
+## 8. Built vs waiting
 
-Built (flags off by default): migration 0018, the async forecast fetch with budget guard and rate limit,
-the rules module holding the proposal above (CM = 1 unless `DAILY_CM_RULES_ENABLED`), the ranking and
-writer, the Celery task and beat entry, the API reading day rows with monthly fallback, tests.
-Waiting: owner sign-off on rules and questions below; the scorer role SQL (draft in
-`backend/db/roles/grants_daily_scores.sql`, not wired into the verify scripts until Q1 is ruled);
-NWS-alert and avalanche clients; the frontend date-picker limit and day labels; moving the forecast
-endpoint's weather onto stored rows.
+**Built on the branch:**
+- migration 0018;
+- the estimator, store and CLI;
+- the nightly fetch with tier fallback;
+- factor-based CM with the lapse rate;
+- ranking, weekly compression and API labels;
+- the `scorer` role (`create_role_scorer.sql`, `grants_daily_scores.sql`, `verify_roles_daily.sql`) and the
+  `grants_phase3.sql`/verify updates for the new model tables and trainer's fit inputs;
+- tests.
 
-## Owner questions (for the decision sheet)
-
-1. **Who writes nightly rows?** The worker runs as `app` (read-only by design, DP2 rejected granting it writes).
-   a) New `scorer` role, credential only on the worker, write on the three daily tables and forecast
-   rows of `cell_daily_conditions` (**rec**); b) grant `app` writes; c) run the job as a Railway cron
-   with the `ingest` credential like `catalog-cycle`.
-2. **Rules with fewer than 100 exposed cases after C3:** a) keep the placeholder, labelled (**rec**);
-   b) drop the rule until evidence exists.
-3. **Turn rules on before C3?** a) Ship with rules on and "provisional" labels (**rec**, the relaunch waits on daily scores);
-   b) ship daily rows with CM = 1 until C3 estimates exist; c) hold the relaunch for C3.
-4. **Benign days below 1?** a) No, rules only raise (**rec**); b) allow a small discount (e.g. 0.9) on calm, dry, mild days.
-5. **How to show sooner-is-surer:** a) score range widens by day plus a "forecast confidence" word
-   (**rec**); b) range only; c) fade the colour on far days too.
-6. **Archive of past daily scores:** a) 14 days (**rec**); b) 30 days; c) 400 days as the spec planned (~5 GB).
-7. **Avalanche danger (R10):** a) add an avalanche.org client after a terms check (**rec**); b) skip;
-   rely on new-snow (R3).
-8. **Elevation correction for alpine temperatures:** a) not now, lower alpine thresholds instead (**rec**);
-   b) apply a 6.5 °C/km lapse rate from cell to route elevation.
-9. **Open-Meteo plan for the nightly:** a) Standard, ~$29/month (**rec** if the site's use is treated as
-   commercial or the cell count may exceed 10K); b) the free tier under its non-commercial terms (fits
-   today's ~4.6K cells/night, no uptime promise).
-10. **Dates outside the 7 days via the API:** a) serve the monthly score labelled `monthly` (**rec**; the
-    seasonal views need it); b) refuse with 422.
-11. **Multiplier cap:** a) CM_MAX = 3.0 (**rec**); b) 2.0; c) none.
+**Waiting:**
+- C3 data, then `fit`, the model card, owner review and `activate`;
+- the likely-date tag column;
+- forecast-skill measurement;
+- A3 permission for avalanche data;
+- an NWS alerts client and history;
+- the frontend: date-picker limit, monthly label, day labels;
+- moving `/forecast`'s live weather onto stored rows.

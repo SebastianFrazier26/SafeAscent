@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.ml.bundle import ModelBundle
 from app.ml.daily import forecast_confidence
-from app.ml.rules import fired
+from app.ml.conditions_model import fired
 from app.ml.registry import load_bundle
 from app.services.risk_bands import INSUFFICIENT_DATA_COLOR, DataStatus, SafetyColorCode, color_code_for
 from app.utils.cache import SAFETY_SCORE_TTL, build_day_score_key, build_stored_score_key, cache_get, cache_set
@@ -340,6 +340,7 @@ def score_fields(s: StoredScore) -> dict[str, Any]:
         "per_10k_logged_ascents": _sig_interval(s.per10k_mean, s.per10k_q05, s.per10k_q95) if ok else None,
         "per_10k_reason": s.per10k_reason if ok else None,
         "score_basis": s.score_basis,
+        "score_basis_note": MONTHLY_NOTE if s.score_basis == "monthly" else DAILY_NOTE,
     }
     if ok and s.score_basis == "daily" and s.lead_day is not None:
         fc = forecast_confidence(s.lead_day)
@@ -352,6 +353,9 @@ def score_fields(s: StoredScore) -> dict[str, Any]:
 
 
 _CONF_RANK = {"low": 0, "medium": 1, "high": 2}
+# Owner Q10: a date without a daily score shows the month's score, and says so in words, not only a code.
+MONTHLY_NOTE = "Monthly average for this route type and month; no daily forecast score covers this date."
+DAILY_NOTE = "Daily score: the monthly baseline adjusted by weather factors fitted to past accidents."
 
 
 def risk_only(s: StoredScore | None) -> Mapping[str, Any]:

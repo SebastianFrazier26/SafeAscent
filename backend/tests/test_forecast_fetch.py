@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from app.pipelines.forecast import (EXTRA_VARS, FORECAST_VARS, BudgetExceeded, ForecastClient, ForecastError,
-                                    UnitBucket, batches, check_budget, extra_rows, fetch_all, units_for)
+                                    UnitBucket, batches, choose_tier, extra_rows, fetch_all, units_for)
 from app.pipelines.open_meteo import DAILY_VARS, Location
 from app.pipelines.validate import ValidationReport
 
@@ -55,12 +55,22 @@ def test_one_call_per_cell_for_nine_vars_and_eight_days():
     assert units_for(4600) == 4600 and units_for(10, n_vars=11) == 20
 
 
-def test_budget_guard():
-    check_budget(4600, 100_000, month_cap=900_000, night_cap=30_000)
+CAPS = dict(night_cap=30_000, paid_month_cap=900_000, free_day_cap=9_000, free_month_cap=270_000)
+
+
+def test_free_tier_first_then_paid_then_refuse():
+    assert choose_tier(4600, {}, has_free=True, has_paid=True, **CAPS) == "free"
+    # Tonight would pass the free day cap: the paid key takes it.
+    assert choose_tier(4600, {"free": (5000.0, 5000.0)}, has_free=True, has_paid=True, **CAPS) == "paid"
+    # The free month is nearly spent.
+    assert choose_tier(4600, {"free": (0.0, 268_000.0)}, has_free=True, has_paid=True, **CAPS) == "paid"
+    assert choose_tier(4600, {}, has_free=False, has_paid=True, **CAPS) == "paid"
+    with pytest.raises(BudgetExceeded, match="no paid key"):
+        choose_tier(4600, {"free": (0.0, 268_000.0)}, has_free=True, has_paid=False, **CAPS)
     with pytest.raises(BudgetExceeded):
-        check_budget(31_000, 0, month_cap=900_000, night_cap=30_000)
+        choose_tier(4600, {"paid": (0.0, 899_000.0)}, has_free=False, has_paid=True, **CAPS)
     with pytest.raises(BudgetExceeded):
-        check_budget(4600, 896_000, month_cap=900_000, night_cap=30_000)
+        choose_tier(31_000, {}, has_free=True, has_paid=True, **CAPS)
 
 
 def test_no_key_refuses_unless_public_allowed():
