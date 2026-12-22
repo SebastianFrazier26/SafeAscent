@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Runbook: unattended production session order - 2026-12-22
+
+- `docs/runbooks/2026-12-22-unattended-prod-session.md`: owner ruling 2026-12-22 (the session may run without the owner: snapshot `pre-d3` first, rehearsed steps only, stop at the first count that differs). Orders the rehearsed blocks (merges, states; then r3-v8, added routes, links, 0014, 0015; then C3) with the `chain-rehearsal` counts, the PRs each needs, the restore path, and what is held: r3-v8's 137 restored links conflict with the 2026-12-22 "no links for left-out rows" ruling, and C3 waits on its start date, plan check and paid branch slice.
+
 ### API: location breadcrumb in one query - 2026-12-21
 
 - `get_location_breadcrumb` (route detail) reads the whole `parent_id` chain with one recursive CTE instead of one query per level (up to 15). Same output: most general first, stopped at a state, at most 15 levels. A `parent_id` cycle is now walked once instead of repeating names up to the cap.
