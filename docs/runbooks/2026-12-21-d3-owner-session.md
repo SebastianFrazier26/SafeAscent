@@ -170,7 +170,10 @@ stays 2864.
 deaths only, before 9c's story tags).
 
 **9c. Story death tags (#70).** When #70 is merged: its runbook's 0015 blocks (`MIG upgrade 0015_story_death_tags`,
-grants, `mf-tags-import`). Its expected counts are #70's.
+grants, `mf-tags-import`). Rehearsed on `chain-rehearsal` at this position (2026-12-22, after block 9b): P3b check
+`12|4|3`, `MIG current` `0015_story_death_tags`, `ALL PHASE 2 ROLE CHECKS PASSED`, `mf-tags-import` dry run and apply
+`rows 97, tag 48, no 49, inserted 48, multi_fatal_before 8, multi_fatal_after 52`; `accidents_clean` 2864, 52
+`multi_fatal`. Acceptance checks after it: 27 passed, the same 2 known failures.
 
 **10. Acceptance (read-only).** `VERIFY tests/verify/test_phase2a_repair.py tests/verify/test_mp_catalog.py -q`:
 on the branch 27 passed, 2 failed (`test_r3_no_trusted_rows_at_raw_fallback_points_and_no_alaska_text_below_55n`,
