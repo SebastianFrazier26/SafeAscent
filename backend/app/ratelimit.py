@@ -8,8 +8,10 @@ unreachable the limiter falls back to a per-process count (looser, never a reaso
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import math
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -32,9 +34,13 @@ class Rule:
 MAP = Rule("map", 30)
 # Typeahead: debounced to one call per 300 ms of typing, two endpoints per keystroke pause.
 SEARCH = Rule("search", 120)
+# Endpoints that call Open-Meteo (or elevation) live: a forecast alone is seven calls, so this class
+# bounds what one client can spend of the outbound quota and the threadpool.
+OUTBOUND = Rule("outbound", 30)
 DEFAULT = Rule("api", 300)
 MAP_PATHS = ("/mp-routes/map", "/mp-routes/map-with-safety", "/mp-routes/map-with-safety/compact")
 SEARCH_PATHS = ("/mp-routes", "/locations")
+OUTBOUND_PATH = re.compile(r"^/mp-routes/[^/]+/(forecast|time-of-day|historical-trends)$")
 
 
 def rule_for(path: str, api_prefix: str) -> Rule | None:
@@ -47,7 +53,33 @@ def rule_for(path: str, api_prefix: str) -> Rule | None:
         return MAP
     if sub in SEARCH_PATHS:
         return SEARCH
+    if OUTBOUND_PATH.match(sub):
+        return OUTBOUND
     return DEFAULT
+
+
+def forwarded_for(scope: Scope) -> list[str] | None:
+    """Every X-Forwarded-For entry in order, across repeated header lines (a client can send its own
+    line ahead of the proxy's; reading only one line would let it choose the address). None when
+    the header is absent."""
+    values = [v.decode("latin-1") for n, v in scope.get("headers", []) if n == b"x-forwarded-for"]
+    if not values:
+        return None
+    return [h.strip() for h in ",".join(values).split(",") if h.strip()]
+
+
+def bucket(address: str) -> str:
+    """The unit a budget is kept for: an IPv4 address, or an IPv6 /64 (one subscriber's prefix;
+    per-address IPv6 budgets are free to multiply). Anything unparseable is its own bucket."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.IPv6Network(f"{ip}/64", strict=False))
+    return str(ip)
 
 
 def client_ip(scope: Scope, trusted_hops: int) -> str:
@@ -58,11 +90,10 @@ def client_ip(scope: Scope, trusted_hops: int) -> str:
     fallback = peer[0] if peer else "unknown"
     if trusted_hops <= 0:
         return fallback
-    for name, value in scope.get("headers", []):
-        if name == b"x-forwarded-for":
-            hops = [h.strip() for h in value.decode("latin-1").split(",") if h.strip()]
-            return hops[-trusted_hops] if len(hops) >= trusted_hops else fallback
-    return fallback
+    hops = forwarded_for(scope)
+    if not hops or len(hops) < trusted_hops:
+        return fallback
+    return hops[-trusted_hops]
 
 
 class Store(Protocol):
@@ -70,18 +101,26 @@ class Store(Protocol):
 
 
 class MemoryStore:
+    # Expired keys are swept at most this often, not on every hit, so a burst of new clients costs
+    # one pass per interval rather than one per request.
+    SWEEP_SECONDS = 30.0
+
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._counts: dict[str, tuple[float, int]] = {}
         self._clock = clock
+        self._next_sweep = clock() + self.SWEEP_SECONDS
+        self.sweeps = 0
 
     async def hit(self, key: str, ttl: int) -> int:
         now = self._clock()
+        if now >= self._next_sweep:
+            self._counts = {k: v for k, v in self._counts.items() if v[0] > now}
+            self._next_sweep = now + self.SWEEP_SECONDS
+            self.sweeps += 1
         expires, n = self._counts.get(key, (now + ttl, 0))
         if expires <= now:
             expires, n = now + ttl, 0
         self._counts[key] = (expires, n + 1)
-        if len(self._counts) > 50_000:
-            self._counts = {k: v for k, v in self._counts.items() if v[0] > now}
         return n + 1
 
 
@@ -100,10 +139,12 @@ class RedisStore:
         if self._clock() < self._down_until:
             return await self._fallback.hit(key, ttl)
         try:
+            # SET NX EX then INCR (INCR keeps the TTL): works on any Redis since 2.6.12, where EXPIRE's
+            # NX flag needs 7.0 and the cache Redis's version is the host's choice.
             async with self._client.pipeline(transaction=True) as pipe:
+                pipe.set(key, 0, ex=ttl, nx=True)
                 pipe.incr(key)
-                pipe.expire(key, ttl, nx=True)
-                count, _ = await pipe.execute()
+                _, count = await pipe.execute()
             return int(count)
         except Exception as e:  # noqa: BLE001 - any Redis failure degrades to the local count
             logger.warning("rate limit store unavailable, counting per process: %s", type(e).__name__)
@@ -137,6 +178,7 @@ class RateLimitMiddleware:
         self.api_prefix = api_prefix
         self.trusted_hops = trusted_hops
         self.clock = clock
+        self._warned_forwarded = False
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if not self.enabled or scope["type"] != "http" or scope.get("method") == "OPTIONS":
@@ -146,9 +188,13 @@ class RateLimitMiddleware:
         if rule is None:
             await self.app(scope, receive, send)
             return
+        if self.trusted_hops <= 0 and not self._warned_forwarded and forwarded_for(scope) is not None:
+            self._warned_forwarded = True
+            logger.warning("X-Forwarded-For present but RATE_LIMIT_TRUSTED_PROXY_HOPS is 0: every client behind "
+                           "the proxy shares one rate-limit budget (DEPLOYMENT.md, first-deploy check)")
         now = self.clock()
         window = int(now // WINDOW_SECONDS)
-        ip = client_ip(scope, self.trusted_hops)
+        ip = bucket(client_ip(scope, self.trusted_hops))
         count = await (self.store or get_store()).hit(f"rl:{rule.name}:{ip}:{window}", WINDOW_SECONDS + 5)
         if count > rule.limit:
             retry_after = max(1, math.ceil((window + 1) * WINDOW_SECONDS - now))

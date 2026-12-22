@@ -12,7 +12,7 @@ import logging
 import calendar
 import math
 
-from app.api.v1.search import SEARCH_MAX_LENGTH, SEARCH_MAX_LIMIT, SEARCH_MIN_LENGTH, contains_pattern
+from app.api.v1.search import SEARCH_MAX_LENGTH, SEARCH_MAX_LIMIT, SEARCH_MIN_LENGTH, contains_pattern, search_term
 from app.db.session import get_db
 from app.models.mp_route import MpRoute
 from app.models.mp_location import MpLocation
@@ -294,7 +294,7 @@ async def list_mp_routes(
     """
     query = (
         select(MpRoute)
-        .where(MpRoute.name.ilike(contains_pattern(search), escape="\\"))
+        .where(MpRoute.name.ilike(contains_pattern(search_term(search)), escape="\\"))
         .order_by(MpRoute.name)
         .limit(limit)
     )

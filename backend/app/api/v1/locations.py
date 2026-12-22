@@ -9,7 +9,7 @@ from sqlalchemy import select, func
 from app.db.session import get_db
 from app.models.mp_location import MpLocation
 from app.models.mp_route import MpRoute
-from app.api.v1.search import SEARCH_MAX_LENGTH, SEARCH_MAX_LIMIT, SEARCH_MIN_LENGTH, contains_pattern
+from app.api.v1.search import SEARCH_MAX_LENGTH, SEARCH_MAX_LIMIT, SEARCH_MIN_LENGTH, contains_pattern, search_term
 from app.schemas.mp_location import MpLocationResponse, MpLocationListResponse
 
 router = APIRouter()
@@ -29,7 +29,7 @@ async def list_locations(
     query = (
         select(MpLocation, func.count(MpRoute.mp_route_id).label('route_count'))
         .outerjoin(MpRoute, MpLocation.mp_id == MpRoute.location_id)
-        .where(MpLocation.name.ilike(contains_pattern(search), escape="\\"))
+        .where(MpLocation.name.ilike(contains_pattern(search_term(search)), escape="\\"))
         .group_by(MpLocation.mp_id)
         .order_by(func.count(MpRoute.mp_route_id).desc())
         .limit(limit)
