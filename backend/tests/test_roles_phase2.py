@@ -11,6 +11,8 @@ import uuid
 from datetime import date
 from pathlib import Path
 
+import asyncpg
+import pytest
 from alembic import command
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -64,6 +66,16 @@ INSERT INTO mp_ticks (tick_id, route_id, climber_name, tick_date, created_at) VA
 INSERT INTO accidents (accident_id, source, date, latitude, longitude) VALUES
   (900000001, 'AAC', '2023-05-02', 40.0, -105.0), (900000002, 'NPS', '2010-07-01', 36.5, -118.3);
 """
+
+
+def _view_write_refused(dbname: str, url: str, sql: str, *, role: str, view: str, priv: str) -> None:
+    # From 0014 the clean views join a LATERAL subquery, so Postgres refuses any write as
+    # "not automatically updatable" before it checks privileges; the privilege itself is
+    # checked directly so a stray grant still fails the test.
+    with pytest.raises((asyncpg.exceptions.InsufficientPrivilegeError,
+                        asyncpg.exceptions.ObjectNotInPrerequisiteStateError)):
+        _as(url, sql)
+    assert _fetch_row(dbname, f"SELECT has_table_privilege('{role}', 'public.{view}', '{priv}')") == [False]
 
 
 def _run_real_jobs_as_ingest(ingest_url: str, owner_url: str, tmp_path, monkeypatch) -> None:
@@ -467,7 +479,8 @@ def test_phase2_roles_least_privilege(role_cleanup, fresh_db, tmp_path, monkeypa
     _as(analyst, clean_views)
     _as(ingest, clean_views)
     _as(ingest, "SELECT count(*) FROM accident_conditions")
-    _denied(ingest, "DELETE FROM accidents_clean WHERE false")
+    _view_write_refused(fresh_db, ingest, "DELETE FROM accidents_clean WHERE false",
+                        role="ingest", view="accidents_clean", priv="DELETE")
 
     # Plan 3 (0007): ingest writes conditions (DELETE only for the 3-year prune) and upserts the
     # series registry and normals, which it never deletes; app and analyst only read.
@@ -495,8 +508,10 @@ def test_phase2_roles_least_privilege(role_cleanup, fresh_db, tmp_path, monkeypa
         "VALUES (0, 0, '2020-01-06', '2020-01-12')")
     _denied(ingest, "DELETE FROM area_weekly_weather WHERE false")
     _denied(analyst, "BEGIN READ WRITE; DELETE FROM grid_bucket_series WHERE false; COMMIT")
-    _denied(app, "UPDATE accidents_clean SET source_url = 'x' WHERE false")
-    _denied(analyst, "BEGIN READ WRITE; DELETE FROM accidents_clean_daily WHERE false; COMMIT")
+    _view_write_refused(fresh_db, app, "UPDATE accidents_clean SET source_url = 'x' WHERE false",
+                        role="app", view="accidents_clean", priv="UPDATE")
+    _view_write_refused(fresh_db, analyst, "BEGIN READ WRITE; DELETE FROM accidents_clean_daily WHERE false; COMMIT",
+                        role="analyst", view="accidents_clean_daily", priv="DELETE")
 
     # MP catalog plan (0008): ingest upserts the catalog and the tick-source seam, never deletes;
     # app and analyst read the catalog, and app never reads the seam.
@@ -850,6 +865,24 @@ STAGED_MUTATIONS: dict[str, list[tuple[str, str, str | None]]] = {
         ("ALTER TABLE internal.r10_unresolved DISABLE TRIGGER r10_unresolved_keep_decisions",
          "r10_unresolved keep-decisions trigger exists and is enabled",
          "ALTER TABLE internal.r10_unresolved ENABLE TRIGGER r10_unresolved_keep_decisions"),
+        # D3's state backfill (d3-states) is block 0010's.
+        ("REVOKE UPDATE (state) ON public.accidents FROM ingest",
+         "ingest accidents column privileges match the expected set: state", None),
+    ],
+    "0010s_supplemental_catalog": [
+        # Withdrawn by status, never deleted: no grants run revokes a stray DELETE, so the undo is explicit.
+        ("GRANT DELETE ON public.supplemental_routes TO ingest",
+         "ingest DELETE on public.supplemental_routes matches the expected set",
+         "REVOKE DELETE ON public.supplemental_routes FROM ingest"),
+        ("GRANT DELETE ON public.supplemental_areas TO ingest",
+         "ingest DELETE on public.supplemental_areas matches the expected set",
+         "REVOKE DELETE ON public.supplemental_areas FROM ingest"),
+    ],
+    # 0021 runs after 0015 and before 0011 (chain order 2026-12-22): verify ranks it 10.4, so at 0021 an absent 0011
+    # is expected. Nothing bought is deleted; rerunning the grants revokes a stray DELETE.
+    "0021_weather_archive": [
+        ("GRANT DELETE ON internal.weather_archive TO ingest",
+         "ingest DELETE on internal.weather_archive matches the expected set", None),
     ],
     "0011_exposure_index": [
         ("GRANT UPDATE ON internal.exposure_index TO ingest",
@@ -865,9 +898,12 @@ STAGED_MUTATIONS: dict[str, list[tuple[str, str, str | None]]] = {
         ("GRANT SELECT (description) ON internal.accidents_raw TO ingest",
          "ingest accidents_raw column privileges match the expected set: description",
          "REVOKE SELECT (description) ON internal.accidents_raw FROM ingest"),
-        # 0021: nothing bought is deleted; rerunning the grants revokes a stray DELETE.
-        ("GRANT DELETE ON internal.weather_archive TO ingest",
-         "ingest DELETE on internal.weather_archive matches the expected set", None),
+        # Block 0015: the tag table is written by mf-tags-import, never truncated.
+        ("GRANT TRUNCATE ON internal.story_death_tags TO ingest",
+         "ingest TRUNCATE on internal.story_death_tags matches the expected set",
+         "REVOKE TRUNCATE ON internal.story_death_tags FROM ingest"),
+        ("REVOKE DELETE ON internal.story_death_tags FROM ingest",
+         "ingest DELETE on internal.story_death_tags matches the expected set", None),
     ],
 }
 PHASE3_FROM = ("0012_model_registry", "head")
@@ -975,4 +1011,4 @@ def test_grants_and_verify_share_one_block_list():
 
     grants, verify = blocks(GRANTS_PHASE2), blocks(VERIFY_PHASE2)
     assert grants == verify
-    assert sorted({rev for rev, _ in grants}) == [f"{n:04d}" for n in range(4, 12)] + ["0021"]
+    assert sorted({rev for rev, _ in grants}) == [*(f"{n:04d}" for n in range(4, 12)), "0015", "0021"]

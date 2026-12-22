@@ -2,8 +2,9 @@
 (bucket, series zone, year) with one REAL array per daily variable, so normals are recomputed from stored data and
 a yearly top-up buys only the year(s) missing from the window. In schema internal: never served, app has no access.
 
-Numbered after the highest revision claimed on any branch (0020, #73). down_revision names 0013, main's head on
-2026-12-22, like 0018-0020 do today; it must be re-chained to whatever revision sits last on main when it merges.
+Numbered after the highest revision claimed on any branch (0020, #73), but chained right after 0015 and before 0011
+(main session, 2026-12-22): it needs only 0004's schema internal and 0007's tables, and the weather run must not wait
+for 0011-0013 (Stages E2-G). 0011's down_revision names it.
 """
 
 import sqlalchemy as sa
@@ -11,7 +12,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "0021_weather_archive"
-down_revision = "0013_drop_legacy_weather"
+down_revision = "0015_story_death_tags"
 branch_labels = None
 depends_on = None
 

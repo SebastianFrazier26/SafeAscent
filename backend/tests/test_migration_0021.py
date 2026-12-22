@@ -48,6 +48,6 @@ def test_0021_downgrade_refuses_while_rows_exist():
     with migrated_db(revision=PIN) as name:
         run_sql(name, _row())
         with pytest.raises(RuntimeError, match="refusing to downgrade 0021"):
-            command.downgrade(_alembic_cfg(name), "0013_drop_legacy_weather")
+            command.downgrade(_alembic_cfg(name), "0015_story_death_tags")
         run_sql(name, "DELETE FROM internal.weather_archive")
-        command.downgrade(_alembic_cfg(name), "0013_drop_legacy_weather")
+        command.downgrade(_alembic_cfg(name), "0015_story_death_tags")

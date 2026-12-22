@@ -8,7 +8,8 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "0011_exposure_index"
-down_revision = "0010_accident_route_links"
+# Chain order (2026-12-22): 0010 -> 0010s -> 0014 -> 0015 -> 0021 -> 0011, so the weather run can go before 0011-0013.
+down_revision = "0021_weather_archive"
 branch_labels = None
 depends_on = None
 
