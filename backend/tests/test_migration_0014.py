@@ -80,7 +80,7 @@ def test_0014_downgrade_restores_the_0006_views():
 VIEWDEFS = ("SELECT c.relname::text, pg_get_viewdef(c.oid) FROM pg_class c "
             "WHERE c.relnamespace = 'public'::regnamespace "
             "AND c.relname IN ('accidents_clean', 'accidents_clean_daily', 'accident_conditions') ORDER BY 1")
-ACLS = ("SELECT c.relname::text, coalesce(r.rolname, 'PUBLIC')::text, a.privilege_type::text "
+ACLS = ("SELECT c.relname::text, coalesce(r.rolname, 'PUBLIC')::text, a.privilege_type::text, a.is_grantable "
         "FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee "
         "WHERE c.relnamespace = 'public'::regnamespace AND a.grantee <> c.relowner "
         "AND c.relname IN ('accidents_clean', 'accidents_clean_daily', 'accident_conditions') ORDER BY 1, 2, 3")
@@ -100,11 +100,12 @@ def test_0014_round_trip_keeps_accident_conditions_and_the_views_grants():
             command.upgrade(_alembic_cfg(name), REV_0014)
             after_up = dict(fetch(name, VIEWDEFS))
             assert after_up["accident_conditions"] == dict(before)["accident_conditions"]
-            run_sql(name, f'GRANT SELECT ON accidents_clean, accidents_clean_daily, accident_conditions TO "{role}"; '
+            run_sql(name, f'GRANT SELECT ON accidents_clean, accident_conditions TO "{role}"; '
+                          f'GRANT SELECT ON accidents_clean_daily TO "{role}" WITH GRANT OPTION; '
                           "GRANT SELECT ON accident_conditions TO PUBLIC")
             granted = fetch(name, ACLS)
-            assert (("accident_conditions", role, "SELECT") in granted
-                    and ("accident_conditions", "PUBLIC", "SELECT") in granted)
+            assert {("accident_conditions", role, "SELECT", False), ("accidents_clean_daily", role, "SELECT", True),
+                    ("accident_conditions", "PUBLIC", "SELECT", False)} <= set(granted)
 
             command.downgrade(_alembic_cfg(name), REV_0013)
             assert fetch(name, VIEWDEFS) == before
