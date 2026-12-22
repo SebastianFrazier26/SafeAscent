@@ -22,6 +22,7 @@ import {
   Button,
   Menu,
   MenuItem,
+  useMediaQuery,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import DownloadIcon from '@mui/icons-material/Download';
@@ -488,6 +489,7 @@ const EMPTY_TAB_DATA = {
 
 export default function RouteAnalyticsModal({ open, onClose, routeData, selectedDate, safety, onRetrySafety }) {
   const [currentTab, setCurrentTab] = useState(1);  // Default to Route Details tab
+  const fullScreen = useMediaQuery((theme) => theme.breakpoints.down('md'));
   const [loading, setLoading] = useState({});
   const routeId = routeData?.route_id ?? null;
   const routeDateKey = routeId === null ? null : `${routeId}|${selectedDate}`;
@@ -751,8 +753,9 @@ export default function RouteAnalyticsModal({ open, onClose, routeData, selected
       onClose={onClose}
       maxWidth="xl"
       fullWidth
+      fullScreen={fullScreen}
       PaperProps={{
-        sx: {
+        sx: fullScreen ? {} : {
           height: '90vh',
           maxHeight: '90vh',
         },

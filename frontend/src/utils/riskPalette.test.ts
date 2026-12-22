@@ -72,12 +72,12 @@ describe('components use the shared palette, not their own', () => {
 describe('no fabricated risk score', () => {
   // `risk_score || 0` turned a failed request into "Risk 0.0" (a green "safe" route).
   const scoreFallback = /risk\w*[^\n]*(\|\||\?\?)\s*0\b/i;
-  const appSources = import.meta.glob('../App.jsx', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+  const appSources = import.meta.glob('../App.tsx', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
   const files: Record<string, string> = {
     'MapView.jsx': source('MapView.jsx'),
     'mapLayers.ts': source('mapLayers.ts'),
     'RouteAnalyticsModal.jsx': source('RouteAnalyticsModal.jsx'),
-    'App.jsx': appSources['../App.jsx'] ?? '',
+    'App.tsx': appSources['../App.tsx'] ?? '',
   };
 
   it.each(Object.keys(files))('%s never falls a risk value back to 0', (name) => {
