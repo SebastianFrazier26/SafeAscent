@@ -14,13 +14,13 @@
 
 ## 1. Who we are and what these Terms cover
 
-SafeAscent (the "Service") is a free website at safeascent.us, with its supporting API, operated by [OPERATOR NAME], an individual in the United States ("we", "us"). You can reach us at [CONTACT EMAIL].
+SafeAscent (the "Service") is a free website at safeascent.us, with its supporting API, operated by Sebastian Frazier, an individual in the United States ("we", "us"). You can reach us at sebastianfrazier26@gmail.com.
 
 "You" means anyone who uses the Service. "Score" means any risk number, range, colour, label, chart, ranking or description of risk shown by the Service. "Content" means everything else shown by the Service, including route details, accident records and weather information.
 
 ## 2. Accepting these Terms
 
-By using the Service, you agree to these Terms. Our [Privacy Policy](https://[SITE]/privacy) explains how we handle information. If you do not agree to these Terms, do not use the Service.
+By using the Service, you agree to these Terms. Our [Privacy Policy](https://safeascent.us/privacy) explains how we handle information. If you do not agree to these Terms, do not use the Service.
 
 ## 3. Who may use the Service
 
@@ -36,7 +36,7 @@ If you use the Service while guiding, instructing or leading others, you remain 
 
 ## 5. Scores are estimates, not advice
 
-5.1 A Score is a daily estimate of **relative** risk for one of the next seven days. It combines a statistical model built on incomplete past accident records with rules applied to the weather forecast for that day. [How scores work](https://[SITE]/how-scores-work) explains more.
+5.1 A Score is a daily estimate of **relative** risk for one of the next seven days. It combines a statistical model built on incomplete past accident records with rules applied to the weather forecast for that day. [How scores work](https://safeascent.us/how-scores-work) explains more.
 
 5.2 A Score compares. It is not the probability that you will have an accident, and it is not a measurement of the current condition of a route. Band names such as "lower than typical" or "higher than typical" compare one estimate with others. They are not instructions to climb or not to climb.
 
@@ -56,14 +56,14 @@ If you use the Service while guiding, instructing or leading others, you remain 
 
 Route names, grades, locations, accident records, dates, places and weather information may be wrong, incomplete, out of date, duplicated or matched to the wrong route. Accident records under-report many events. Forecasts are often wrong, especially in mountains. A route with no listed accidents may still have had accidents.
 
-If you see an error, tell us at [CONTACT EMAIL]. We may correct or remove content but do not promise to.
+If you see an error, tell us at sebastianfrazier26@gmail.com. We may correct or remove content but do not promise to.
 
 ## 8. Third-party data, maps and links
 
-The Service uses data and services from others, listed with their attributions on our [data licensing page](https://[SITE]/data-licensing). They include:
+The Service uses data and services from others, listed with their attributions on our [data licensing page](https://safeascent.us/data-licensing). They include:
 
 - Map: © Mapbox © OpenStreetMap contributors.
-- Weather: [Weather data by Open-Meteo.com](https://open-meteo.com/), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). We indicate if changes were made: SafeAscent aggregates and summarises this data and applies its own rules to it. Contains modified Copernicus Climate Change Service (C3S) information [YEAR].
+- Weather: [Weather data by Open-Meteo.com](https://open-meteo.com/), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). We indicate if changes were made: SafeAscent aggregates and summarises this data and applies its own rules to it. Contains modified Copernicus Climate Change Service (C3S) information 2026.
 - Accident records: from U.S. National Park Service, American Alpine Club, and avalanche center sources.
 - Route information: from third-party climbing sources, including Mountain Project.
 
@@ -91,11 +91,13 @@ The SafeAscent name, site design and the Scores belong to us or our licensors, t
 
 If you send us feedback, you allow us to use it without payment or obligation.
 
-**Rights complaints.** If you believe content on the Service infringes your rights, or you want an accident record about you or a family member corrected or removed, email [CONTACT EMAIL] with the page, the content and your reason.
+**Rights complaints.** If you believe content on the Service infringes your rights, or you want an accident record about you or a family member corrected or removed, email sebastianfrazier26@gmail.com with the page, the content and your reason.
 
 ## 11. Disclaimer of warranties
 
 **THE SERVICE, SCORES AND CONTENT ARE PROVIDED "AS IS" AND "AS AVAILABLE", WITH ALL FAULTS. TO THE FULLEST EXTENT PERMITTED BY LAW, WE DISCLAIM ALL WARRANTIES, EXPRESS, IMPLIED OR STATUTORY, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, NON-INFRINGEMENT, ACCURACY, AND ANY WARRANTY THAT THE SERVICE WILL BE SAFE, UNINTERRUPTED OR ERROR-FREE.**
+
+Some states do not allow implied warranties to be excluded in consumer transactions. Where that is so, this section applies only as far as the law allows.
 
 ## 12. Limitation of liability
 
@@ -121,11 +123,11 @@ We may update these Terms. We will post the new version with a new effective dat
 
 ## 15. Disputes
 
-**Informal resolution first.** Email [CONTACT EMAIL] describing the problem. Give us 30 days to resolve it before filing a claim, unless a legal deadline would expire.
+**Informal resolution first.** Email sebastianfrazier26@gmail.com describing the problem. Give us 30 days to resolve it before filing a claim, unless a legal deadline would expire.
 
-**Governing law.** The laws of [STATE OF GOVERNING LAW] and applicable U.S. federal law govern these Terms, without regard to conflict-of-law rules. This does not remove consumer protections that the law of your home state gives you and that cannot be waived.
+**Governing law.** The laws of the Commonwealth of Massachusetts and applicable U.S. federal law govern these Terms, without regard to conflict-of-law rules. This does not remove consumer protections that the law of your home state gives you and that cannot be waived.
 
-**Courts.** Claims must be brought in the state or federal courts located in [STATE OF GOVERNING LAW], and you and we consent to them. Either side may instead use a small claims court that has jurisdiction.
+**Courts.** Claims must be brought in the state or federal courts located in Massachusetts, and you and we consent to them. Either side may instead use a small claims court that has jurisdiction.
 
 **JURY TRIAL WAIVER. TO THE EXTENT PERMITTED BY LAW, YOU AND WE WAIVE TRIAL BY JURY.**
 
@@ -133,7 +135,7 @@ There is no arbitration requirement.
 
 ## 16. General
 
-These Terms and the Privacy Policy are the whole agreement about the Service. If part is unenforceable, the rest stays in effect. Not enforcing a right does not waive it. You may not transfer your rights under these Terms. We may transfer ours to a successor that runs the Service. Notices to us go to [CONTACT EMAIL]; notices to you may be posted on the Service.
+These Terms and the Privacy Policy are the whole agreement about the Service. If part is unenforceable, the rest stays in effect. Not enforcing a right does not waive it. You may not transfer your rights under these Terms. We may transfer ours to a successor that runs the Service. Notices to us go to sebastianfrazier26@gmail.com; notices to you may be posted on the Service.
 
 ## Version history
 

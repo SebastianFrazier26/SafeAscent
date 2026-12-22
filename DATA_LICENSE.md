@@ -2,13 +2,13 @@
 
 > **Draft — not legal advice; pending review.** Updated 2026-12-21. Items marked **Unconfirmed** have not been verified.
 
-**Correction or takedown:** rights holders, and people described in accident records, can write to **[CONTACT EMAIL]** with the page, the content and the reason.
+**Correction or takedown:** rights holders, and people described in accident records, can write to **sebastianfrazier26@gmail.com** with the page, the content and the reason.
 
 ## What SafeAscent licenses
 
 - **Code:** Apache-2.0 (see `LICENSE`). That license covers **code only**.
 - **Data:** SafeAscent grants **no license** to any third-party data, text, map or database shown on the site, returned by its API or held in its database, and claims no ownership of it. Each source's own terms apply. Being able to view or export something from the site is not permission to republish it.
-- **Scores:** risk scores are SafeAscent's own computed estimates, derived in part from third-party data. No open data license is granted for them; see the [Terms of Use](https://[SITE]/terms).
+- **Scores:** risk scores are SafeAscent's own computed estimates, derived in part from third-party data. No open data license is granted for them; see the [Terms of Use](https://safeascent.us/terms).
 - No accident, route or weather records are distributed with this repository.
 
 ## How data is served
@@ -47,7 +47,7 @@
 - API data is offered under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([licence page](https://open-meteo.com/en/licence), [terms](https://open-meteo.com/en/terms), read 2026-12-21).
 - **Credit,** next to displayed data: [Weather data by Open-Meteo.com](https://open-meteo.com/).
 - **Changes:** SafeAscent aggregates and summarises the data and applies its own rules to it.
-- **Copernicus Climate Change Service (C3S):** Contains modified Copernicus Climate Change Service information [YEAR]. Neither the European Commission nor ECMWF is responsible for any use made of it.
+- **Copernicus Climate Change Service (C3S):** Contains modified Copernicus Climate Change Service information 2026. Neither the European Commission nor ECMWF is responsible for any use made of it.
 
 ### Mapbox and OpenStreetMap (map)
 
@@ -63,7 +63,7 @@
 
 ### Geocoding
 
-- Accident coordinates come from source records and from geocoding, including GNIS and, for some earlier records, the Google Maps Geocoding API.
+- Accident coordinates come from source records and from geocoding, including GNIS and, for some earlier records, the Google Maps Geocoding API. **[PENDING: geocoding method under review.]**
 
 ### OpenBeta (not currently used)
 

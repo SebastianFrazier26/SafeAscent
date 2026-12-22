@@ -10,11 +10,11 @@
 - Our servers and providers receive technical data, such as your IP address, when you load the site.
 - The map comes from Mapbox, which receives data from your browser and stores an ID there.
 - We show no ads and we do not sell or share your personal information for advertising.
-- Accident records on the site describe real people. **To ask us to correct or remove one, email [CONTACT EMAIL].**
+- Accident records on the site describe real people. **To ask us to correct or remove one, email sebastianfrazier26@gmail.com.**
 
 ## 1. Who we are
 
-SafeAscent (safeascent.us) is operated by [OPERATOR NAME], an individual in the United States. Contact: [CONTACT EMAIL]. This policy covers safeascent.us and api.safeascent.us. The site is intended for users in the United States. See also our [Terms of Use](https://[SITE]/terms).
+SafeAscent (safeascent.us) is operated by Sebastian Frazier, an individual in the United States. Contact: sebastianfrazier26@gmail.com. This policy covers safeascent.us and api.safeascent.us. The site is intended for users in the United States. See also our [Terms of Use](https://safeascent.us/terms).
 
 ## 2. What we collect, why, and for how long
 
@@ -45,7 +45,7 @@ You can clear these in your browser's settings. **[GAP — verify on the live si
 | Railway (hosting; United States **[GAP — region unconfirmed]**) | Requests to the site and API, including IP address | Hosting and logs |
 | Mapbox | Your IP address, the map areas you view, browser details and the random ID above, sent directly from your browser | Draw the map. See [Mapbox's privacy policy](https://www.mapbox.com/legal/privacy) |
 | Sentry **[only once live]** | Error reports without IP address or other personal data | Error tracking |
-| Email provider **[GAP — name it]** | Messages you send us | Email |
+| Google (Gmail, our email provider) | Messages you send us | Email |
 
 Other providers support the service and do not receive your details from us:
 
@@ -66,23 +66,23 @@ We do not respond to "Do Not Track" or Global Privacy Control signals, because w
 
 ## 6. People named or described in accident records
 
-The site shows records of climbing and mountain accidents from public sources: the American Alpine Club, avalanche centers and the U.S. National Park Service. A record can include the date, place, route, type of accident, injury severity (including death), age range, activity, a description from the report, and the source. Descriptions can identify people. **[GAP — confirm whether stored descriptions contain names. The site shows them as stored and does not filter names out.]**
+The site shows records of climbing and mountain accidents from public sources: the American Alpine Club, avalanche centers and the U.S. National Park Service. A record can include the date, place, route, type of accident, injury severity (including death), age range, activity, a description from the report, and the source. Descriptions can identify people. The site shows descriptions as stored and does not filter names out.
 
 - **Why:** to estimate risk and help climbers learn from past accidents.
 - **Sources:** the publications and public records above. We do not collect this from the people themselves.
-- **Processing:** we have used automated tools, including third-party AI services, to extract facts from reports, place accidents on a map and match them to routes. Report text was sent to those services. **[GAP — confirm the services used (repository records show Google and Anthropic).]**
+- **Processing:** we have used automated tools, including third-party AI services, to extract facts from reports, place accidents on a map and match them to routes. **[PENDING — geocoding method under review.]** Report text was sent to those services. **[GAP — confirm the services used (repository records show Google and Anthropic).]**
 - **Display:** we keep report text as we received it. For each route, visitors can read the report descriptions (long ones may be shortened on screen) and download them in full in the route's JSON export. A CSV export holds shortened text. We do not offer a bulk listing of accident records, and we limit how fast the API can be called.
-- **Correction or removal:** **if a record is about you or a family member, email [CONTACT EMAIL].** We will review requests to correct, anonymise or remove it and reply within 45 days. Removing a record from the site may not remove it from the original source or from copies others have already downloaded.
+- **Correction or removal:** **if a record is about you or a family member, email sebastianfrazier26@gmail.com.** We will review requests to correct, anonymise or remove it and reply within 45 days. Removing a record from the site may not remove it from the original source or from copies others have already downloaded.
 
 Accident records can concern health and death. Please treat them with respect.
 
 ## 7. Your choices and rights
 
-You can ask us what information we hold about you, and ask us to correct or delete it, by emailing [CONTACT EMAIL]. We may need to verify that a request comes from you. Because we have no accounts, we often cannot link log entries to a person. Depending on your state, you may have further rights and a right to appeal. Reply to our decision to appeal. We will not treat you differently for making a request.
+You can ask us what information we hold about you, and ask us to correct or delete it, by emailing sebastianfrazier26@gmail.com. We may need to verify that a request comes from you. Because we have no accounts, we often cannot link log entries to a person. Depending on your state, you may have further rights and a right to appeal. Reply to our decision to appeal. We will not treat you differently for making a request.
 
 ## 8. Children
 
-The Service is not directed to children under 13, and we do not knowingly collect their personal information. If you believe a child has sent us information, email [CONTACT EMAIL] and we will delete it.
+The Service is not directed to children under 13, and we do not knowingly collect their personal information. If you believe a child has sent us information, email sebastianfrazier26@gmail.com and we will delete it.
 
 ## 9. Security
 
@@ -102,4 +102,4 @@ We will post changes here with a new date and a summary below. For material chan
 
 ## 12. Contact
 
-[CONTACT EMAIL] · [CONTACT ADDRESS, IF ONE IS TO BE PUBLISHED]
+sebastianfrazier26@gmail.com
