@@ -79,3 +79,11 @@ def test_steps_are_registered_and_state_is_repairable():
     args = build_parser().parse_args(["d3-links", "--review-file", "a.csv", "--kept-file", "b.csv"])
     assert isinstance(args, argparse.Namespace) and args.kept_file == "b.csv" and not args.apply
     assert "state" in REPAIRABLE_FIELDS
+
+
+def test_r10_counts_a_d3_link_as_decided():
+    from app.data.repair.legacy_links import Holds
+
+    h = Holds(frozenset({1}), frozenset({2}), {}, {}, frozenset({3}))
+    assert h.decided == {1, 2, 3}
+    assert Holds(frozenset(), frozenset(), {}, {}).decided == frozenset()

@@ -180,10 +180,13 @@ class Holds:
     llm_linked: frozenset[int]
     cleared: Mapping[int, str | None]
     held: Mapping[int, str]
+    # Linked by an owner-reviewed D3 apply (d3_apply, 2026-12-21): R10 must not link them again from the
+    # older record (a kept link D3 moved to an added route has no mp_route_id, so plan_row would).
+    d3_decided: frozenset[int] = frozenset()
 
     @property
     def decided(self) -> frozenset[int]:
-        return self.owner_decided | self.llm_linked
+        return self.owner_decided | self.llm_linked | self.d3_decided
 
 
 async def load_holds(conn: AsyncConnection, rows: Sequence[LegacyRow]) -> Holds:
@@ -191,12 +194,14 @@ async def load_holds(conn: AsyncConnection, rows: Sequence[LegacyRow]) -> Holds:
         "SELECT accident_id FROM internal.r10_unresolved WHERE owner_decision IS NOT NULL"))).all())
     llm_linked = frozenset(int(a) for (a,) in (await conn.execute(text(
         "SELECT accident_id FROM accident_legacy_links WHERE method = 'llm'"))).all())
+    d3_decided = frozenset(int(a) for (a,) in (await conn.execute(text(
+        "SELECT accident_id FROM accident_legacy_links WHERE method = 'owner' AND r10_version LIKE 'd3-%'"))).all())
     cleared = {int(a): old for a, old, new in (await conn.execute(R3_LINK_SQL)).all() if new is None}
     contradicted = frozenset(int(a) for (a,) in (await conn.execute(R3_CONTRADICTED_SQL)).all())
-    decided = owner_decided | llm_linked
+    decided = owner_decided | llm_linked | d3_decided
     held = {r.accident_id: h for r in rows if r.accident_id not in decided
             for h in [r3_hold(r, cleared, contradicted)] if h is not None}
-    return Holds(owner_decided, llm_linked, cleared, held)
+    return Holds(owner_decided, llm_linked, cleared, held, d3_decided)
 
 
 async def run_r10(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, object]:
@@ -223,7 +228,7 @@ async def run_r10(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, 
         elif isinstance(planned, Unresolved):
             unresolved.append(await _with_candidates(conn, planned, row))
     summary: dict[str, object] = {
-        "legacy_accidents": len(rows), "owner_decided": len(owner_decided), "llm_linked": len(llm_linked - owner_decided), "legacy_conflict": conflicts,
+        "legacy_accidents": len(rows), "owner_decided": len(owner_decided), "llm_linked": len(llm_linked - owner_decided), "d3_decided": len(holds.d3_decided), "legacy_conflict": conflicts,
         **{k: held[k] for k in ("r3_unlinked", "r3_unlinked_mismatch", "r3_contradicted")},
         "links": dict(Counter(link.method for link in links)),
         "unresolved": dict(sorted(Counter(u.reason for u in unresolved).items())),

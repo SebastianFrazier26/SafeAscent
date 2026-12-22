@@ -183,7 +183,12 @@ async def run_d3_links(conn: AsyncConnection, args: argparse.Namespace) -> dict[
         kept = [k for k in kept if k.route_id < SUPPLEMENTAL_ID_FLOOR]
 
     held_now = {h.accident_id for h in await load_held(conn)}
-    stale = sorted({x.accident_id for x in links} - held_now)
+    # An accident this step already linked is no longer held (R10 treats it as decided); a rerun of the
+    # same file must still find it.
+    done = {int(a) for (a,) in (await conn.execute(text(
+        "SELECT accident_id FROM accident_legacy_links WHERE method = 'owner' AND r10_version = :v"),
+        {"v": HELD_LINK_VERSION})).all()}
+    stale = sorted({x.accident_id for x in links} - held_now - done)
     if stale:
         raise ValueError(f"accidents {stale[:10]} (of {len(stale)}) are no longer held; re-run held_links_v2 first")
     routes = {x.route_id for x in links if x.route_id is not None} | {k.route_id for k in kept}
@@ -225,7 +230,7 @@ async def run_d3_links(conn: AsyncConnection, args: argparse.Namespace) -> dict[
     result = await run_step(conn, step="d3-links", rule_version=KEPT_VERSION, changes=changes, report=report,
                             apply=bool(args.apply))
     summary = result | {"held": dict(sorted(held_counts.items())), "kept": dict(sorted(kept_counts.items())),
-                        "held_rows_in_file": len(held_rows), "held_now": len(held_now)}
+                        "held_rows_in_file": len(held_rows), "held_now": len(held_now), "held_linked_before": len(done)}
     if not args.apply:
         return summary
     run_id = uuid.UUID(str(result["run_id"]))
