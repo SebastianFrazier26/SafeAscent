@@ -2,80 +2,44 @@
  * API client for the SafeAscent backend. Responses that drive a risk number are
  * validated here, so a malformed body becomes an error, never a default score.
  */
+import axios, { type AxiosInstance } from 'axios';
+
 const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
-const TIMEOUT_MS = 30000;
 
-type Params = Record<string, string | number | boolean>;
-type RequestOptions = { params?: Params; signal?: AbortSignal };
-export type ApiResponse<T = unknown> = { data: T; status: number };
+const api: AxiosInstance = axios.create({
+  baseURL: API_BASE_URL,
+  timeout: 30000,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
 
-// Replaces axios (2026-12-22): two call shapes did not justify 51 KB in the entry chunk.
-// `status` is set when the server answered; absent means the request never got a response.
-export class ApiError extends Error {
-  readonly status?: number;
-  readonly timedOut: boolean;
-
-  constructor(message: string, options: { status?: number; timedOut?: boolean } = {}) {
-    super(message);
-    this.name = 'ApiError';
-    this.status = options.status;
-    this.timedOut = options.timedOut ?? false;
-  }
-}
-
-const buildUrl = (path: string, params?: Params): string => {
-  const url = `${API_BASE_URL}${path}`;
-  if (!params) return url;
-  const query = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
-  return `${url}?${query}`;
-};
-
-// One controller fed by both the timeout and the caller's signal, rather than
-// AbortSignal.any/timeout, which iOS Safari only gained in 17.4.
-const request = async <T>(method: 'GET' | 'POST', path: string, body: unknown, options: RequestOptions = {}): Promise<ApiResponse<T>> => {
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, TIMEOUT_MS);
-  const forwardAbort = () => controller.abort();
-  options.signal?.addEventListener('abort', forwardAbort);
-  if (options.signal?.aborted) controller.abort();
-  try {
-    let response: Response;
-    try {
-      response = await fetch(buildUrl(path, options.params), {
-        method,
-        headers: body == null ? undefined : { 'Content-Type': 'application/json' },
-        body: body == null ? undefined : JSON.stringify(body),
-        signal: controller.signal,
-      });
-    } catch (error) {
-      if (options.signal?.aborted) throw error;
-      throw new ApiError(timedOut ? 'timeout' : 'network', { timedOut });
+api.interceptors.request.use(
+  (config) => {
+    if (import.meta.env.DEV) {
+      console.log('🚀 API Request:', config.method?.toUpperCase(), config.url, config.data);
     }
-    if (!response.ok) {
-      throw new ApiError(`HTTP ${response.status}`, { status: response.status });
-    }
-    let data: T;
-    try {
-      data = (await response.json()) as T;
-    } catch (error) {
-      if (options.signal?.aborted) throw error;
-      throw new ApiError(timedOut ? 'timeout' : 'Malformed JSON from the API.', { status: timedOut ? undefined : response.status, timedOut });
-    }
-    return { data, status: response.status };
-  } finally {
-    clearTimeout(timer);
-    options.signal?.removeEventListener('abort', forwardAbort);
-  }
-};
+    return config;
+  },
+  (error: unknown) => {
+    console.error('❌ API Request Error:', error);
+    return Promise.reject(error);
+  },
+);
 
-const api = {
-  get: <T = unknown>(path: string, options?: RequestOptions) => request<T>('GET', path, null, options),
-  post: <T = unknown>(path: string, body: unknown, options?: RequestOptions) => request<T>('POST', path, body, options),
-};
+api.interceptors.response.use(
+  (response) => {
+    if (import.meta.env.DEV) {
+      console.log('✅ API Response:', response.config.url, response.data);
+    }
+    return response;
+  },
+  (error: unknown) => {
+    const detail = axios.isAxiosError(error) ? error.response?.data ?? error.message : error;
+    console.error('❌ API Response Error:', detail);
+    return Promise.reject(error);
+  },
+);
 
 export type RiskColorCode = 'green' | 'yellow' | 'orange' | 'red';
 export type DataStatus = 'ok' | 'insufficient_data';
@@ -235,14 +199,14 @@ export const parseSafety = (value: unknown): SafetyResponse => {
 };
 
 const toReadableError = (error: unknown): Error => {
-  if (error instanceof ApiError) {
-    if (error.timedOut) {
+  if (axios.isAxiosError(error)) {
+    if (error.code === 'ECONNABORTED') {
       return new Error('Request timed out. The server may be slow or unavailable.');
     }
-    if (error.status === undefined) {
+    if (!error.response) {
       return new Error('Cannot connect to SafeAscent API. Please check your connection.');
     }
-    return new Error(`SafeAscent API error (HTTP ${error.status}).`);
+    return new Error(`SafeAscent API error (HTTP ${error.response.status}).`);
   }
   return error instanceof Error ? error : new Error('Unexpected error.');
 };
@@ -259,7 +223,7 @@ export const fetchRouteSafety = async (routeId: number, targetDate: string): Pro
   } catch (error) {
     // The stored-score API answers 404 when the active model has no row for the route:
     // the score is unavailable, which is not the same as "no evidence" (gray).
-    if (error instanceof ApiError && error.status === 404) {
+    if (axios.isAxiosError(error) && error.response?.status === 404) {
       throw new Error(SCORE_UNAVAILABLE_MESSAGE);
     }
     throw toReadableError(error);
@@ -276,7 +240,7 @@ export const fetchNearbyAccidents = async (
 ): Promise<unknown[]> => {
   let data: unknown;
   try {
-    ({ data } = await api.get('/accidents', {
+    ({ data } = await api.get<unknown>('/accidents', {
       params: { lat: latitude, lon: longitude, radius_km: radiusKm, limit: 100 },
     }));
   } catch (error) {
@@ -289,9 +253,9 @@ export const fetchNearbyAccidents = async (
   return body.data;
 };
 
-export const healthCheck = async (signal?: AbortSignal): Promise<boolean> => {
+export const healthCheck = async (): Promise<boolean> => {
   try {
-    const response = await api.get('/health', { signal });
+    const response = await api.get('/health');
     return response.status === 200;
   } catch {
     return false;

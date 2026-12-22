@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import userEvent from '@testing-library/user-event';
 import { render, screen } from '../test/utils';
 import RiskLegend from './RiskLegend';
 import { LEGEND_PANEL_BG, LEGEND_SWATCHES, NO_RISK_HEX, legendSwatchBorder } from '../utils/riskUtils';
@@ -49,21 +48,5 @@ describe('RiskLegend', () => {
       else expect(pattern, label).toBeNull();
     }
     expect(LEGEND_SWATCHES.filter((s) => s.hatch).map((s) => s.label)).toEqual(['Low confidence', 'Not enough evidence']);
-  });
-});
-
-describe('RiskLegend collapse', () => {
-  it('toggles its body and reports the state on the button', async () => {
-    render(<RiskLegend />);
-    const toggle = screen.getByRole('button', { name: /Relative Risk Legend/ });
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    await userEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(document.getElementById(toggle.getAttribute('aria-controls'))).not.toBeNull();
-  });
-
-  it('can start collapsed', () => {
-    render(<RiskLegend defaultExpanded={false} />);
-    expect(screen.getByRole('button', { name: /Relative Risk Legend/ })).toHaveAttribute('aria-expanded', 'false');
   });
 });

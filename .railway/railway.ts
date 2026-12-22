@@ -36,7 +36,7 @@ export default defineRailway(() => {
     replicas: { "us-east4-eqdc4a": 1 },
     deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 3 },
     domains: [{ domain: "safeascent.us", port: 80 }],
-    env: { MAINTENANCE_MODE: preserve(), PORT: preserve(), VITE_API_BASE_URL: preserve(), VITE_MAPBOX_TOKEN: preserve(), VITE_SENTRY_DSN: preserve() },
+    env: { MAINTENANCE_MODE: preserve(), PORT: preserve(), VITE_API_BASE_URL: preserve(), VITE_MAPBOX_TOKEN: preserve() },
   });
   const celeryWorker = service("celery-worker", {
     source: SafeAscent,

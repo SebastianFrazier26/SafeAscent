@@ -17,86 +17,68 @@ import {
 } from '@mui/material';
 import { Search as SearchIcon } from '@mui/icons-material';
 
-// Kept for screen readers when the phone sheet hides the visible heading and label.
-const visuallyHidden = {
-  border: 0, clip: 'rect(0 0 0 0)', height: '1px', margin: '-1px', overflow: 'hidden',
-  padding: 0, position: 'absolute', whiteSpace: 'nowrap', width: '1px',
-};
-
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
 
 /**
  * PredictionForm - Route search. Selecting a result zooms the map to it; the risk score
  * comes from the route's marker (the arbitrary-point /predict flow was retired with the kernel).
  *
- * @param {{ onRouteSelect?: (value: unknown) => void, compact?: boolean }} props - onRouteSelect gets the
- *   chosen route or area; compact (phone sheet) drops the intro and tip so the field fits the sheet's peek.
+ * @param {Function} onRouteSelect - Callback when route is selected from search
  */
-export default function PredictionForm({ onRouteSelect, compact = false }) {
+export default function PredictionForm({ onRouteSelect }) {
   const [routeSearch, setRouteSearch] = useState('');
   const [routeOptions, setRouteOptions] = useState([]);
   const [loadingRoutes, setLoadingRoutes] = useState(false);
   const [selectedRoute, setSelectedRoute] = useState(null);
-  const [searchError, setSearchError] = useState(null);
 
   // Fetch route and mountain suggestions when user types
   useEffect(() => {
     if (!routeSearch || routeSearch.length < 2) {
       setRouteOptions([]);
-      setLoadingRoutes(false);
       return;
     }
-
-    // Each keystroke aborts the previous search, so a slow earlier response can never
-    // overwrite the options for what is typed now.
-    const controller = new AbortController();
-    const fetchJson = async (url) => {
-      const response = await fetch(url, { signal: controller.signal });
-      if (!response.ok) throw new Error(`Search failed: HTTP ${response.status}`);
-      return response.json();
-    };
 
     const fetchOptions = async () => {
       setLoadingRoutes(true);
       try {
-        const query = encodeURIComponent(routeSearch);
-        const [routesData, locationsData] = await Promise.all([
-          fetchJson(`${API_BASE_URL}/mp-routes?search=${query}&limit=8`),
-          fetchJson(`${API_BASE_URL}/locations?search=${query}&limit=5`),
+        // Fetch both MP routes and locations in parallel
+        const [routesResponse, locationsResponse] = await Promise.all([
+          fetch(`${API_BASE_URL}/mp-routes?search=${encodeURIComponent(routeSearch)}&limit=8`),
+          fetch(`${API_BASE_URL}/locations?search=${encodeURIComponent(routeSearch)}&limit=5`)
         ]);
 
-        // Locations first; resultType keeps a search hit's kind apart from a route's climbing type.
+        const routesData = await routesResponse.json();
+        const locationsData = await locationsResponse.json();
+
+        // Combine results - locations first (marked as resultType: 'location'), then routes
         const locations = (locationsData.data || []).map(loc => ({
           ...loc,
-          resultType: 'location',
+          resultType: 'location',  // Use resultType to distinguish result type
           route_count: loc.route_count || 0,
+          // Map mp_id to mountain_id for backwards compatibility
           mountain_id: loc.mp_id
         }));
 
         const routes = (routesData.data || []).map(r => ({
           ...r,
-          resultType: 'route',
-          routeType: r.type,
+          resultType: 'route',  // Use resultType to distinguish from route's actual climbing type
+          routeType: r.type,    // Preserve the actual route type (Ice, Trad, Sport, etc.)
+          // Map mp_route_id to route_id for backwards compatibility
           route_id: r.mp_route_id
         }));
 
         setRouteOptions([...locations, ...routes]);
-        setSearchError(null);
       } catch (err) {
-        if (controller.signal.aborted) return;
         console.error('Error fetching options:', err);
         setRouteOptions([]);
-        setSearchError('Search is unavailable right now. Try again in a moment.');
       } finally {
-        if (!controller.signal.aborted) setLoadingRoutes(false);
+        setLoadingRoutes(false);
       }
     };
 
+    // Debounce the search
     const timeout = setTimeout(fetchOptions, 300);
-    return () => {
-      clearTimeout(timeout);
-      controller.abort();
-    };
+    return () => clearTimeout(timeout);
   }, [routeSearch]);
 
   const handleRouteSelect = (event, value) => {
@@ -113,39 +95,23 @@ export default function PredictionForm({ onRouteSelect, compact = false }) {
   };
 
   return (
-    <Card elevation={compact ? 0 : 3} sx={compact ? { bgcolor: 'transparent', backgroundImage: 'none' } : undefined}>
-      <CardContent sx={compact ? { p: 0, '&:last-child': { pb: 0 } } : undefined}>
-        <Typography
-          variant="h5"
-          component="h2"
-          gutterBottom={!compact}
-          fontWeight={500}
-          sx={compact ? visuallyHidden : undefined}
-        >
+    <Card elevation={3}>
+      <CardContent>
+        <Typography variant="h5" component="h2" gutterBottom fontWeight={500}>
           Route Search
         </Typography>
 
-        {!compact && (
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-            Search for a route or area to find it on the map, then click its marker for the risk score.
-          </Typography>
-        )}
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+          Search for a route or area to find it on the map, then click its marker for the risk score.
+        </Typography>
 
         <Box component="form" onSubmit={handleSubmit}>
           {/* Route Search */}
-          <Box sx={{ mb: compact ? 2 : 3 }}>
-            <Typography
-              variant="subtitle1"
-              component="label"
-              htmlFor="route-search"
-              fontWeight={500}
-              gutterBottom
-              sx={compact ? visuallyHidden : { display: 'block' }}
-            >
+          <Box sx={{ mb: 3 }}>
+            <Typography variant="subtitle1" fontWeight={500} gutterBottom>
               Route Name
             </Typography>
             <Autocomplete
-              id="route-search"
               value={selectedRoute}
               onChange={handleRouteSelect}
               inputValue={routeSearch}
@@ -207,15 +173,11 @@ export default function PredictionForm({ onRouteSelect, compact = false }) {
                   </Box>
                 </Box>
               )}
-              noOptionsText={
-                routeSearch.length < 2 ? 'Type to search routes or locations...' : searchError ?? 'No results found'
-              }
+              noOptionsText={routeSearch.length < 2 ? 'Type to search routes or locations...' : 'No results found'}
             />
-            {!compact && (
-              <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: 'block' }}>
-                Search by route name or climbing area (case-insensitive) • Click route markers for details
-              </Typography>
-            )}
+            <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: 'block' }}>
+              Search by route name or climbing area (case-insensitive) • Click route markers for details
+            </Typography>
           </Box>
 
           {/* Submit Button */}
@@ -237,14 +199,13 @@ export default function PredictionForm({ onRouteSelect, compact = false }) {
           </Button>
         </Box>
 
-        {!compact && (
-          <Box sx={{ mt: 3, p: 2, bgcolor: 'info.50', borderRadius: 1, border: 1, borderColor: 'info.200' }}>
-            <Typography variant="body2" color="text.secondary">
-              <strong>💡 Tip:</strong> Route data includes elevation and route type automatically.
-              Click route markers on the map to quickly select popular routes.
-            </Typography>
-          </Box>
-        )}
+        {/* Help Text */}
+        <Box sx={{ mt: 3, p: 2, bgcolor: 'info.50', borderRadius: 1, border: 1, borderColor: 'info.200' }}>
+          <Typography variant="body2" color="text.secondary">
+            <strong>💡 Tip:</strong> Route data includes elevation and route type automatically.
+            Click route markers on the map to quickly select popular routes.
+          </Typography>
+        </Box>
       </CardContent>
     </Card>
   );

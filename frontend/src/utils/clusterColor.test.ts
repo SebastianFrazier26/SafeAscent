@@ -122,10 +122,10 @@ describe('clusterColorExpression', () => {
 });
 
 describe('MapView clusters', () => {
-  const mapLayers = import.meta.glob('../components/mapLayers.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+  const mapView = import.meta.glob('../components/MapView.jsx', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 
   it('colour fill and label with clusterColorExpression and count scored and insufficient routes', () => {
-    const text = (mapLayers['../components/mapLayers.ts'] ?? '').replace(/\s+/g, '');
+    const text = (mapView['../components/MapView.jsx'] ?? '').replace(/\s+/g, '');
     expect(text).toContain("'circle-color':clusterColorExpression(RISK_COLOR_HEX,NO_RISK_HEX,UNAVAILABLE_FILL)");
     expect(text).toContain("'text-color':clusterColorExpression(RISK_TEXT_ON_HEX,NO_RISK_TEXT_HEX,CLUSTER_RING_TEXT_HEX)");
     expect(text).toContain("risk_score_count:['+',['case',['==',['typeof',['get','risk_score']],'number'],1,0]]");

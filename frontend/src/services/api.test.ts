@@ -1,6 +1,6 @@
+import { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import api, {
-  ApiError,
   fetchNearbyAccidents,
   fetchRouteSafety,
   isInsufficient,
@@ -42,7 +42,10 @@ const STORED_INSUFFICIENT = {
 
 afterEach(() => vi.restoreAllMocks());
 
-const notFound = () => new ApiError('HTTP 404', { status: 404 });
+const notFound = () =>
+  new AxiosError('Not Found', 'ERR_BAD_REQUEST', { headers: new AxiosHeaders() }, null, {
+    status: 404, statusText: 'Not Found', data: { detail: 'score unavailable' }, headers: {}, config: { headers: new AxiosHeaders() },
+  });
 
 // Exact key set of backend StoredScoreFields: the API sends absent fields as explicit null.
 const WIRE_OK = {
@@ -279,7 +282,7 @@ describe('fetchRouteSafety', () => {
   });
 
   it('turns a network failure into a readable error', async () => {
-    const error = new ApiError('network');
+    const error = new AxiosError('Network Error', 'ERR_NETWORK', { headers: new AxiosHeaders() });
     vi.spyOn(api, 'post').mockRejectedValue(error);
     await expect(fetchRouteSafety(42, '2026-09-27')).rejects.toThrow('Cannot connect to SafeAscent API');
   });
@@ -302,75 +305,5 @@ describe('fetchNearbyAccidents', () => {
   it('throws on a malformed body', async () => {
     vi.spyOn(api, 'get').mockResolvedValue({ data: [{ accident_id: 7 }] } as never);
     await expect(fetchNearbyAccidents(40, -105)).rejects.toThrow('Malformed accident list');
-  });
-});
-
-describe('fetch client', () => {
-  const jsonResponse = (body: unknown, status = 200) =>
-    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
-  });
-
-  it('encodes params into the query string and POSTs without a body', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(OK));
-    vi.stubGlobal('fetch', fetchMock);
-    await expect(fetchRouteSafety(42, '2026-09-27')).resolves.toEqual(OK);
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toMatch(/\/mp-routes\/42\/safety\?target_date=2026-09-27$/);
-    expect(init.method).toBe('POST');
-    expect(init.body).toBeUndefined();
-  });
-
-  it('maps a 404 response to score unavailable', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ detail: 'score unavailable' }, 404)));
-    await expect(fetchRouteSafety(42, '2026-09-27')).rejects.toThrow(SCORE_UNAVAILABLE_MESSAGE);
-  });
-
-  it('reports other HTTP failures with their status', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({}, 503)));
-    await expect(fetchRouteSafety(42, '2026-09-27')).rejects.toThrow('HTTP 503');
-  });
-
-  it('reports a rejected fetch as a connection failure', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
-    await expect(fetchNearbyAccidents(40, -105)).rejects.toThrow('Cannot connect to SafeAscent API');
-  });
-
-  it('rejects a 200 with an unparseable body instead of reading it as a score', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html>', { status: 200 })));
-    await expect(fetchRouteSafety(42, '2026-09-27')).rejects.toThrow('HTTP 200');
-  });
-
-  it('aborts and reports a timeout after 30 s', async () => {
-    vi.useFakeTimers();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((_url: string, init: RequestInit) =>
-        new Promise((_resolve, reject) => {
-          init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
-        }),
-      ),
-    );
-    const pending = expect(fetchRouteSafety(42, '2026-09-27')).rejects.toThrow('Request timed out');
-    await vi.advanceTimersByTimeAsync(30000);
-    await pending;
-  });
-
-  it('passes a caller abort through untouched', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((_url: string, init: RequestInit) =>
-        new Promise((_resolve, reject) => {
-          init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
-        }),
-      ),
-    );
-    const controller = new AbortController();
-    const pending = api.get('/health', { signal: controller.signal });
-    controller.abort();
-    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
