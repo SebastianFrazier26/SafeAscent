@@ -1,8 +1,11 @@
 """Sentry error tracking for the API (owner approval 2026-12-22: free plan, no personal data).
 
 Off unless SENTRY_DSN is set. Two layers keep personal data out: the SDK's data_collection (3.x's
-replacement for send_default_pii) is told to collect none of it, and before_send strips whatever
-an integration attaches anyway, so a future SDK default cannot widen what leaves the process."""
+replacement for send_default_pii) is told to collect none of it, and a scrubber strips whatever an
+integration attaches anyway. before_send sees error events only; traced requests are streamed spans
+in 3.x (there is no transaction event and no before_send_transaction option in 3.1), so they pass
+through before_send_span, which gets its own scrubber. Request IP addresses are also refused at
+the Sentry project ("Prevent Storing of IP Addresses", DEPLOYMENT.md)."""
 
 from __future__ import annotations
 
@@ -35,6 +38,23 @@ def scrub(event: dict[str, Any], _hint: Any = None) -> dict[str, Any]:
     return event
 
 
+# Span attributes that can carry who made the request or what they sent (OpenTelemetry names).
+_SPAN_ATTRIBUTE_PREFIXES = ("url.query", "http.request.header", "http.response.header", "http.request.body",
+                            "user.", "user_agent.", "client.", "network.peer.", "db.query.parameter",
+                            "db.operation.parameter")
+
+
+def scrub_span(span: dict[str, Any], _hint: Any = None) -> dict[str, Any]:
+    attributes = span.get("attributes")
+    if isinstance(attributes, dict):
+        for key in [k for k in attributes if isinstance(k, str) and k.startswith(_SPAN_ATTRIBUTE_PREFIXES)]:
+            del attributes[key]
+        url = attributes.get("url.full")
+        if isinstance(url, str):
+            attributes["url.full"] = url.split("?", 1)[0]
+    return span
+
+
 def _frames(event: dict[str, Any]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for value in (event.get("exception") or {}).get("values") or []:
@@ -56,5 +76,6 @@ def init_sentry(dsn: str | None, environment: str, traces_sample_rate: float) ->
         max_request_body_size="never",
         traces_sample_rate=traces_sample_rate,
         before_send=scrub,  # type: ignore[arg-type]
+        before_send_span=scrub_span,  # type: ignore[arg-type]
     )
     return True
