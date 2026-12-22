@@ -5,7 +5,8 @@
  * Features: clickable route markers, safety scores, date-based filtering
  */
 import { lazy, Suspense, useId, useState, useRef, useCallback, useEffect, useMemo } from 'react';
-import { Map as MapGL, NavigationControl, ScaleControl, Source, Layer, Popup } from 'react-map-gl';
+import { AttributionControl, Map as MapGL, NavigationControl, ScaleControl, Source, Layer, Popup } from 'react-map-gl';
+import { MAP_CUSTOM_ATTRIBUTION } from '../utils/credits';
 import {
   Backdrop, Box, Paper, Typography, CircularProgress, Dialog, DialogTitle,
   DialogContent, DialogActions, Button, ButtonBase, Chip, Collapse, Divider, ToggleButtonGroup, ToggleButton, useMediaQuery
@@ -464,9 +465,12 @@ export default function MapView({ selectedRouteForZoom }) {
           mapStyle={currentMapStyle}
           style={{ width: '100%', height: '100%' }}
           cursor="pointer"
+          attributionControl={false}
         >
           {/* Navigation controls */}
           <NavigationControl position="top-right" />
+          {/* Mapbox's own control (with its logo) carries the map credits; ours ride along in it. */}
+          <AttributionControl position="bottom-right" customAttribution={MAP_CUSTOM_ATTRIBUTION} />
           <ScaleControl position="bottom-right" />
 
           {routes && mapViewMode === 'clusters' && (
@@ -727,22 +731,6 @@ export default function MapView({ selectedRouteForZoom }) {
           )}
         </Box>
 
-        {/* Mapbox attribution (required) */}
-        <Paper
-          sx={{
-            position: 'absolute',
-            bottom: 8,
-            left: 8,
-            px: 1,
-            py: 0.5,
-            pointerEvents: 'none',
-            bgcolor: 'rgba(255, 255, 255, 0.8)',
-          }}
-        >
-          <Typography variant="caption" color="text.secondary">
-            © Mapbox | © OpenStreetMap
-          </Typography>
-        </Paper>
       </Box>
 
       {analyticsMounted && (
