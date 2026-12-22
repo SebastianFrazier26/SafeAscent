@@ -43,3 +43,30 @@ classifier ("Destructive or Unwanted Actions") before it executed. Nothing was w
 state: as at Step 1, plus the `pre-d3` branch. Local side effects: `gates_d3_prod/` and `gates_r5v4_prod/` (markers
 `snapshot`, `prod_ready`), `r5v4_same_day_prod.{json,csv}`. To resume: allow the action, then rerun P3 from the
 same worktree (its `gate_require snapshot` passes; do not delete the gate dirs or the P1 export).
+
+## Steps 3-10 run in the main session (owner approving in chat, 2026-12-22)
+
+The subagent run stopped at Step 3 P3 (auto mode blocked production writes from a subagent). The owner chose to approve
+the steps in the owner-facing session; the main session ran Steps 3-10 from `SafeAscent-prodmain` (origin/main 495cb32).
+Every count matched the rehearsal (chain5) exactly.
+
+| Step | Expected | Actual |
+|---|---|---|
+| 3 P3 imports | 35 / 2 (+1 unchanged) / 10 overwritten; R5 dry run byte-equal to branch | same; `cmp` silent |
+| 3 P3b | owner-merge 12, overwritten []; r5-import 4; groups 48, review_pending 0 | same |
+| 3 P4 r5 --apply | ok, review_pending 0 | ok (903 s) |
+| 3 P5 | pairs 0; 4847\|48; accidents_clean 3001; verify r5 tests pass | same (3 passed) |
+| 4 | 0010s; phase 2 grants; ALL PHASE 2 ROLE CHECKS PASSED | same |
+| 5 states | 140 (132 foreign/8 us), 7, 891 (+7 already set); reruns 0; clean 3001 | same (140-row file includes owner's 2675 Lefroy → Alberta; counts unchanged) |
+| 5a d3-state-fix | 4 (NJ 2, TN 2); rerun already_set 4 | same |
+| 5b r3-v8 dry | 671 ids = chain5/r3_ids.txt; country 671, method 670, precision 202, latlon 464, mp_route_id 5; links_cleared fsc 197, foreign 132, slr 129 | same |
+| 5b apply | applied 2012; 4847\|48; clean 2564; CA 464 / MX 4, no route ids; links 751 | same (1578 s) |
+| 6 | areas 87, routes 107 new; sha 296c0d61…; re-plan unchanged; supplemental\|107\|107, mp\|168055\|163364 | same |
+| 7 | points 23413, scorable_routes_no_tz 0 | same |
+| 8 | held/kept `cmp` silent vs chain5 (458 / 513) | same |
+| 9 | dry held/kept/proposed 28; apply 28, legacy 326; rerun 0/28/326, held_now 133; 1076\|1065\|11; r10 326/35/98/507 | same |
+| 9b | 0014; phase 2 checks; multi_fatal 8; clean 2564 | same |
+| 9c | p3b 12\|4\|3; 0015; tags rows 97, tag 48, no 49, 8 → 52 | same |
+| 10 | 27 passed, 2 known failures | same 2 known failures |
+
+Snapshot `pre-d3` = br-fancy-resonance-ajrogl2d (kept). C3 not run (practice slice pending). Auto-deploy still OFF.
