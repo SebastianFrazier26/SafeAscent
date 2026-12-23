@@ -1823,6 +1823,31 @@ def test_r3_rerun_reads_a_d3_state_fix_over_a_stated_snapshot_state(monkeypatch)
         asyncio.run(scenario(sa_url(name)))
 
 
+@requires_pg
+def test_d3_state_sql_returns_the_latest_revision_a_fix_after_a_backfill():
+    async def scenario(url: str) -> None:
+        engine = create_async_engine(url)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(text(
+                    "INSERT INTO internal.accident_revisions (accident_id, field, old_value, new_value, method, "
+                    "rule_version, run_id) VALUES (3, 'state', NULL, 'Alberta', 'owner_backfill', 'd3-state-v1', "
+                    "gen_random_uuid())"))
+                await conn.execute(text(
+                    "INSERT INTO internal.accident_revisions (accident_id, field, old_value, new_value, method, "
+                    "rule_version, run_id) VALUES (3, 'state', 'Alberta', 'Montana', 'agent_correction', "
+                    "'d3-state-fix-v1', gen_random_uuid())"))
+                got = (await conn.execute(text(geocode.D3_STATE_SQL))).all()
+                rows = await geocode.raw_geo_rows(conn)
+            assert [tuple(r) for r in got] == [(3, "Montana", "d3-state-fix-v1")]
+            assert rows[3].state == "Montana"
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=GEO_SEED) as name:
+        asyncio.run(scenario(sa_url(name)))
+
+
 def test_a_foreign_row_never_has_its_snapshot_link_restored_and_a_us_row_still_does():
     # Owner, 2026-12-22: "'leave out' should mean no links too". Both rows had their link cleared by r3-v7 d1
     # (blank state); the D3 backfill then named a Canadian province for one and a US state for the other.

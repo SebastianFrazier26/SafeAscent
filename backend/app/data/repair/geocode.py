@@ -729,9 +729,10 @@ D3_STATE_FIX_PREFIX = "d3-state-fix-"
 
 
 def with_reviewed_states(rows: Mapping[int, GeoRow], revisions: Iterable[Sequence[object]]) -> dict[int, GeoRow]:
-    """Each accident's latest D3 state revision over its snapshot state. A d3-state-v1 backfill only fills a
-    blank (it never replaced a state); a d3-state-fix correction is the owner replacing a wrong one, so it wins
-    over a stated snapshot too."""
+    """Applies D3 state revisions over the snapshot states. Expects one revision per accident, already the latest
+    (as D3_STATE_SQL returns them); it does not pick among several. A d3-state-v1 backfill only fills a blank (it
+    never replaced a state); a d3-state-fix correction is the owner replacing a wrong one, so it wins over a stated
+    snapshot too."""
     out = dict(rows)
     for accident_id, state, version in revisions:
         row = out.get(int(str(accident_id)))
