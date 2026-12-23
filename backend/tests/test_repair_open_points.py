@@ -15,7 +15,7 @@ from app.data.repair import nominatim, review
 from app.data.repair import open_points as op
 from app.data.repair.__main__ import STEPS, build_parser
 from app.data.repair.framework import REPAIRABLE_FIELDS
-from app.data.repair.geocode import run_r3
+from app.data.repair.geocode import R3_VERSION, run_r3
 from app.ml.dataset import apply_google_fallback
 from app.ml.incidents import IncidentRow
 from tests.pgtest import fetch, migrated_db, requires_pg, run_sql, sa_url
@@ -163,6 +163,23 @@ def test_a_row_with_no_state_keeps_its_google_point():
 ])
 def test_skip_reason_protects_owner_decisions_and_moved_points(live, history, why):
     assert op.skip_reason((40.51, -105.51), live, history) == why
+
+
+CLEARED = [("state", "d3-state-fix-v1"), ("latlon", "r3-v9")]
+
+
+@pytest.mark.parametrize("live,method,history,why", [
+    (None, "fallback_state_contradiction", CLEARED, None),
+    (None, "fallback_state_contradiction", [("latlon", "r3-v9")], "point_removed"),
+    (None, "fallback_state_contradiction", [("state", "d3-state-v1"), ("latlon", "r3-v9")], "point_removed"),
+    (None, "gnis_rejected", CLEARED, "point_removed"),
+    (None, "fallback_state_contradiction", [("state", "d3-state-fix-v1"), ("latlon", "hand-v1")], "point_removed"),
+    (None, "fallback_state_contradiction", [*CLEARED, ("latlon", "r3-review-pick-v1")], "owner_decided"),
+    ((40.5, -105.5), "fallback_state_contradiction", CLEARED, "point_moved"),
+])
+def test_only_a_point_r3_cleared_after_an_owner_state_fix_is_decided_again(live, method, history, why):
+    assert op.skip_reason((40.51, -105.51), live, history, method) == why
+    assert op.state_fix_cleared(live, method, history) == (why is None)
 
 
 def test_changes_label_a_move_and_only_label_a_fallback():
@@ -870,3 +887,96 @@ def test_0020_rebuilds_on_0014s_columns_when_that_revision_ran_first():
                                           "WHERE table_name = 'accidents_clean' ORDER BY ordinal_position")]
         assert cols[-3:] == ["death_count", "severity_level", "coord_source"]
         assert tuple(cols[:-1]) == m.NAMES_0014
+
+
+# Accident 3618's shape (owner ruling 2026-12-23): a Google point in NC, the state corrected to TN
+# by d3-state-fix, the point then cleared by R3 as a state contradiction. Row 16 is cleared the
+# same way without a state fix. Summit 20 near the Google point is what makes R3 contradict it; the
+# clear is recorded under an older R3 version, so the current one would write afresh without its guard.
+STATE_FIX_SEED = SEED + """
+INSERT INTO gnis_summits (gnis_id, name, name_key, state_code, lat, lon) VALUES
+  (20, 'Fixture Piedmont Knob', 'fixture piedmont knob', 'NC', 35.77, -79.03);
+INSERT INTO accidents (accident_id, source, source_id, mountain, location, state, latitude, longitude, mp_route_id, description) VALUES
+  (15, 'AAC', 'a15', 'Rainbow Falls', NULL, 'North Carolina', 35.7595731, -79.0192997, NULL, NULL),
+  (16, 'AAC', 'a16', 'Rainbow Falls', NULL, 'North Carolina', 35.7595731, -79.0192997, NULL, NULL);
+INSERT INTO internal.accidents_raw (accident_id, source, source_id, mountain, state, latitude, longitude, mp_route_id)
+  SELECT accident_id, source, source_id, mountain, state, latitude, longitude, mp_route_id FROM accidents
+  WHERE accident_id IN (15, 16);
+INSERT INTO internal.accident_revisions (accident_id, field, old_value, new_value, method, rule_version, run_id) VALUES
+  (15, 'state', 'North Carolina', 'Tennessee', 'agent_correction', 'd3-state-fix-v1', gen_random_uuid()),
+  (15, 'latlon', '35.759573,-79.019300', NULL, 'fallback_state_contradiction', 'r3-v8', gen_random_uuid()),
+  (16, 'latlon', '35.759573,-79.019300', NULL, 'fallback_state_contradiction', 'r3-v8', gen_random_uuid());
+UPDATE accidents SET state = 'Tennessee' WHERE accident_id = 15;
+UPDATE accidents SET latitude = NULL, longitude = NULL, geocode_precision = 'unknown',
+  geocode_method = 'fallback_state_contradiction' WHERE accident_id IN (15, 16);
+"""
+STATE_FIX_GNIS = [
+    "feature_id|feature_name|feature_class|state_name|prim_lat_dec|prim_long_dec",
+    "1298829|Rainbow Falls|Falls|Tennessee|35.6623273|-83.4640978",
+    "1000001|Fixture Piedmont Falls|Falls|North Carolina|35.77|-79.03",
+]
+# The columns of the prepared 3618 file (r3o_point_3618_2026-12-23.csv), which serves as both
+# the review file and the points file.
+POINT_3618 = {
+    "accident_id": "15", "state": "Tennessee", "mountain": "Rainbow Falls", "google_lat": "35.7595731",
+    "google_lon": "-79.0192997", "verdict": "open_point", "pick": "gnis:1298829", "source": "gnis_domesticnames",
+    "open_name": "Rainbow Falls", "open_lat": "35.6623273", "open_lon": "-83.4640978", "km_from_google": "401.4",
+    "reason": "fixture", "reviewer": "agent",
+}
+
+
+@requires_pg
+def test_a_point_r3_cleared_after_a_state_fix_is_placed_in_the_corrected_state_and_kept_from_r3(tmp_path, monkeypatch):
+    monkeypatch.setattr(review, "REVIEW_DIR", tmp_path)
+    gnis = tmp_path / "gnis.txt"
+    gnis.write_text("\n".join(STATE_FIX_GNIS) + "\n", encoding="utf-8")
+    good = _picks_file(tmp_path / "3618.csv", [POINT_3618])
+    nc = _picks_file(tmp_path / "nc.csv", [POINT_3618 | {"pick": "gnis:1000001", "open_name": "Fixture Piedmont Falls",
+                                                         "open_lat": "35.77", "open_lon": "-79.03"}])
+    keep = _picks_file(tmp_path / "keep.csv", [dict.fromkeys(POINT_3618, "") | {
+        "accident_id": "15", "pick": "google_fallback", "reviewer": "agent"}])
+    unfixed = _picks_file(tmp_path / "16.csv", [POINT_3618 | {"accident_id": "16"}])
+
+    def args(path, **kw):
+        return _args(tmp_path / "unused.json", without_nominatim=True, review_file=str(path), reviewer="agent",
+                     points_file=str(path), gnis_file=str(gnis), **kw)
+
+    async def scenario(url):
+        engine = create_async_engine(url)
+        try:
+            async with engine.begin() as conn:
+                ran = await op.run_r3o(conn, _args(tmp_path / "unused.json", without_nominatim=True, apply=True))
+            assert ran["state_fix_cleared"] == 1 and ran["skipped"]["point_removed"] == 1
+            async with engine.connect() as conn:
+                # No open match: the row stays cleared and is not labelled google_fallback.
+                assert await _rows(conn, "SELECT latitude, coord_source FROM accidents WHERE accident_id = 15") == [(None, None)]
+                assert await _rows(conn, "SELECT count(*) FROM internal.accident_revisions "
+                                         "WHERE accident_id = 15 AND rule_version LIKE 'r3o-%'") == [(0,)]
+            async with engine.begin() as conn:
+                # Row 16 has no state fix: still skipped, so it has no pool entry and its pick is no candidate.
+                with pytest.raises(ValueError, match="gnis:1298829"):
+                    await op.run_r3o_review_import(conn, args(unfixed))
+                with pytest.raises(ValueError, match="no point to keep"):
+                    await op.run_r3o_review_import(conn, args(keep))
+                outside = await op.run_r3o_review_import(conn, args(nc, apply=True))
+                assert outside["refused_rows"] == {"15": "outside_state"} and outside["applied"] == 0
+                done = await op.run_r3o_review_import(conn, args(good, apply=True))
+                assert done["refused"] == {} and done["report"]["accepted"] == 1
+            async with engine.begin() as conn:
+                rerun = await op.run_r3o(conn, _args(tmp_path / "unused.json", without_nominatim=True, apply=True))
+                assert rerun["state_fix_cleared"] == 0 and rerun["skipped"]["agent_decided"] == 1
+                r3 = await run_r3(conn, argparse.Namespace(apply=True))
+                # Rows 1-3 (placed by r3o above) and 15.
+                assert r3["skipped"]["open_point"] == 4
+            async with engine.connect() as conn:
+                got = await _rows(conn, "SELECT latitude, longitude, geocode_precision, geocode_method, coord_source "
+                                        "FROM accidents WHERE accident_id = 15")
+                late = (await conn.execute(text("SELECT count(*) FROM internal.accident_revisions "
+                                                "WHERE accident_id = 15 AND rule_version = :v"), {"v": R3_VERSION})).scalar()
+            assert got == [(35.6623273, -83.4640978, "area", "agent_open_pick", "gnis")]
+            assert late == 0
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=STATE_FIX_SEED) as name:
+        asyncio.run(scenario(sa_url(name)))
