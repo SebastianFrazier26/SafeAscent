@@ -268,7 +268,7 @@ def build_candidate(loaded: Loaded, *, today: date, t0: float, benchmark: bool) 
     bundle = fit.to_bundle(version, th, cells)
     bundle_bytes = bundle.to_bytes()
     stab = stability(raw, params, th, cutoff=None)
-    counts_by_conf = conf_counts(cells, fit.summarize(cells, fit.y_train, th), loaded.routes)
+    counts_by_conf = conf_counts(cells, fit.summarize(cells, fit.y_train, th, fit.evidence_train), loaded.routes)
     metrics: dict[str, Any] = suite.to_dict()
     metrics["prospective_kernel"], metrics["prospective_kernel_reason"] = (
         (None, suite.prospective_reason) if suite.prospective is None
@@ -309,7 +309,7 @@ async def record(conn: AsyncConnection, loaded: Loaded, cand: Candidate, *, toda
         data_cutoff=loaded.raw.production_cutoff, exposure_as_of=loaded.raw.production_cutoff,
         metrics=cand.metrics, thresholds=_clean(thresholds_json(cand.thresholds)), model_card=cand.model_card,
         bundle=cand.bundle, parent_version=None if act is None else act.version)
-    summary = cand.fit.summarize(cand.cells, cand.fit.y_train, cand.thresholds)
+    summary = cand.fit.summarize(cand.cells, cand.fit.y_train, cand.thresholds, cand.fit.evidence_train)
     n = await write_scores(conn, cand.version, cand.cells, summary, loaded.routes)
     month = today.month
 

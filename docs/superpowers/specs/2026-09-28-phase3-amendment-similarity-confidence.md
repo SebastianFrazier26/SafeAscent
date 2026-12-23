@@ -107,6 +107,7 @@ MVP-1 therefore needs elevation and climate normals in `route_static_features` (
   - **Insufficient:** gray, no number.
 - **Stored per row:** `conf_level`, `n_eff_geo`, `n_eff_feature`, `rr_q05`, `rr_q95` (adds 3 columns to `route_daily_scores`, P3:158).
 - The Ascents tab uses the same fields.
+- **Likely dates (owner decision 2026-12-23):** an accident whose day is only `likely` (R2l lookups) counts 1.0 in the fit, the RR and its interval, but 0.8 (`DatePolicy.likely_evidence_weight`) in the evidence behind the level: `n_eff_geo`, `n_eff_feature` and the own-incident arm of the "high" gate (`y_own >= n_own`). The interval width that sets the level is the risk interval, unchanged; only the evidence cap moves, so a route held at "high" by likely-dated evidence alone can drop to the level its width gives without the gate. The stored and shown evidence counts are these down-weighted ones.
 - The old response `confidence` (0-100) is still advertised in the `predict.py:89-91` docstring but no longer exists in the schema. Delete that stale text.
 
 ### 3.4 Replacing "accidents per 1,000 ascents" (owner decision 2026-09-28)
