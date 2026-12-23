@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.data.repair import activity, area_weekly, d3_apply, dates, death_tags, dedupe, experience, geocode, legacy_links, severity
+from app.data.repair import activity, area_weekly, d3_apply, dates, death_tags, dedupe, experience, geocode, legacy_links, open_points, severity
 
 Step = Callable[[AsyncConnection, argparse.Namespace], Awaitable[dict[str, object]]]
 STEPS: dict[str, Step] = {
@@ -32,6 +32,10 @@ STEPS: dict[str, Step] = {
     "r3-plot-import": geocode.run_r3_plot_import,
     "r3-ambiguous-export": geocode.run_r3_ambiguous_export,
     "r3-ambiguous-import": geocode.run_r3_ambiguous_import,
+    "r3o": open_points.run_r3o,
+    "r3o-queries": open_points.run_r3o_queries,
+    "r3o-review-export": open_points.run_r3o_review_export,
+    "r3o-review-import": open_points.run_r3o_review_import,
     "r4": activity.run_r4,
     "r4-golden-export": activity.run_r4_golden_export,
     "r4-review-export": activity.run_r4_review_export,
@@ -74,6 +78,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--seed", type=int, help="golden exports: draw seed (default 4 for r4, 12 for r12)")
     parser.add_argument("--scale", type=float, default=1.0, help="golden exports: multiply every stratum quota (default 1.0)")
+    parser.add_argument(
+        "--without-nominatim", action="store_true",
+        help="r3o*: leave Nominatim out (rows it would have asked about stay google_fallback) instead of refusing while queries are uncached",
+    )
+    parser.add_argument(
+        "--reviewer", choices=["owner", "agent"],
+        help="r3o-review-import (required): who decided the picks; an agent's are recorded apart from the owner's",
+    )
+    parser.add_argument(
+        "--points-file",
+        help="r3o-review-import --reviewer agent: the agent's points (source, open_lat, open_lon) for rows left at google_fallback",
+    )
+    parser.add_argument("--gnis-file", help="r3o-review-import --points-file: GNIS DomesticNames national file (zip or txt) to check gnis: refs")
+    parser.add_argument("--state-file", help="r3o-review-import --points-file: no-state research CSV (accident_id, proposed_state) for rows with no state")
+    parser.add_argument("--nominatim-cache", help="r3o*: Nominatim cache file (default data/geocode_cache/nominatim.json)")
     return parser
 
 

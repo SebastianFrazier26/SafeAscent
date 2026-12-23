@@ -75,11 +75,12 @@ non-incident ERA5 rows older than 3 years.
 
 ## Migration chain
 
-`0021` is numbered after the highest revision claimed on any branch (`0020`, #73) but chained right after `0015`
-(main session, 2026-12-22): `0010 -> 0010s -> 0014 -> 0015 -> 0021 -> 0011 -> 0012 -> 0013`. It needs only `0004`'s
+`0021` is numbered after the highest revision claimed on any branch (`0020`, #73) and chained before `0011` (main
+session, 2026-12-22; re-chained 2026-12-23): `0010 -> 0010s -> 0014 -> 0015 -> 0016 -> 0017 -> 0020 -> 0021 -> 0019 ->
+0011 -> 0012 -> 0013`. It needs only `0004`'s
 schema `internal` and `0007`'s tables, so the weather run does not wait for Stages E2-G. The branch is stacked on #70
-(which holds #53 and #54). `grants_phase2.sql`/`verify_roles_phase2.sql` rank block `0021` at 10.4, after `0015`
-(10.3) and before `0011`, in both the block-order and the alembic_version presence checks.
+(which holds #53 and #54). `grants_phase2.sql`/`verify_roles_phase2.sql` rank block `0021` at 10.7, after `0020`
+(10.6) and before `0011`, in both the block-order and the alembic_version presence checks.
 
 ## Storage (Neon project on the Launch plan; branch logical size limit 16 TB)
 

@@ -352,3 +352,14 @@ def test_seasonal_patterns_exclude_future_dates_and_name_no_safest_month(seeded_
 @pytest.mark.parametrize("params", [{"lat": 91, "lon": 0, "radius_km": 5}, {"lat": 0, "lon": -181, "radius_km": 5}])
 def test_accident_list_rejects_out_of_range_coordinates(seeded_db, params):
     asyncio.run(_get(seeded_db, "/api/v1/accidents", expect=422, **params))
+
+
+def test_route_accidents_never_return_a_google_fallback_point(seeded_db, no_weather_calls):
+    _seed(seeded_db, "UPDATE accidents SET coord_source = 'google_fallback' WHERE accident_id = 13; "
+                     "UPDATE accidents SET coord_source = 'gnis' WHERE accident_id = 12;")
+    data = asyncio.run(_get(seeded_db, f"/api/v1/mp-routes/{THIRD_ROUTE}/accidents"))
+    by_id = {a["accident_id"]: a for a in data["accidents"]}
+    assert by_id[13]["coordinates"] is None
+    assert by_id[13]["distance_km"] is not None
+    assert by_id[12]["coordinates"] == {"lat": 40.006, "lon": -105.0}
+    assert by_id[11]["coordinates"] == {"lat": 40.005, "lon": -105.0}

@@ -543,6 +543,31 @@ def changes_for(fix: GeoFix) -> list[Change]:
     return changes
 
 
+GOOGLE_MIN_DECIMALS = 5
+
+
+def decimals(value: float) -> int:
+    # repr is the shortest round-trip text, as Postgres prints float8, so 39.12 never reads as 39.1200000001.
+    _, _, frac = repr(float(value)).partition(".")
+    return 0 if frac == "0" else len(frac)
+
+
+def google_like(lat: float | None, lon: float | None) -> bool:
+    """r3o's stand-in for "Google geocoded this point" (open_points module doc)."""
+    return lat is not None and lon is not None and max(decimals(lat), decimals(lon)) >= GOOGLE_MIN_DECIMALS
+
+
+def coord_source_follow(
+    accident_id: int, location: tuple[float, float] | None | KeepType, live_source: str | None, method: str,
+) -> list[Change]:
+    """r3o's coord_source label (0020) describes the point, so an R3 move or null relabels it: a
+    summit move is GNIS's, a null has no source. Rows r3o never labelled are left alone."""
+    if live_source is None or isinstance(location, KeepType):
+        return []
+    new = None if location is None else "gnis"
+    return [] if new == live_source else [Change(accident_id, "coord_source", new, method)]
+
+
 NOT_IN_SNAPSHOT = "not_in_snapshot"
 SNAPSHOT_POINT = "snapshot_point"
 MOVED_BY_OTHER_RULE = "moved_by_other_rule"
@@ -572,7 +597,7 @@ def _r3_owns_link(history: Sequence[tuple[str, str]]) -> bool:
 def snapshot_fixes(
     raw: Mapping[int, GeoRow], live: Mapping[int, LiveRow], index: SummitIndex, mp_index: MpAreaIndex,
     history: History, live_links: Mapping[int, int | None] | None = None,
-    state_level_routes: frozenset[int] = frozenset(),
+    state_level_routes: frozenset[int] = frozenset(), live_sources: Mapping[int, str | None] | None = None,
 ) -> tuple[list[GeoFix], list[Change], Counter[str]]:
     """Decisions come from the pre-repair snapshot only (G17 principle, as R1): a hand edit to
     a live row, or R3's own earlier moves and nulls, never feed a later run. A kept point is
@@ -599,6 +624,11 @@ def snapshot_fixes(
         if _owner_decided(past):
             skipped["owner_decided"] += 1
             continue
+        if any(field == LOCATION and version.startswith("r3o-") for field, version in past):
+            # r3o (2026-12-22) replaced a Google point with an open one; deciding from the snapshot
+            # would put the Google point back.
+            skipped["open_point"] += 1
+            continue
         if _labelled_elsewhere(precision, past):
             skipped["labelled_elsewhere"] += 1
             continue
@@ -617,6 +647,7 @@ def snapshot_fixes(
                     changes.append(Change(accident_id, LOCATION, (row.lat, row.lon), SNAPSHOT_POINT))
         fixes.append(fix)
         changes += changes_for(fix)
+        changes += coord_source_follow(accident_id, fix.location, (live_sources or {}).get(accident_id), fix.method)
         if (
             row is not None and row.mp_route_id is not None and not fix.clear_route_link and _r3_owns_link(past)
             and (live_links is None or live_links.get(accident_id) is None)
@@ -830,16 +861,21 @@ async def _history(conn: AsyncConnection) -> dict[int, list[tuple[str, str]]]:
     return history
 
 
+async def _live_sources(conn: AsyncConnection) -> dict[int, str | None]:
+    return {_id(r): _str(r["coord_source"]) for r in await fetch_accidents(conn, ["coord_source"])}
+
+
 async def run_r3(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, object]:
     raw = await raw_geo_rows(conn)
     index = await _index(conn)
-    rows = await fetch_accidents(conn, ["latitude", "longitude", "geocode_precision", "mp_route_id"])
+    rows = await fetch_accidents(conn, ["latitude", "longitude", "geocode_precision", "mp_route_id", "coord_source"])
     live: dict[int, LiveRow] = {
         _id(r): (_float(r["latitude"]), _float(r["longitude"]), _str(r["geocode_precision"])) for r in rows
     }
     links = {_id(r): int(str(r["mp_route_id"])) if r["mp_route_id"] is not None else None for r in rows}
     fixes, changes, skipped = snapshot_fixes(
-        raw, live, index, await _mp_index(conn), await _history(conn), links, await _state_level_routes(conn)
+        raw, live, index, await _mp_index(conn), await _history(conn), links, await _state_level_routes(conn),
+        {_id(r): _str(r["coord_source"]) for r in rows},
     )
     report = ValidationReport("repair:r3")
     methods: Counter[str] = Counter()
@@ -946,11 +982,17 @@ async def run_r3a_export(conn: AsyncConnection, args: argparse.Namespace) -> dic
     }
 
 
-def rejection_changes(row: GeoRow) -> list[Change]:
-    """A move the owner rejected goes back to its snapshot point, untrusted, into the review pool."""
+def rejection_changes(row: GeoRow, live_source: str | None = None) -> list[Change]:
+    """A move the owner rejected goes back to its snapshot point, untrusted, into the review pool.
+    R3a moves only unlinked rows, so an AAC snapshot point there that looks like Google's is Google's
+    (labelled google_fallback: r3o never decides an owner-decided row)."""
     point = (row.lat, row.lon) if row.lat is not None and row.lon is not None else None
     country = "US" if state_code(row.state) else None
-    return changes_for(GeoFix(row.accident_id, point, "unknown", "gnis_rejected", country))
+    changes = changes_for(GeoFix(row.accident_id, point, "unknown", "gnis_rejected", country))
+    source = "google_fallback" if row.family == "aac" and google_like(row.lat, row.lon) else None
+    if source != live_source:
+        changes.append(Change(row.accident_id, "coord_source", source, "gnis_rejected"))
+    return changes
 
 
 async def run_r3a_import(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, object]:
@@ -959,12 +1001,13 @@ async def run_r3a_import(conn: AsyncConnection, args: argparse.Namespace) -> dic
     decisions = review.read_decisions(Path(args.review_file), key="accident_id", decision_column="correct", allowed=YES_NO)
     refuse_ineligible(decisions, {_id(r) for r in await r3a_check_pool(conn)})
     raw = await raw_geo_rows(conn)
+    sources = await _live_sources(conn)
     rejected = sorted(a for a, v in decisions.items() if v == "no")
     report = ValidationReport("repair:r3a-reject")
     changes: list[Change] = []
     for accident_id in rejected:
         report.quarantine(str(accident_id), "gnis_rejected")
-        changes += rejection_changes(raw[accident_id])
+        changes += rejection_changes(raw[accident_id], sources.get(accident_id))
     apply = bool(getattr(args, "apply", False))
     if apply:
         check = await record_check(conn, "repair:r3a-check", decisions)
@@ -1039,14 +1082,19 @@ def review_candidates(row: GeoRow, index: SummitIndex) -> list[Summit]:
     return sorted(hits, key=lambda s: s.gnis_id)
 
 
-def owner_review_changes(accident_id: int, choice: str, candidates: Sequence[Summit]) -> list[Change]:
+def owner_review_changes(
+    accident_id: int, choice: str, candidates: Sequence[Summit], live_source: str | None = None,
+) -> list[Change]:
     if choice == "none":
         return []
     picked = [s for s in candidates if str(s.gnis_id) == choice]
     if not picked:
         raise ValueError(f"accident {accident_id}: gnis_id {choice} is not a candidate for this row")
     s = picked[0]
-    return changes_for(GeoFix(accident_id, (s.lat, s.lon), "area", "owner_summit", "US"))
+    point = (s.lat, s.lon)
+    return changes_for(GeoFix(accident_id, point, "area", "owner_summit", "US")) + coord_source_follow(
+        accident_id, point, live_source, "owner_summit"
+    )
 
 
 MAX_LISTED_CANDIDATES = 30
@@ -1096,8 +1144,9 @@ async def run_r3_ambiguous_import(conn: AsyncConnection, args: argparse.Namespac
     refuse_ineligible(decisions, set(candidates))
     report = ValidationReport("repair:r3-review")
     changes: list[Change] = []
+    sources = await _live_sources(conn)
     for accident_id, choice in decisions.items():
-        row_changes = owner_review_changes(accident_id, choice, candidates[accident_id])
+        row_changes = owner_review_changes(accident_id, choice, candidates[accident_id], sources.get(accident_id))
         if row_changes:
             report.accept()
         else:

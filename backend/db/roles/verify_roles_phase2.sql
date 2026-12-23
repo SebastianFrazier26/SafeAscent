@@ -42,9 +42,9 @@ INSERT INTO block_objects VALUES
   ('0021', 'internal.weather_archive', 'r');
 
 -- active: every relation of the block exists, so all of its expectations below apply.
--- rank: chain order, as grants_phase2.sql (0010s, 0014, 0015 and 0021 run between 0010 and 0011).
+-- rank: chain order, as grants_phase2.sql (0010s, 0014, 0015, 0016, 0017, 0020 and 0021 run between 0010 and 0011).
 CREATE TEMP TABLE blocks AS
-SELECT o.rev, CASE o.rev WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 WHEN '0021' THEN 10.4 ELSE o.rev::numeric END AS rank,
+SELECT o.rev, CASE o.rev WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 WHEN '0016' THEN 10.4 WHEN '0017' THEN 10.5 WHEN '0020' THEN 10.6 WHEN '0021' THEN 10.7 ELSE o.rev::numeric END AS rank,
        bool_and(r.tbl IS NOT NULL) AS active, bool_or(r.tbl IS NOT NULL) AS present
 FROM block_objects o LEFT JOIN rels r ON r.tbl = o.tbl
 GROUP BY o.rev;
@@ -88,7 +88,7 @@ SELECT 'alembic_version holds exactly one NNNN_ (or NNNNs_) revision',
        :recorded_count = 1 AND :'recorded_version' ~ '^[0-9]{4}s?_'
 UNION ALL
 SELECT 'migration block ' || b.rev || ' presence matches alembic_version',
-       coalesce(b.present = (b.rank <= CASE (substring(:'recorded_version' from '^[0-9]{4}s?(?=_)')) WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 WHEN '0021' THEN 10.4 ELSE (substring(:'recorded_version' from '^[0-9]{4}s?(?=_)'))::numeric END), false)
+       coalesce(b.present = (b.rank <= CASE (substring(:'recorded_version' from '^[0-9]{4}s?(?=_)')) WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 WHEN '0016' THEN 10.4 WHEN '0017' THEN 10.5 WHEN '0020' THEN 10.6 WHEN '0021' THEN 10.7 ELSE (substring(:'recorded_version' from '^[0-9]{4}s?(?=_)'))::numeric END), false)
 FROM blocks b;
 
 INSERT INTO role_checks
@@ -296,7 +296,9 @@ cols AS (
                        'year_source', 'year_lo', 'year_hi', 'geocode_precision', 'geocode_method',
                        'activity_class', 'activity_rule_version', 'inclusion_flag', 'incident_group_id',
                        'is_canonical', 'severity_scale', 'excluded_reason', 'source_url', 'updated_at',
-                       'exp_years_climbing', 'exp_stated_level', 'exp_first_season', 'guided', 'exp_rule_version')
+                       'exp_years_climbing', 'exp_stated_level', 'exp_first_season', 'guided', 'exp_rule_version',
+                       -- 0020's column: no row for it before 0020, so it needs no block flag.
+                       'coord_source')
            OR ((SELECT active FROM at5) AND a.attname = 'mp_route_id')
            OR ((SELECT active FROM at7) AND a.attname = 'tz')
            OR ((SELECT active FROM at10) AND a.attname = 'state')

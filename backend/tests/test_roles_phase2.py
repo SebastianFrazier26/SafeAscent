@@ -886,7 +886,7 @@ STAGED_MUTATIONS: dict[str, list[tuple[str, str, str | None]]] = {
          "ingest DELETE on public.supplemental_areas matches the expected set",
          "REVOKE DELETE ON public.supplemental_areas FROM ingest"),
     ],
-    # 0021 runs after 0015 and before 0011 (chain order 2026-12-22): verify ranks it 10.4, so at 0021 an absent 0011
+    # 0021 runs after 0020 and before 0011 (re-chain 2026-12-23): verify ranks it 10.7, so at 0021 an absent 0011
     # is expected. Nothing bought is deleted; rerunning the grants revokes a stray DELETE.
     "0021_weather_archive": [
         ("GRANT DELETE ON internal.weather_archive TO ingest",

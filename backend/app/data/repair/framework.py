@@ -28,6 +28,8 @@ REPAIRABLE_FIELDS = frozenset(
         "mp_route_id",
         # D3 (d3-state-v1, owner 2026-12-21): the reviewed backfill fills a blank state, never replaces one.
         "state",
+        # r3o (0020): which open source replaced a Google point, or google_fallback.
+        "coord_source",
     }
 )
 READABLE_COLUMNS = REPAIRABLE_FIELDS | {
