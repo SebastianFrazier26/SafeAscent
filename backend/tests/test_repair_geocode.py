@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import csv
 import json
+from dataclasses import replace
 
 import pytest
 from sqlalchemy import text
@@ -45,6 +46,7 @@ from app.data.repair.geocode import (
     run_r3_plot_import,
     run_r3a_export,
     run_r3a_import,
+    with_reviewed_states,
 )
 from app.pipelines.geo import haversine_km
 from app.pipelines.gnis import Summit
@@ -1752,4 +1754,188 @@ def test_r3_reads_the_reviewed_d3_state_for_a_blank_snapshot_state(monkeypatch):
             await engine.dispose()
 
     with migrated_db(seed_sql=GEO_SEED) as name:
+        asyncio.run(scenario(sa_url(name)))
+
+
+def test_a_state_fix_replaces_a_stated_snapshot_state_and_a_backfill_never_does():
+    raw = {i: row(i, state=st) for i, st in ((1, "Pennsylvania"), (2, None), (3, "  "), (4, "Kentucky"))}
+    got = with_reviewed_states(raw, [
+        (1, "New Jersey", "d3-state-fix-v1"), (2, "Alberta", "d3-state-v1"), (3, "Ohio", "d3-state-fix-v1"),
+        (4, "Ohio", "d3-state-v1"), (5, "Utah", "d3-state-fix-v1"), (4, None, "d3-state-fix-v1"),
+    ])
+    assert {i: r.state for i, r in got.items()} == {1: "New Jersey", 2: "Alberta", 3: "Ohio", 4: "Kentucky"}
+    assert raw[1].state == "Pennsylvania"
+
+
+def test_r3v9_differs_from_r3v8_only_on_the_rows_a_state_fix_corrected():
+    # r3-v8 read only blank-state backfills; r3-v9 also reads d3-state-fix. 900000503 named Oregon at a California
+    # point (contradiction, point dropped); the owner corrected it to California, so it keeps the fallback point.
+    raw = _state_rows()
+    backfills = [(900000505, "AK", "d3-state-v1"), (900000504, "Oregon", "d3-state-v1")]
+    fix = [(900000503, "California", "d3-state-fix-v1")]
+    index = SummitIndex([GLIMMET])
+    v8_rows = {i: r for i, r in raw.items()}
+    for aid, state, _ in backfills:
+        if not (v8_rows[aid].state or "").strip():
+            v8_rows[aid] = replace(v8_rows[aid], state=state)
+    v8, v8_changes = _state_fixes(v8_rows, index)
+    v9, v9_changes = _state_fixes(with_reviewed_states(raw, backfills + fix), index)
+    assert _state_fixes(with_reviewed_states(raw, backfills), index) == (v8, v8_changes)
+    assert v8[900000503] == (None, "unknown", geocode.STATE_CONTRADICTION, "US")
+    assert v9[900000503] == (KEEP, "region_fallback", "fallback_state", "US")
+    assert {i: f for i, f in v9.items() if i != 900000503} == {i: f for i, f in v8.items() if i != 900000503}
+    assert [c for c in v9_changes if c.accident_id != 900000503] == [c for c in v8_changes if c.accident_id != 900000503]
+
+
+@requires_pg
+def test_r3_rerun_reads_a_d3_state_fix_over_a_stated_snapshot_state(monkeypatch):
+    async def scenario(url: str) -> None:
+        engine = create_async_engine(url)
+        try:
+            current = geocode.R3_VERSION
+            monkeypatch.setattr(geocode, "R3_VERSION", "r3-v8")
+            async with engine.begin() as conn:
+                await run_r3(conn, argparse.Namespace(apply=True))
+            monkeypatch.setattr(geocode, "R3_VERSION", current)
+            async with engine.begin() as conn:
+                # With no correction recorded, the new version writes nothing over r3-v8's output.
+                assert (await run_r3(conn, argparse.Namespace(apply=False)))["would_change_ids"] == []
+                # d3-state-fix corrected row 2's recorded state (audited); the snapshot still holds the wrong one.
+                await conn.execute(text("UPDATE accidents SET state = 'Colorado' WHERE accident_id = 2"))
+                await conn.execute(text(
+                    "INSERT INTO internal.accident_revisions (accident_id, field, old_value, new_value, method, "
+                    "rule_version, run_id) VALUES (2, 'state', 'Argentina', 'Colorado', 'agent_correction', "
+                    "'d3-state-fix-v1', gen_random_uuid())"))
+                dry = await run_r3(conn, argparse.Namespace(apply=False))
+                assert dry["would_change_ids"] == [2]
+                await run_r3(conn, argparse.Namespace(apply=True))
+            async with engine.begin() as conn:
+                again = await run_r3(conn, argparse.Namespace(apply=False))
+            async with engine.connect() as conn:
+                got = await _rows(conn, "SELECT accident_id, latitude, longitude, country FROM accidents "
+                                        "WHERE accident_id = 2")
+            assert got == [(2, 40.0, -105.0, "US")]
+            assert again["would_change_ids"] == []
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=GEO_SEED) as name:
+        asyncio.run(scenario(sa_url(name)))
+
+
+@requires_pg
+def test_d3_state_sql_returns_the_latest_revision_a_fix_after_a_backfill():
+    async def scenario(url: str) -> None:
+        engine = create_async_engine(url)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(text(
+                    "INSERT INTO internal.accident_revisions (accident_id, field, old_value, new_value, method, "
+                    "rule_version, run_id) VALUES (3, 'state', NULL, 'Alberta', 'owner_backfill', 'd3-state-v1', "
+                    "gen_random_uuid())"))
+                await conn.execute(text(
+                    "INSERT INTO internal.accident_revisions (accident_id, field, old_value, new_value, method, "
+                    "rule_version, run_id) VALUES (3, 'state', 'Alberta', 'Montana', 'agent_correction', "
+                    "'d3-state-fix-v1', gen_random_uuid())"))
+                got = (await conn.execute(text(geocode.D3_STATE_SQL))).all()
+                rows = await geocode.raw_geo_rows(conn)
+            assert [tuple(r) for r in got] == [(3, "Montana", "d3-state-fix-v1")]
+            assert rows[3].state == "Montana"
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=GEO_SEED) as name:
+        asyncio.run(scenario(sa_url(name)))
+
+
+def test_a_foreign_row_never_has_its_snapshot_link_restored_and_a_us_row_still_does():
+    # Owner, 2026-12-22: "'leave out' should mean no links too". Both rows had their link cleared by r3-v7 d1
+    # (blank state); the D3 backfill then named a Canadian province for one and a US state for the other.
+    canadian = row(900000770, mountain="Quillet Crag", state="British Columbia", lat=40.0, lon=-81.0, mp=900000750)
+    ohio = row(900000771, mountain="Quillet Crag", state="OH", lat=40.0, lon=-81.0, mp=900000750)
+    raw = {r.accident_id: r for r in (canadian, ohio)}
+    live = {900000770: (40.0, -81.0, "unknown"), 900000771: (40.0, -81.0, "unknown")}
+    history = {900000770: R3_CLEARED_LINK, 900000771: R3_CLEARED_LINK}
+    fixes, changes, _ = snapshot_fixes(raw, live, INDEX, NO_MP, history, {900000770: None, 900000771: None})
+    assert [(f.method, f.country, f.clear_route_link) for f in fixes] == [
+        (geocode.FOREIGN_PLACE, "CA", True), ("route_link", "US", False)]
+    assert [(c.accident_id, c.new_value, c.method) for c in changes if c.field == "mp_route_id"] == [
+        (900000770, None, geocode.FOREIGN_PLACE), (900000771, 900000750, geocode.LINK_RESTORED)]
+
+
+def test_a_foreign_row_loses_a_live_link_whoever_wrote_it_and_an_unlinked_one_proposes_nothing():
+    unlinked = row(900000772, mountain="Synthetic Peak", state="Yukon", lat=60.7, lon=-135.0)
+    assert not geocode_fix(unlinked, INDEX, set()).clear_route_link
+    live = {900000772: (60.7, -135.0, None)}
+    _, changes, _ = snapshot_fixes({900000772: unlinked}, live, INDEX, NO_MP, {}, {900000772: None})
+    assert not any(c.field == "mp_route_id" for c in changes)
+    # A link written after the snapshot (by another rule or by hand) goes too.
+    fixes, changes, _ = snapshot_fixes({900000772: unlinked}, live, INDEX, NO_MP, {}, {900000772: 900000750})
+    assert fixes[0].clear_route_link
+    assert [(c.new_value, c.method) for c in changes if c.field == "mp_route_id"] == [(None, geocode.FOREIGN_PLACE)]
+    linked = row(900000773, mountain="Synthetic Peak", state="Alberta", lat=51.0, lon=-115.0, mp=900000750)
+    assert [(c.field, c.new_value) for c in changes_for(geocode_fix(linked, INDEX, set())) if c.field == "mp_route_id"] == [
+        ("mp_route_id", None)]
+
+
+LEFT_OUT_SEED = """
+INSERT INTO mp_locations (mp_id, name, latitude, longitude) VALUES (900000900, 'Fixture Area', 44.0, -71.0);
+INSERT INTO mp_routes (mp_route_id, name, location_id, type) VALUES (900000900, 'Fixture Line', 900000900, 'Trad');
+INSERT INTO gnis_summits (gnis_id, name, name_key, state_code, lat, lon) VALUES
+  (10, 'Mount Rainier', 'rainier', 'WA', 46.853, -121.76),
+  (1423626, 'McKinley Peak', 'mckinley', 'AK', 61.0, -147.0);
+INSERT INTO accidents (accident_id, source, source_id, mountain, state, latitude, longitude, mp_route_id) VALUES
+  (11, 'AAC', 'a11', 'Quillet Crag', NULL, 40.0, -81.0, 900000900),
+  (12, 'AAC', 'a12', 'Quillet Crag', NULL, 40.0, -81.0, 900000900),
+  (13, 'AAC', 'a13', 'Synthetic Peak', 'British Columbia', 50.0, -120.0, 900000900),
+  (14, 'AAC', 'a14', 'Synthetic Peak', 'British Columbia', 50.1, -120.1, NULL);
+INSERT INTO internal.accidents_raw (accident_id, source, source_id, mountain, state, latitude, longitude, mp_route_id)
+  SELECT accident_id, source, source_id, mountain, state, latitude, longitude, mp_route_id FROM accidents;
+"""
+
+
+@requires_pg
+def test_r3_leaves_left_out_rows_with_no_link_audited_and_a_rerun_changes_nothing(monkeypatch):
+    async def scenario(url: str) -> None:
+        engine = create_async_engine(url)
+        try:
+            current = geocode.R3_VERSION
+            monkeypatch.setattr(geocode, "R3_VERSION", "r3-v7")
+            async with engine.begin() as conn:
+                await run_r3(conn, argparse.Namespace(apply=True))
+            monkeypatch.setattr(geocode, "R3_VERSION", current)
+            async with engine.begin() as conn:
+                # As r3-v7 (before this rule) left a foreign row: labelled, link kept.
+                await conn.execute(text("UPDATE accidents SET mp_route_id = 900000900 WHERE accident_id = 13"))
+                await conn.execute(text("DELETE FROM internal.accident_revisions WHERE accident_id = 13 "
+                                        "AND field = 'mp_route_id'"))
+                assert await _rows(conn, "SELECT accident_id, mp_route_id FROM accidents ORDER BY 1") == [
+                    (11, None), (12, None), (13, 900000900), (14, None)]
+                # d3-states fills 11 (Canadian) and 12 (US); a later write links 14.
+                await conn.execute(text("UPDATE accidents SET state = CASE accident_id WHEN 11 THEN 'Alberta' "
+                                        "ELSE 'OH' END WHERE accident_id IN (11, 12)"))
+                await conn.execute(text(
+                    "INSERT INTO internal.accident_revisions (accident_id, field, old_value, new_value, method, "
+                    "rule_version, run_id) VALUES (11, 'state', NULL, 'Alberta', 'owner_backfill', 'd3-state-v1', "
+                    "gen_random_uuid()), (12, 'state', NULL, 'OH', 'owner_backfill', 'd3-state-v1', gen_random_uuid())"))
+                await conn.execute(text("UPDATE accidents SET mp_route_id = 900000900 WHERE accident_id = 14"))
+                dry = await run_r3(conn, argparse.Namespace(apply=False))
+                assert dry["links_cleared"] == {geocode.FOREIGN_PLACE: 3}
+                first = await run_r3(conn, argparse.Namespace(apply=True))
+            async with engine.begin() as conn:
+                again = await run_r3(conn, argparse.Namespace(apply=True))
+            async with engine.connect() as conn:
+                got = await _rows(conn, "SELECT accident_id, mp_route_id, geocode_method, country FROM accidents ORDER BY 1")
+                links = await _rows(conn, "SELECT accident_id, old_value, new_value, method FROM internal.accident_revisions "
+                                          f"WHERE field = 'mp_route_id' AND rule_version = '{current}' ORDER BY 1")
+            assert got == [(11, None, geocode.FOREIGN_PLACE, "CA"), (12, 900000900, "route_link", "US"),
+                           (13, None, geocode.FOREIGN_PLACE, "CA"), (14, None, geocode.FOREIGN_PLACE, "CA")]
+            # 11 was already unlinked (nothing to write); each clear keeps the old id, so it can be put back.
+            assert links == [(12, None, "900000900", geocode.LINK_RESTORED), (13, "900000900", None, geocode.FOREIGN_PLACE),
+                             (14, "900000900", None, geocode.FOREIGN_PLACE)]
+            assert first["applied"] > 0 and again["applied"] == 0
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=LEFT_OUT_SEED) as name:
         asyncio.run(scenario(sa_url(name)))
