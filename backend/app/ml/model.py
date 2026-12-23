@@ -159,11 +159,19 @@ class Fitted:
     def _z(self, cells: CellData) -> F64:
         return self.std.apply(area_feature_matrix(cells))
 
-    def predict(self, cells: CellData, y_own: F64) -> tuple[F64, CellPost, F64, BoolArr]:
+    def predict(self, cells: CellData, y_own: F64, observed: BoolArr | None = None) -> tuple[F64, CellPost, F64, BoolArr]:
+        """`observed` marks the cells whose incidents were counted (default: the training mask). A cell outside
+        it (a held-out state in a spatial fold) has no observation at all, so its exposure must not enter the
+        posterior: counting it as mu0 of exposure with y_own = 0 told the model "this place had none", pulled
+        its rate toward zero and narrowed its range (fix 2026-12-22; held-out coverage was 0.61). In production
+        every cell is observed and a zero is a real zero."""
         self._check_cells(cells)
         design = self.design_for(cells)
         mu0 = np.exp(np.clip(linear_predictor(design.X, self.glm.coef), -ETA_CLIP, ETA_CLIP))
-        cp = self.eb.cell_posterior(eb_cells(cells), np.asarray(y_own, dtype=np.float64), mu0, self.arch_of_area)
+        if observed is None:
+            observed = self.train_mask if self.train_mask.shape == (cells.n,) else np.ones(cells.n, dtype=np.bool_)
+        seen = np.asarray(mu0 * observed, dtype=np.float64)
+        cp = self.eb.cell_posterior(eb_cells(cells), np.asarray(y_own, dtype=np.float64), seen, self.arch_of_area)
         Z = self._z(cells)
         w = np.array(self.params.arch_weights, dtype=np.float64)
         dist = np.full(cells.n, np.inf)
