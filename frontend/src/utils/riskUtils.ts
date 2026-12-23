@@ -51,12 +51,21 @@ export const getRiskColor = (riskScore: number): string => RISK_BG_CLASS[getRisk
 // never says "safe" or "Low Risk".
 export const LOWEST_BAND_LABEL = 'Lower than typical for this type';
 
-const RISK_DESCRIPTIONS: Record<RiskLevel, string> = {
-  low: `${LOWEST_BAND_LABEL} - relative to reported incidents on similar routes`,
-  moderate: 'Moderate Risk - Exercise caution and prepare accordingly',
-  high: 'High Risk - Significant hazards present, reconsider route',
-  extreme: 'Extreme Risk - Dangerous conditions, strongly advise against',
+// Owner ruling 2026-12-22: each band says how the route compares with similar routes, never
+// what the climber should do.
+export const BAND_COMPARISON: Record<RiskLevel, string> = {
+  low: LOWEST_BAND_LABEL,
+  moderate: 'Around typical for this type',
+  high: 'Above typical for this type',
+  extreme: 'Among the highest for this type',
 };
+
+const RISK_DESCRIPTIONS: Record<RiskLevel, string> = Object.fromEntries(
+  Object.entries(BAND_COMPARISON).map(([level, text]) => [
+    level,
+    `${text} - relative to reported incidents on similar routes`,
+  ]),
+) as Record<RiskLevel, string>;
 
 export const getRiskDescription = (riskScore: number): string =>
   RISK_DESCRIPTIONS[getRiskLevel(riskScore)];
@@ -277,10 +286,10 @@ export interface LegendSwatch {
 }
 
 export const LEGEND_SWATCHES: readonly LegendSwatch[] = [
-  { label: `Lower (0-${LOW_MAX})`, caption: LOWEST_BAND_LABEL, fill: RISK_COLOR_HEX.green, hatch: false },
-  { label: `Moderate (${LOW_MAX}-${MODERATE_MAX})`, caption: 'Increased caution', fill: RISK_COLOR_HEX.yellow, hatch: false },
-  { label: `Elevated (${MODERATE_MAX}-${HIGH_MAX})`, caption: 'Consider postponing', fill: RISK_COLOR_HEX.orange, hatch: false },
-  { label: `High Risk (${HIGH_MAX}+)`, caption: 'Not recommended', fill: RISK_COLOR_HEX.red, hatch: false },
+  { label: `Lower (0-${LOW_MAX})`, caption: BAND_COMPARISON.low, fill: RISK_COLOR_HEX.green, hatch: false },
+  { label: `Middle (${LOW_MAX}-${MODERATE_MAX})`, caption: BAND_COMPARISON.moderate, fill: RISK_COLOR_HEX.yellow, hatch: false },
+  { label: `Higher (${MODERATE_MAX}-${HIGH_MAX})`, caption: BAND_COMPARISON.high, fill: RISK_COLOR_HEX.orange, hatch: false },
+  { label: `Highest (${HIGH_MAX}+)`, caption: BAND_COMPARISON.extreme, fill: RISK_COLOR_HEX.red, hatch: false },
   { label: CONFIDENCE_LABEL.low, caption: 'Any band, hatched: a wide likely range', fill: '#ffffff', hatch: true },
   { label: INSUFFICIENT_DATA_LABEL, caption: INSUFFICIENT_DATA_MESSAGE, fill: NO_RISK_HEX, hatch: true },
   { label: 'Unavailable', caption: 'No score for this route yet', fill: null, hatch: false },

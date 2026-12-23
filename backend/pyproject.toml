@@ -21,6 +21,7 @@ dependencies = [
     "pydantic==2.13.5",
     "pydantic-settings==2.15.0",
     "python-multipart==0.0.32",
+    "sentry-sdk==3.1.0",
 ]
 
 [dependency-groups]
@@ -134,6 +135,7 @@ module = [
     "app.data.repair.activity",
     "app.data.repair.dedupe",
     "app.data.repair.death_tags",
+    "app.data.repair.facts_fallback",
     "app.data.repair.experience",
     "app.data.repair.area_weekly",
     "app.data.repair.legacy_links",

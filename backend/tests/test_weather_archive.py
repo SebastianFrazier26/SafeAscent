@@ -441,10 +441,13 @@ def test_coverage_after_move_starts_spans_after_the_last_moved_year_or_clears_th
 
 @requires_pg
 def test_prune_stale_conditions_never_reaches_into_the_3_year_window():
+    # Relative to the database's current year, which the clamp reads (current_date).
+    y = date.today().year
+    old, kept, recent = date(y - 6, 6, 1), date(y - 2, 6, 1), date(y, 6, 1)
     seed = (f"INSERT INTO cell_daily_conditions (grid_bucket, tz, date, record_kind, is_forecast, source) VALUES "
-            f"({B1}, '{TZ}', '2020-06-01', 'stopgap', false, 'open_meteo_forecast'), "
-            f"({B1}, '{TZ}', '2024-06-01', 'stopgap', false, 'open_meteo_forecast'), "
-            f"({B1}, '{TZ}', '2026-06-01', 'forecast', true, 'open_meteo_forecast');")
+            f"({B1}, '{TZ}', '{old}', 'stopgap', false, 'open_meteo_forecast'), "
+            f"({B1}, '{TZ}', '{kept}', 'stopgap', false, 'open_meteo_forecast'), "
+            f"({B1}, '{TZ}', '{recent}', 'forecast', true, 'open_meteo_forecast');")
     with migrated_db(seed_sql=seed) as name:
         url = sa_url(name)
         async def call() -> list[tuple[object, ...]]:
@@ -458,9 +461,9 @@ def test_prune_stale_conditions_never_reaches_into_the_3_year_window():
 
         deleted = asyncio.run(call())
         left = asyncio.run(_fetch(url, "SELECT date FROM cell_daily_conditions ORDER BY date"))
-    # A far-future cutoff is clamped to 1 January three years back: only the 2020 row goes.
+    # A far-future cutoff is clamped to 1 January three years back: only the oldest row goes.
     assert deleted == [(1,)]
-    assert left == [(date(2024, 6, 1),), (date(2026, 6, 1),)]
+    assert left == [(kept,), (recent,)]
 
 
 @requires_pg

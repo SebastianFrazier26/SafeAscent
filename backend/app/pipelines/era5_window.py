@@ -333,7 +333,8 @@ async def run_window(
                 spent_before = await units_spent(conn, window)
             budget = Budget(max_units=max_units, spent=spent_before)
             result |= {"units_spent_before": spent_before, "register": await register_logged(engine)}
-            # Before planning, as always; it deletes only stopgap/forecast rows now, so no span changes under the plan.
+            # Before planning, as always: the prune moves old ERA5 years into the archive and moves those series'
+            # span starts, so the plan must read the spans it leaves.
             result["prune"] = pruned = await _prune(engine, today)
             if "refused" in pruned:
                 # The incident set looks broken; buying against it could skip or misplace paid history.
