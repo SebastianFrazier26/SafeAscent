@@ -9,7 +9,7 @@ from tests.pgtest import fetch, migrated_db, requires_pg, run_sql
 from tests.test_migration_0006 import CLEAN_COLUMNS
 from tests.test_migrations import _alembic_cfg
 
-REV_0013 = "0013_drop_legacy_weather"
+REV_BEFORE = "0021_weather_archive"  # re-chain 2026-12-23
 REV_0019 = "0019_accident_date_confidence"
 
 SEED = """
@@ -51,7 +51,7 @@ def test_0019_fits_alembic_version_and_extends_0006_verbatim():
 
 @requires_pg
 def test_0019_views_carry_the_tag_and_the_daily_view_keeps_only_day_rows():
-    with migrated_db("head", SEED) as name:
+    with migrated_db(REV_0019, SEED) as name:
         for view in ("accidents_clean", "accidents_clean_daily"):
             assert _columns(name, view) == [*CLEAN_COLUMNS, "date_confidence"]
         assert fetch(name, "SELECT accident_id, date_confidence FROM accidents_clean_daily ORDER BY 1") == [
@@ -70,22 +70,22 @@ def test_0019_views_carry_the_tag_and_the_daily_view_keeps_only_day_rows():
     ],
 )
 def test_0019_checks_refuse_a_bad_tag(bad):
-    with migrated_db("head", SEED) as name:
+    with migrated_db(REV_0019, SEED) as name:
         with pytest.raises(Exception, match="check"):
             run_sql(name, bad)
 
 
 @requires_pg
 def test_0019_downgrade_refuses_while_tagged_then_restores_0006_views():
-    with migrated_db("head", SEED) as name:
+    with migrated_db(REV_0019, SEED) as name:
         with pytest.raises(Exception, match="refusing to downgrade 0019"):
-            command.downgrade(_alembic_cfg(name), REV_0013)
+            command.downgrade(_alembic_cfg(name), REV_BEFORE)
         run_sql(name, "UPDATE accidents SET date_confidence = NULL")
-        command.downgrade(_alembic_cfg(name), REV_0013)
+        command.downgrade(_alembic_cfg(name), REV_BEFORE)
         for view in ("accidents_clean", "accidents_clean_daily"):
             assert _columns(name, view) == CLEAN_COLUMNS
         assert _columns(name, "accident_conditions")[:2] == ["accident_id", "day_offset"]
-        command.upgrade(_alembic_cfg(name), "head")
+        command.upgrade(_alembic_cfg(name), REV_0019)
 
 
 @requires_pg
@@ -93,7 +93,7 @@ def test_0019_upgrade_keeps_the_view_grants():
     views = ("accidents_clean", "accidents_clean_daily", "accident_conditions")
     acl = ("SELECT relname::text, relacl::text FROM pg_class WHERE relnamespace = 'public'::regnamespace "
            "AND relname IN ('accidents_clean', 'accidents_clean_daily', 'accident_conditions') ORDER BY 1")
-    with migrated_db(REV_0013) as name:
+    with migrated_db(REV_BEFORE) as name:
         run_sql(name, f"GRANT SELECT ON {', '.join(views)} TO PUBLIC")
         before = fetch(name, acl)
         assert all("=r/" in str(a) for _, a in before)
@@ -103,7 +103,7 @@ def test_0019_upgrade_keeps_the_view_grants():
 
 @requires_pg
 def test_0019_refuses_to_extend_a_view_it_does_not_know():
-    with migrated_db(REV_0013) as name:
+    with migrated_db(REV_BEFORE) as name:
         run_sql(name, "CREATE OR REPLACE VIEW accidents_clean AS SELECT *, 1 AS extra FROM ("
                       "SELECT accident_id, source, source_id, date, year, date_precision, year_source, year_lo, year_hi, "
                       "state, country, mountain, route, latitude, longitude, coordinates, elevation_meters, "

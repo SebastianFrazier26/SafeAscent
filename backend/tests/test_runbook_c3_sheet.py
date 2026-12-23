@@ -11,7 +11,12 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNBOOK = ROOT / "docs/runbooks/2026-11-15-prod-rollout.md"
 HELPERS = ROOT / "backend/scripts/runbook_helpers.sh"
 BLOCK = re.compile(r"<!-- c3-sheet:([a-z0-9-]+) -->\n```bash\n(.*?)\n```", re.S)
-KEY_LINE = 'OPEN_METEO_API_KEY="$(railway variable list --service backend --json | python3 -c'
+KEY_FILE_CHECK = (
+    'OM_KEY_FILE="$HOME/Developer/safeascent-private/.openmeteo-pro"; [ -s "$OM_KEY_FILE" ] && '
+    '[ "$(stat -f %Lp "$OM_KEY_FILE")" = 600 ] || '
+    '{ echo "refusing: $OM_KEY_FILE missing, empty or not mode 600" >&2; exit 1; }'
+)
+KEY_LINE = 'OPEN_METEO_API_KEY="$(tr -d \'[:space:]\' < "$OM_KEY_FILE")" || exit 1'
 KEY_GUARD = '[ -n "${OPEN_METEO_API_KEY:-}" ] || { echo "refusing: OPEN_METEO_API_KEY missing" >&2; exit 1; }'
 PROD_CAPS = {"4d": "--max-units 1000000", "4e": "--max-units 2500000", "4f": '--max-units "$CAP"'}
 
@@ -29,9 +34,38 @@ def test_every_block_is_valid_bash(name):
     assert out.returncode == 0, out.stderr
 
 
-def test_no_block_uses_a_key_file_or_the_deleted_r6_module():
+def test_no_block_uses_the_old_key_sources_or_the_deleted_r6_module():
     for name, body in _blocks().items():
         assert ".env.openmeteo" not in body and "r6_verify" not in body, name
+        assert "railway variable" not in body, name
+
+
+def _read_key(home: Path) -> subprocess.CompletedProcess[str]:
+    script = f'( {KEY_FILE_CHECK}\n  {KEY_LINE}\n  [ -n "$OPEN_METEO_API_KEY" ] && echo "len=${{#OPEN_METEO_API_KEY}}" )'
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={"HOME": str(home), "PATH": "/usr/bin:/bin"})
+
+
+@pytest.mark.skipif(subprocess.run(["stat", "-f", "%Lp", "/"], capture_output=True).returncode != 0,
+                    reason="BSD stat (macOS) only: the sheet runs on the owner's Mac")
+@pytest.mark.parametrize("content, mode, ok", [
+    ("abcdefgh12345678\n", 0o600, True),
+    (None, 0o600, False),
+    ("", 0o600, False),
+    ("abcdefgh12345678\n", 0o644, False),
+])
+def test_the_key_file_must_exist_be_non_empty_and_mode_600(tmp_path, content, mode, ok):
+    key_dir = tmp_path / "Developer/safeascent-private"
+    key_dir.mkdir(parents=True)
+    if content is not None:
+        key_file = key_dir / ".openmeteo-pro"
+        key_file.write_text(content)
+        key_file.chmod(mode)
+    out = _read_key(tmp_path)
+    assert "abcdefgh" not in out.stdout + out.stderr
+    if ok:
+        assert out.returncode == 0 and out.stdout.strip() == "len=16"
+    else:
+        assert out.returncode == 1 and "refusing:" in out.stderr and out.stdout == ""
 
 
 def test_paid_blocks_take_the_key_from_the_shell_and_refuse_without_it():
@@ -40,6 +74,7 @@ def test_paid_blocks_take_the_key_from_the_shell_and_refuse_without_it():
     for name, body in paid.items():
         lines = body.splitlines()
         key = next(i for i, line in enumerate(lines) if KEY_LINE in line)
+        assert lines[key - 1].strip() == KEY_FILE_CHECK, name
         assert lines[key + 1].strip() == KEY_GUARD, name
         assert lines[key + 2].strip() == "export OPEN_METEO_API_KEY", name
         assert "bg_start" in lines[-1] and key + 2 < len(lines) - 1, name
@@ -79,7 +114,7 @@ ALL_GATES = ("gates_era5w1_prod/owner_purchase_confirmed", "gates_era5w1_prod/ow
              "gates_2a4_prod/verified_2a4", "gates_mpc2_prod/c2_epqs")
 
 
-def _run_4a(tmp_path, *, cur="0010_accident_route_links", missing=(), routes_exit="RUNBOOK_EXIT=0",
+def _run_4a(tmp_path, *, cur="0015_story_death_tags", missing=(), routes_exit="RUNBOOK_EXIT=0",
             ingest_url="postgresql+asyncpg://u:p@ep-direct.example/db?ssl=verify-full", spent="20000\n"):
     backend, review = tmp_path / "backend", tmp_path / "data/review"
     (backend / "scripts").mkdir(parents=True)
@@ -99,7 +134,7 @@ def _run_4a(tmp_path, *, cur="0010_accident_route_links", missing=(), routes_exi
     return out, (review / "gates_era5w1_prod/prod_ready.ok").exists()
 
 
-@pytest.mark.parametrize("cur", ["0010_accident_route_links", "0010_accident_route_links (head)"])
+@pytest.mark.parametrize("cur", ["0015_story_death_tags", "0015_story_death_tags (head)"])
 def test_4a_passes_only_with_every_dependency(tmp_path, cur):
     out, ready = _run_4a(tmp_path, cur=cur)
     assert out.returncode == 0 and ready, out.stderr
@@ -109,8 +144,12 @@ def test_4a_passes_only_with_every_dependency(tmp_path, cur):
 @pytest.mark.parametrize(
     "kwargs, message",
     [
-        ({"cur": "0007_cell_daily_conditions (head)"}, "prod is not at 0010_accident_route_links"),
-        ({"cur": "0011_exposure_index"}, "prod is not at 0010_accident_route_links"),
+        ({"cur": "0007_cell_daily_conditions (head)"}, "prod is not at 0015_story_death_tags"),
+        # Before the D3 owner session (owner sequencing 2026-12-21: routes and links first, then the window).
+        ({"cur": "0010_accident_route_links"}, "run the D3 owner session first"),
+        ({"cur": "0010s_supplemental_catalog"}, "run the D3 owner session first"),
+        ({"cur": "0014_multi_fatal_severity"}, "run the D3 owner session first"),
+        ({"cur": "0011_exposure_index"}, "prod is not at 0015_story_death_tags"),
         ({"cur": ""}, ""),
         ({"missing": ("gates_era5w1_prod/owner_purchase_confirmed",)}, "gate owner_purchase_confirmed has not passed"),
         ({"missing": ("gates_era5w1_prod/owner_units_confirmed_branch",)}, "gate owner_units_confirmed_branch has not passed"),

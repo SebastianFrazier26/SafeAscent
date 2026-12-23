@@ -4,10 +4,10 @@
  * Interactive Mapbox GL map displaying climbing routes and regional risk information.
  * Features: clickable route markers, safety scores, date-based filtering
  */
-import { lazy, Suspense, useState, useRef, useCallback, useEffect, useMemo } from 'react';
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { Map as MapGL, NavigationControl, ScaleControl, Source, Layer, Popup } from 'react-map-gl';
 import {
-  Backdrop, Box, Paper, Typography, CircularProgress, Dialog, DialogTitle,
+  Box, Paper, Typography, CircularProgress, Dialog, DialogTitle,
   DialogContent, DialogActions, Button, Chip, Divider, ToggleButtonGroup, ToggleButton
 } from '@mui/material';
 import { DatePicker } from '@mui/x-date-pickers/DatePicker';
@@ -15,8 +15,8 @@ import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { addDays, startOfToday, format } from 'date-fns';
 import 'mapbox-gl/dist/mapbox-gl.css';
+import RouteAnalyticsModal from './RouteAnalyticsModal';
 import RiskLegend from './RiskLegend';
-import ChunkErrorBoundary from './ChunkErrorBoundary';
 import { useRouteSafety } from '../hooks/useRouteSafety';
 import {
   NO_RISK_HEX,
@@ -32,12 +32,6 @@ import { hexToRgba, mixHex } from '../utils/color';
 import { clusterColorExpression } from '../utils/clusterColor';
 
 const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN;
-
-// recharts and the modal are ~300 KB and only needed after a route click, so they leave the
-// entry chunk; the idle prefetch below usually has the chunk cached before that click.
-const loadRouteAnalyticsModal = () => import('./RouteAnalyticsModal');
-// React.lazy caches a rejected import, so a retry needs a fresh lazy component.
-const lazyRouteAnalyticsModal = () => lazy(loadRouteAnalyticsModal);
 
 const [RISK_LOW_MAX, RISK_MODERATE_MAX, RISK_HIGH_MAX] = RISK_BAND_THRESHOLDS;
 // Heatmap layers overlap by this many points either side of each band edge so adjacent
@@ -137,11 +131,6 @@ export default function MapView({ selectedRouteForZoom }) {
 
   // Selected route for detail popup
   const [selectedRoute, setSelectedRoute] = useState(null);
-  // Stays mounted after the first open so the Dialog keeps its close transition.
-  const [analyticsMounted, setAnalyticsMounted] = useState(false);
-  const [RouteAnalyticsModal, setRouteAnalyticsModal] = useState(lazyRouteAnalyticsModal);
-  const retryAnalyticsChunk = useCallback(() => setRouteAnalyticsModal(lazyRouteAnalyticsModal), []);
-  if (selectedRoute && !analyticsMounted) setAnalyticsMounted(true);
   const { state: safetyState, retry: retrySafety } = useRouteSafety(
     selectedRoute?.properties?.id ?? null,
     format(selectedDate, 'yyyy-MM-dd'),
@@ -207,14 +196,6 @@ export default function MapView({ selectedRouteForZoom }) {
     return MAP_STYLES.default;
   }, [seasonFilter]);
 
-
-  useEffect(() => {
-    const idle = window.requestIdleCallback ?? ((cb) => window.setTimeout(cb, 2000));
-    const cancel = window.cancelIdleCallback ?? window.clearTimeout;
-    // A failed prefetch is harmless: the real load on click retries and has its own boundary.
-    const handle = idle(() => { loadRouteAnalyticsModal().catch(() => {}); });
-    return () => cancel(handle);
-  }, []);
 
   /**
    * Fetch routes WITH pre-computed safety scores in a single request.
@@ -1142,26 +1123,15 @@ export default function MapView({ selectedRouteForZoom }) {
         </Paper>
       </Box>
 
-      {analyticsMounted && (
-        <ChunkErrorBoundary open={!!selectedRoute} onRetry={retryAnalyticsChunk} onClose={() => setSelectedRoute(null)}>
-          <Suspense
-            fallback={
-              <Backdrop open={!!selectedRoute} sx={{ zIndex: (theme) => theme.zIndex.modal }}>
-                <CircularProgress color="inherit" aria-label="Loading route analytics" />
-              </Backdrop>
-            }
-          >
-            <RouteAnalyticsModal
-              open={!!selectedRoute}
-              onClose={() => setSelectedRoute(null)}
-              routeData={modalRouteData}
-              selectedDate={format(selectedDate, 'yyyy-MM-dd')}
-              safety={safetyState}
-              onRetrySafety={retrySafety}
-            />
-          </Suspense>
-        </ChunkErrorBoundary>
-      )}
+      {/* Route Analytics Modal */}
+      <RouteAnalyticsModal
+        open={!!selectedRoute}
+        onClose={() => setSelectedRoute(null)}
+        routeData={modalRouteData}
+        selectedDate={format(selectedDate, 'yyyy-MM-dd')}
+        safety={safetyState}
+        onRetrySafety={retrySafety}
+      />
     </LocalizationProvider>
   );
 }

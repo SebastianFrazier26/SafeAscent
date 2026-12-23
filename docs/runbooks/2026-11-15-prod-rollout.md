@@ -518,10 +518,11 @@ Rollback: `pre-era5-w1`. The paid rows are additive; units already bought are no
 
 The steps above predate the owner decisions of 2026-11-16 ("no purchase; the current Railway key is the paid one, shell only, never a file"). Where plan 2a-3 Task 14 and this list disagree, this list wins.
 
-**C3-1. The key comes from Railway into the block's shell, never a file.** There is no `backend/.env.openmeteo`. Skip Step 1's editor and `chmod` lines. In Step 2, drop the three `.env.openmeteo` checks (0600, ignored, present). In Step 3's slice, 4a, 4d, 4e and 4f, replace `set -a; . ./.env.openmeteo || exit 1; set +a` with the line below. In 4a, drop the `stat`/`check-ignore` line. The line prints nothing, and the key lives only in that block's subshell. Checked 2026-11-24: `railway variable list --service backend --json` is a JSON object that holds a non-empty `OPEN_METEO_API_KEY`, and so does `celery-worker`'s. Only key names and presence were read; the value was never printed.
+**C3-1. The key comes from the owner's private key file into the block's shell (changed 2026-12-22).** There is no `backend/.env.openmeteo`. Skip Step 1's editor and `chmod` lines. In Step 2, drop the three `.env.openmeteo` checks (0600, ignored, present). In Step 3's slice, 4a, 4d, 4e and 4f, replace `set -a; . ./.env.openmeteo || exit 1; set +a` with the two lines below. In 4a, drop the `stat`/`check-ignore` line. The file is `~/Developer/safeascent-private/.openmeteo-pro`, outside every repo; the block refuses unless it exists, is non-empty and is mode 600. The lines print nothing, and the key lives only in that block's subshell. Until 2026-12-22 this line read `OPEN_METEO_API_KEY` from Railway `backend`; that key was then on Standard, and the archive answered every request with `HTTP 403 ... requires the API Professional or Enterprise plan`. The owner upgraded the same key to Professional (2026-12-22; one archive request with it then returned 200), so the file and Railway hold the same key today. Reading the file keeps the paid run off Railway either way, and a future split into a Standard runtime key and a Professional archive key (phase 4 plan, Task 21) changes only the file.
 
 ```bash
-OPEN_METEO_API_KEY="$(railway variable list --service backend --json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("OPEN_METEO_API_KEY", ""))')" || exit 1
+OM_KEY_FILE="$HOME/Developer/safeascent-private/.openmeteo-pro"; [ -s "$OM_KEY_FILE" ] && [ "$(stat -f %Lp "$OM_KEY_FILE")" = 600 ] || { echo "refusing: $OM_KEY_FILE missing, empty or not mode 600" >&2; exit 1; }
+OPEN_METEO_API_KEY="$(tr -d '[:space:]' < "$OM_KEY_FILE")" || exit 1
 ```
 
 The blocks' own `[ -n "${OPEN_METEO_API_KEY:-}" ] || ... ; export OPEN_METEO_API_KEY` lines stay. `era5_window` reads the key only from the process environment (B8), so a key left in `backend/.env` cannot start a run.
@@ -530,11 +531,11 @@ The blocks' own `[ -n "${OPEN_METEO_API_KEY:-}" ] || ... ; export OPEN_METEO_API
 
 **C3-3. There is no usage dashboard to compare against.** The pricing page, read 2026-11-24, says: "A usage dashboard is in development — until it is live, no hard cutoffs are enforced." It also says email alerts go out at 80%, 90% and 100% of the monthly budget. That changes the owner checks after the branch slice and after 4d (`owner_units_confirmed_branch`, `owner_units_confirmed_prod`). **OWNER-REVIEW decision.** The proposed default: our own ledger is the record. That is `units_spent_window` in the run JSON, the `cost_units` sum in `source_ingest_log`, and `era5w1_branch_spent.txt`. It uses the ceiling formula, which over-counts. The owner passes each gate after confirming that no Open-Meteo usage alert email has arrived. Any alert is a STOP, because the plan stays under 40% of 5M (C3-6), so an alert would mean the formula under-counts. Option rejected: asking Open-Meteo support for usage numbers, which is slow and not needed at this margin.
 
-**C3-4. 4a's revision gate (K3 and K19).** Prod is at `0010_accident_route_links` once D1 is done. Replace 4a's two `cur=` lines with the following, and record the owner's confirmation of the changed revision:
+**C3-4. 4a's revision gate (K3 and K19).** Prod is at `0010_accident_route_links` once D1 is done, and at `0015_story_death_tags` once the D3 owner session (`docs/runbooks/2026-12-21-d3-owner-session.md`) has run (0010s, 0014, then 0015, all chained before 0011): owner sequencing 2026-12-21, added routes and links before the one weather run (mig-order ruling). The gate accepts only `0015_story_death_tags`, so the window cannot start before that session. Replace 4a's two `cur=` lines with the following, and record the owner's confirmation of the changed revision (changed again 2026-12-22, from `0010_accident_route_links`):
 
 ```bash
 cur="$(MIG current)" || exit 1; printf '%s\n' "$cur"
-case "$cur" in 0010_accident_route_links | "0010_accident_route_links (head)") ;; *) echo "prod is not at 0010_accident_route_links: STOP" >&2; exit 1 ;; esac
+case "$cur" in 0015_story_death_tags | "0015_story_death_tags (head)") ;; *) echo "prod is not at 0015_story_death_tags (run the D3 owner session first): STOP" >&2; exit 1 ;; esac
 ```
 
 Add `[ -f ../data/review/gates_mpc2_prod/<D2's last gate>.ok ] || { echo "D2 is not on prod: STOP" >&2; exit 1; }` once D2's gate directory and last gate name exist; D2's plan names them.
@@ -564,7 +565,7 @@ Option (a) buys about 2.83M units across two billing months, option (b) about 1.
 
 **C3-11. 4g checks only the five stages on prod (owner ruling 2026-12-20, s-4g).** `VERIFY tests/verify -q -s` runs every cell, including the Stage E and F files (`test_exposure`, `test_model_scores`, `test_tick_seam`), which fail until their stages run, so `bg_wait` would always report `FAILED`. 4g runs only the files of the stages already live: `test_phase2a_foundation`, `test_phase2a_repair`, `test_phase2a_conditions`, `test_mp_catalog`, `test_mp_features` (47 cells). 4g passes only when `bg_wait` reports `finished ok`: every cell passes, and the one skip is `test_r11_backtest_inputs_exist` (owner ruling 2026-11-23). There is no exception for a "later-stage" cell. (Correction to the 2026-12-17 text: the identity-links cell in `test_mp_features` is not a D3 cell; it needs only `0010` and passed in the D2 rehearsal verify, 14 of 14, `logs/verify_mpc2_branch_pr45.log`.) Any failure is a STOP for the owner.
 
-**C3-12. The key line still works after the IaC apply.** `.railway/railway.ts` preserves `OPEN_METEO_API_KEY` on `backend` and `celery-worker`. Checked 2026-12-17 from `backend/`: the C3-1 line yields a non-empty value (presence only; never printed). Not checked: that the key is on the Professional plan. Only the owner's portal, or the first paid call, shows that.
+**C3-12. The key line still works after the IaC apply.** `.railway/railway.ts` preserves `OPEN_METEO_API_KEY` on `backend` and `celery-worker`. Checked 2026-12-17 from `backend/`: the C3-1 line yields a non-empty value (presence only; never printed). Not checked: that the key is on the Professional plan. Only the owner's portal, or the first paid call, shows that. Superseded 2026-12-22 by C3-1's key file: one archive request with that key returned 200 after the owner's upgrade, so the Professional plan is now confirmed by a paid call.
 
 **C3-13. The pricing page, read 2026-12-17.** Unchanged since C3-3: Professional is 5M calls a month and includes the archive, Standard (1M) does not, prices are not listed, there is no usage dashboard and no hard cutoff, and alert emails go out at 80%, 90% and 100%.
 
@@ -592,7 +593,8 @@ Where plan 2a-3 Task 14 and this sheet differ, this sheet wins. Paid and prod bl
 <!-- c3-sheet:s2 -->
 ```bash
 ( cd <repo-root>/backend || exit 1
-  OPEN_METEO_API_KEY="$(railway variable list --service backend --json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("OPEN_METEO_API_KEY", ""))')" || exit 1
+  OM_KEY_FILE="$HOME/Developer/safeascent-private/.openmeteo-pro"; [ -s "$OM_KEY_FILE" ] && [ "$(stat -f %Lp "$OM_KEY_FILE")" = 600 ] || { echo "refusing: $OM_KEY_FILE missing, empty or not mode 600" >&2; exit 1; }
+  OPEN_METEO_API_KEY="$(tr -d '[:space:]' < "$OM_KEY_FILE")" || exit 1
   [ -n "${OPEN_METEO_API_KEY:-}" ] && echo "key present"
   W="$(cat ../data/review/era5w1_window_start.txt)"; case "$W" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) echo "window start $W" ;; *) echo "bad window start: STOP" ;; esac
   [ -f ../data/review/gates_era5w1_prod/owner_purchase_confirmed.ok ] && echo "owner confirmed"
@@ -615,7 +617,8 @@ Expected: `over_plan_stop: false`, about 1.73M `total_units` for a December star
 ( [ -n "${TARGET_HOST-}" ] && [ "$TARGET_HOST" != production ] || { echo "not on the rehearsal branch: run the re-entry block" >&2; exit 1; }
   # REHEARSAL BRANCH (paid)
   W="$(cat ../data/review/era5w1_window_start.txt)" || exit 1
-  OPEN_METEO_API_KEY="$(railway variable list --service backend --json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("OPEN_METEO_API_KEY", ""))')" || exit 1
+  OM_KEY_FILE="$HOME/Developer/safeascent-private/.openmeteo-pro"; [ -s "$OM_KEY_FILE" ] && [ "$(stat -f %Lp "$OM_KEY_FILE")" = 600 ] || { echo "refusing: $OM_KEY_FILE missing, empty or not mode 600" >&2; exit 1; }
+  OPEN_METEO_API_KEY="$(tr -d '[:space:]' < "$OM_KEY_FILE")" || exit 1
   [ -n "${OPEN_METEO_API_KEY:-}" ] || { echo "refusing: OPEN_METEO_API_KEY missing" >&2; exit 1; }
   export OPEN_METEO_API_KEY
   bg_start ../data/review/logs/era5w1_branch_s1.log INGMOD app.pipelines.era5_window run --window-start "$W" --initial-window --max-units 20000 )
@@ -645,7 +648,7 @@ Expected: `finished ok`, `fill.done` > 0, `fill.failed: 0`, `fill.stopped_for_bu
   [ -s ../data/review/era5w1_branch_spent.txt ] || { echo "branch spend not recorded: STOP" >&2; exit 1; }
   ( set -a; . ./.env.ingest; set +a; case "${INGEST_DATABASE_URL:-}" in ""|*-pooler*) exit 1 ;; esac ) || { echo "ingest URL is missing or a -pooler host: STOP" >&2; exit 1; }
   cur="$(MIG current)" || exit 1; printf '%s\n' "$cur"
-  case "$cur" in 0010_accident_route_links | "0010_accident_route_links (head)") ;; *) echo "prod is not at 0010_accident_route_links: STOP" >&2; exit 1 ;; esac
+  case "$cur" in 0015_story_death_tags | "0015_story_death_tags (head)") ;; *) echo "prod is not at 0015_story_death_tags (run the D3 owner session first): STOP" >&2; exit 1 ;; esac
   gate_pass prod_ready )
 ```
 
@@ -708,7 +711,8 @@ Expected: one JSON line with `border_rule_series` about 10 (the 9 new buckets pl
   gate_require plan_ok || exit 1
   gate_require owner_prod_plan_ack || exit 1
   W="$(cat ../data/review/era5w1_window_start.txt)" || exit 1
-  OPEN_METEO_API_KEY="$(railway variable list --service backend --json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("OPEN_METEO_API_KEY", ""))')" || exit 1
+  OM_KEY_FILE="$HOME/Developer/safeascent-private/.openmeteo-pro"; [ -s "$OM_KEY_FILE" ] && [ "$(stat -f %Lp "$OM_KEY_FILE")" = 600 ] || { echo "refusing: $OM_KEY_FILE missing, empty or not mode 600" >&2; exit 1; }
+  OPEN_METEO_API_KEY="$(tr -d '[:space:]' < "$OM_KEY_FILE")" || exit 1
   [ -n "${OPEN_METEO_API_KEY:-}" ] || { echo "refusing: OPEN_METEO_API_KEY missing" >&2; exit 1; }
   export OPEN_METEO_API_KEY
   bg_start ../data/review/logs/era5w1_prod_s1.log INGMOD app.pipelines.era5_window run --window-start "$W" --initial-window --max-units 1000000 )
@@ -724,7 +728,8 @@ Each slice is followed by Task 14's `bg_wait` block for its log. After slice 1: 
   S1_LOG=../data/review/logs/era5w1_prod_s1.log  # edit to the _r2/_r3 name if slice 1 needed a rerun
   bg_wait "$S1_LOG" 0 >/dev/null || { echo "$S1_LOG has not finished ok: STOP" >&2; exit 1; }
   W="$(cat ../data/review/era5w1_window_start.txt)" || exit 1
-  OPEN_METEO_API_KEY="$(railway variable list --service backend --json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("OPEN_METEO_API_KEY", ""))')" || exit 1
+  OM_KEY_FILE="$HOME/Developer/safeascent-private/.openmeteo-pro"; [ -s "$OM_KEY_FILE" ] && [ "$(stat -f %Lp "$OM_KEY_FILE")" = 600 ] || { echo "refusing: $OM_KEY_FILE missing, empty or not mode 600" >&2; exit 1; }
+  OPEN_METEO_API_KEY="$(tr -d '[:space:]' < "$OM_KEY_FILE")" || exit 1
   [ -n "${OPEN_METEO_API_KEY:-}" ] || { echo "refusing: OPEN_METEO_API_KEY missing" >&2; exit 1; }
   export OPEN_METEO_API_KEY
   bg_start ../data/review/logs/era5w1_prod_s2.log INGMOD app.pipelines.era5_window run --window-start "$W" --initial-window --max-units 2500000 )
@@ -742,7 +747,8 @@ At about 1.73M planned, slice 2 should finish the window (`fill.chunks == fill.p
   W="$(cat ../data/review/era5w1_window_start.txt)" || exit 1
   CAP=$((4500000 - $(cat ../data/review/era5w1_branch_spent.txt)))
   echo "final cap $CAP"
-  OPEN_METEO_API_KEY="$(railway variable list --service backend --json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("OPEN_METEO_API_KEY", ""))')" || exit 1
+  OM_KEY_FILE="$HOME/Developer/safeascent-private/.openmeteo-pro"; [ -s "$OM_KEY_FILE" ] && [ "$(stat -f %Lp "$OM_KEY_FILE")" = 600 ] || { echo "refusing: $OM_KEY_FILE missing, empty or not mode 600" >&2; exit 1; }
+  OPEN_METEO_API_KEY="$(tr -d '[:space:]' < "$OM_KEY_FILE")" || exit 1
   [ -n "${OPEN_METEO_API_KEY:-}" ] || { echo "refusing: OPEN_METEO_API_KEY missing" >&2; exit 1; }
   export OPEN_METEO_API_KEY
   bg_start ../data/review/logs/era5w1_prod_s3.log INGMOD app.pipelines.era5_window run --window-start "$W" --initial-window --max-units "$CAP" )

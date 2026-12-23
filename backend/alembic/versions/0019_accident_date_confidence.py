@@ -12,9 +12,8 @@ grants and accident_conditions; test_migration_0019 pins it). The downgrade drop
 three views, which loses their grants: after a downgrade rerun grants_phase2.sql then
 verify_roles_phase2.sql, and grants_phase3.sql then verify_roles_phase3.sql. The lookup's source URL is not stored: news URLs carry names.
 
-Numbering is fixed by the main session: 0014-0017 and 0018_route_daily_scores come first.
-Expected down_revision: "0018_route_daily_scores". None of those is merged yet, so it points at
-main's head 0013 until they are. When re-pointed, CLEAN_SELECT must become the view body the
+Numbering is fixed by the main session; re-chained 2026-12-23 to run after 0021_weather_archive and
+before 0011 (0015 -> 0016 -> 0017 -> 0020 -> 0021 -> 0019 -> 0011 -> 0012 -> 0013 -> 0018). When re-pointed, CLEAN_SELECT must become the view body the
 previous head leaves (0014/0015 append death_count and severity_level) plus date_confidence:
 upgrade() refuses, rather than drop columns, if the live view's columns are not EXPECTED_BEFORE.
 Applied in an owner session, like every revision."""
@@ -23,8 +22,8 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0019_accident_date_confidence"
-# Re-point to "0018_route_daily_scores" once 0014-0018 are merged (see the docstring).
-down_revision = "0013_drop_legacy_weather"
+# Re-chained 2026-12-23 after 0021 (0015 -> 0016 -> 0017 -> 0020 -> 0021 -> this -> 0011); CLEAN_SELECT not yet rebuilt, see the docstring.
+down_revision = "0021_weather_archive"
 branch_labels = None
 depends_on = None
 

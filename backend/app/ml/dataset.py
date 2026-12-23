@@ -17,7 +17,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -25,7 +25,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.ml.cells import G_INDEX, TYPE_GROUPS, region_key
-from app.ml.incidents import AreaInfo, IncidentRow, Placement, window_fraction
+from app.ml.incidents import AreaInfo, IncidentRow, Placement, severity_weight, window_fraction
 
 STATIC_FEATURES = ("elevation_m", "lat", "tmax_mean", "tmin_mean", "precip_mm", "snowfall_cm", "freeze_thaw_days")
 MAX_SNAPSHOT_AGE_DAYS = 35
@@ -35,7 +35,7 @@ INCIDENTS_SQL = """
 SELECT a.accident_id, a.date, a.date_precision, a.year_lo, a.year_hi, a.state, a.geocode_precision,
        a.latitude, a.longitude, a.inclusion_flag, l.method, l.route_id, l.area_id,
        r.area_id AS route_area_id, r.type_group AS route_type_group, r.scorable AS route_scorable, a.year,
-       a.date_confidence
+       a.severity_level, a.coord_source, a.date_confidence
 FROM accidents_clean a
 LEFT JOIN accident_route_links l ON l.accident_id = a.accident_id
 LEFT JOIN canonical_routes r ON r.route_id = l.route_id
@@ -91,6 +91,26 @@ def daily_eligible(date_precision: str | None, date_confidence: str | None, poli
     if date_precision == "day":
         return not (date_confidence == "likely" and policy.likely_weight == 0.0)
     return policy.mid_month_daily and date_precision == "month" and date_confidence == "assumed_mid_month"
+
+
+GoogleFallbackPolicy = Literal["use", "drop_point", "drop_row"]
+# Rows whose point is still Google's (coord_source 'google_fallback', rule r3o, 2026-12-22): Google's
+# terms bar training on its content. "use" keeps them as before; "drop_point" ignores the point (a
+# linked row still places by its link, an unlinked one at state level); "drop_row" leaves the
+# incident out. The owner picks; "use" until then, so nothing changes silently.
+GOOGLE_FALLBACK_POINTS: GoogleFallbackPolicy = "use"
+
+
+def apply_google_fallback(
+    rows: Sequence[tuple[IncidentRow, str | None]], policy: GoogleFallbackPolicy
+) -> list[IncidentRow]:
+    out = []
+    for row, source in rows:
+        if source != "google_fallback" or policy == "use":
+            out.append(row)
+        elif policy == "drop_point":
+            out.append(replace(row, lat=None, lon=None))
+    return out
 
 
 class MissingAreas(RuntimeError):
@@ -197,18 +217,26 @@ def _component(proxy: Mapping[str, Any], key: str) -> Mapping[str, Any] | None:
     return comp
 
 
-async def read_incidents(conn: AsyncConnection, policy: DatePolicy = DEFAULT_DATE_POLICY) -> list[IncidentRow]:
+async def read_incidents(
+    conn: AsyncConnection,
+    policy: DatePolicy = DEFAULT_DATE_POLICY,
+    google_fallback: GoogleFallbackPolicy = GOOGLE_FALLBACK_POINTS,
+) -> list[IncidentRow]:
     rows = (await conn.execute(text(INCIDENTS_SQL))).all()
-    return [
-        IncidentRow(
-            accident_id=int(r[0]), date=r[1], date_precision=r[2], year_lo=_int(r[3]), year_hi=_int(r[4]),
-            state=r[5], geocode_precision=r[6], lat=_num(r[7]), lon=_num(r[8]), inclusion_flag=r[9],
-            link_method=r[10], link_route_id=_int(r[11]), link_area_id=_int(r[12]), route_area_id=_int(r[13]),
-            route_type_group=r[14], route_scorable=r[15], year=_int(r[16]), date_confidence=r[17],
-            weight=policy.likely_weight if r[17] == "likely" else 1.0,
+    return apply_google_fallback([
+        (
+            IncidentRow(
+                accident_id=int(r[0]), date=r[1], date_precision=r[2], year_lo=_int(r[3]), year_hi=_int(r[4]),
+                state=r[5], geocode_precision=r[6], lat=_num(r[7]), lon=_num(r[8]), inclusion_flag=r[9],
+                link_method=r[10], link_route_id=_int(r[11]), link_area_id=_int(r[12]), route_area_id=_int(r[13]),
+                route_type_group=r[14], route_scorable=r[15], year=_int(r[16]), date_confidence=r[19],
+                # Merge of #53 and #74 (2026-12-23): the multi-fatal weight and the likely-day weight multiply.
+                weight=severity_weight(r[17]) * (policy.likely_weight if r[19] == "likely" else 1.0),
+            ),
+            r[18],
         )
         for r in rows
-    ]
+    ], google_fallback)
 
 
 async def read_areas(conn: AsyncConnection) -> list[AreaInfo]:

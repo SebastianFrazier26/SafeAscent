@@ -26,7 +26,7 @@ SET ROLE migrator;
 -- tests/test_roles_phase2.py pins the two copies equal). to_regclass is safe here: migrator owns
 -- schema internal.
 SELECT trim(leading '; ' from problems) = '' AS blocks_ok, problems AS block_problems,
-       at_0005, at_0007, at_0008, at_0009, at_0010, at_0011
+       at_0005, at_0007, at_0008, at_0009, at_0010, at_0011, at_0010s, at_0015, at_0021
 FROM (
   WITH objects (rev, rel) AS (VALUES
     ('0004', 'public.source_ingest_log'), ('0004', 'internal.accident_revisions'),
@@ -44,29 +44,38 @@ FROM (
     ('0009', 'public.scoring_unit_features'),
     ('0010', 'public.accident_legacy_links'), ('0010', 'public.accident_route_links'),
     ('0010', 'internal.r10_unresolved'), ('0010', 'internal.r10_llm_calls'), ('0010', 'internal.r10_llm_gates'),
-    ('0011', 'internal.exposure_index')),
+    ('0011', 'internal.exposure_index'),
+    ('0010s', 'public.supplemental_areas'), ('0010s', 'public.supplemental_routes'),
+    ('0015', 'internal.story_death_tags'),
+    ('0021', 'internal.weather_archive')),
+  -- Chain order, not number order (owner ruling 2026-12-21, mig-order; main session 2026-12-22): 0010s,
+  -- 0014, 0015 and (re-chain 2026-12-23) 0016, 0017, 0020, 0021 and 0019 run between 0010 and 0011. verify_roles_phase2.sql ranks the same way.
   blocks AS (
-    SELECT rev, bool_and(to_regclass(rel) IS NOT NULL) AS complete, bool_or(to_regclass(rel) IS NOT NULL) AS present
+    SELECT rev, CASE rev WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 WHEN '0016' THEN 10.4 WHEN '0017' THEN 10.5 WHEN '0020' THEN 10.6 WHEN '0021' THEN 10.7 WHEN '0019' THEN 10.8 ELSE rev::numeric END AS rank,
+           bool_and(to_regclass(rel) IS NOT NULL) AS complete, bool_or(to_regclass(rel) IS NOT NULL) AS present
     FROM objects GROUP BY rev)
   SELECT coalesce((SELECT string_agg(p, '; ' ORDER BY b.rev, p)
                     FROM blocks b CROSS JOIN LATERAL (VALUES
                       (CASE WHEN b.rev = '0004' AND NOT b.complete
                             THEN '0004 incomplete (run at 0004_phase2a_foundation or later)' END),
                       (CASE WHEN b.present AND NOT b.complete THEN b.rev || ' partial' END),
-                      (CASE WHEN b.present AND EXISTS (SELECT 1 FROM blocks e WHERE e.rev < b.rev AND NOT e.complete)
+                      (CASE WHEN b.present AND EXISTS (SELECT 1 FROM blocks e WHERE e.rank < b.rank AND NOT e.complete)
                             THEN b.rev || ' present after an absent block' END)) AS v(p)), '')
          -- A rev dropped from the list above would leave its flag NULL, which \gset unsets and \if
-         -- reads as false with only a warning: so the list itself must hold all eight.
+         -- reads as false with only a warning: so the list itself must hold all nine.
          || CASE WHEN (SELECT array_agg(rev ORDER BY rev) FROM blocks)
-                      = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0011'] THEN ''
-                 ELSE '; block list does not hold exactly 0004-0011' END
+                      = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0010s', '0011', '0015', '0021'] THEN ''
+                 ELSE '; block list does not hold exactly 0004-0010, 0010s, 0011, 0015 and 0021' END
            AS problems,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0005'), false) AS at_0005,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0007'), false) AS at_0007,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0008'), false) AS at_0008,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0009'), false) AS at_0009,
          coalesce(bool_or(complete) FILTER (WHERE rev = '0010'), false) AS at_0010,
-         coalesce(bool_or(complete) FILTER (WHERE rev = '0011'), false) AS at_0011
+         coalesce(bool_or(complete) FILTER (WHERE rev = '0011'), false) AS at_0011,
+         coalesce(bool_or(complete) FILTER (WHERE rev = '0010s'), false) AS at_0010s,
+         coalesce(bool_or(complete) FILTER (WHERE rev = '0015'), false) AS at_0015,
+         coalesce(bool_or(complete) FILTER (WHERE rev = '0021'), false) AS at_0021
   FROM blocks
 ) s \gset
 \if :blocks_ok
@@ -135,8 +144,8 @@ GRANT UPDATE (mp_route_id) ON public.accidents TO ingest;
 -- at 0007, so their grants on the older accidents, area_weekly_weather and the id sequence wait for
 -- 0007 too, never earlier.
 \if :at_0007
--- DELETE on cell_daily_conditions is only for the 3-year prune of non-incident
--- series (era5_window); the registry and normals are upserted, never deleted. app and analyst
+-- DELETE on cell_daily_conditions is only for the 3-year prune (era5_window), and only until 0021: from
+-- 0021 block 0021 revokes it and the prune deletes through 0021's two functions; the registry and normals are upserted, never deleted. app and analyst
 -- read the new tables and view through migrator's default privileges; trainer gets nothing.
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.cell_daily_conditions TO ingest;
 GRANT SELECT, INSERT, UPDATE ON public.grid_bucket_series, public.cell_normals_status,
@@ -223,6 +232,9 @@ GRANT SELECT ON public.accident_route_links TO ingest;
 GRANT SELECT, INSERT, UPDATE, DELETE ON internal.r10_unresolved TO ingest;
 -- LLM pass (Task 15): the audit and the gates are append-only; a paid call is never rewritten.
 GRANT SELECT, INSERT ON internal.r10_llm_calls, internal.r10_llm_gates TO ingest;
+-- D3 d3-states (owner 2026-12-21): the reviewed backfill fills accidents.state where it is blank. In
+-- this block, not 0010s's, so it can run on prod at 0010 before the supplemental migration.
+GRANT UPDATE (state) ON public.accidents TO ingest;
 \endif
 
 -- Exposure plan (0011). The exposure job clears, reinserts and prunes snapshots, never updates a
@@ -233,6 +245,43 @@ GRANT SELECT, INSERT ON internal.r10_llm_calls, internal.r10_llm_gates TO ingest
 REVOKE UPDATE ON internal.exposure_index FROM ingest;
 GRANT SELECT, INSERT, DELETE ON internal.exposure_index TO ingest;
 \endif
+
+-- Story death tags (0015): mf-tags-import inserts, changes and (with --overwrite) withdraws owner tags.
+\if :at_0015
+GRANT SELECT, INSERT, UPDATE, DELETE ON internal.story_death_tags TO ingest;
+\endif
+
+-- Supplemental catalog (0010s, owner 2026-12-21): app.pipelines.supplemental_catalog upserts the
+-- reviewed supplemental routes and areas, and their catalog rows through the 0008 grants above.
+-- A route is withdrawn by status, never deleted (accident links may name it), so no DELETE.
+\if :at_0010s
+GRANT SELECT, INSERT, UPDATE ON public.supplemental_areas, public.supplemental_routes TO ingest;
+\endif
+
+-- Weather archive (0021, owner ruling 2026-12-22): normals insert bought and derived years and update a
+-- year only when the stored series' values changed; nothing bought is ever deleted, so no DELETE or
+-- TRUNCATE. analyst reads it through the schema-wide SELECT above; app holds nothing in internal; trainer
+-- reads it from grants_phase3.sql; the nightly scorer has no USAGE on internal (grants_daily_scores.sql).
+\if :at_0021
+REVOKE DELETE, TRUNCATE ON internal.weather_archive FROM ingest;
+GRANT SELECT, INSERT, UPDATE ON internal.weather_archive TO ingest;
+-- Owner ruling 2026-12-22: old ERA5 years leave cell_daily_conditions only once verified in the archive. No
+-- table DELETE: internal.prune_archived_year deletes one verified year, internal.prune_stale_conditions only
+-- stopgap/forecast rows (both SECURITY DEFINER, owned by migrator, PUBLIC revoked by 0021).
+REVOKE DELETE ON public.cell_daily_conditions FROM ingest;
+GRANT EXECUTE ON FUNCTION internal.prune_archived_year(integer, text, integer),
+  internal.prune_stale_conditions(date) TO ingest;
+\endif
+
+-- R3o (0020, owner ruling 2026-12-22): coord_source labels where an AAC point Google geocoded now
+-- comes from. A column, not a relation, so it is gated on the column instead of a revision block.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.accidents'::regclass
+             AND attname = 'coord_source' AND NOT attisdropped) THEN
+    GRANT UPDATE (coord_source) ON public.accidents TO ingest;
+  END IF;
+END $$;
 
 -- Date confidence (0019). A column, not a relation, so it is gated on the column itself, not on
 -- the block list. r2l/r2m write it through the repair framework like every repair column.

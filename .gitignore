@@ -120,6 +120,8 @@ data/*.xlsx
 data/*.log
 data/tables/
 data/review/
+# Nominatim answers and query lists (r3o): ODbL data and accident place text, never committed.
+data/geocode_cache/
 data/processed_*.csv
 data/mp_*.csv
 data/.*progress*.json
@@ -129,6 +131,7 @@ data/.*cache*.json
 # header template is committable.
 data/manual/**/*.csv
 !data/manual/accident_facts.template.csv
+!data/manual/supplemental_routes.csv
 
 # =============================================================================
 # Logs
