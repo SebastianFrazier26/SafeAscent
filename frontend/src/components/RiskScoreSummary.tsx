@@ -6,6 +6,7 @@
 import type { ReactNode } from 'react';
 import { Box, Chip, Paper, Typography } from '@mui/material';
 import { SCORE_UNAVAILABLE_MESSAGE } from '../services/api';
+import HowScoresWork from './HowScoresWork';
 import type { SafetyState } from '../hooks/useRouteSafety';
 import {
   CONFIDENCE_LABEL,
@@ -64,7 +65,9 @@ export default function RiskScoreSummary({ safety }: { safety: SafetyState | nul
         {'evidence' in data && data.evidence && (
           <Typography variant="body2" color="text.secondary">{formatEvidence(data.evidence)}</Typography>
         )}
-        <Typography variant="caption" color="text.secondary">{RISK_DISCLAIMER}</Typography>
+        <Typography variant="caption" color="text.secondary">
+          {RISK_DISCLAIMER} <HowScoresWork />
+        </Typography>
       </>
     );
   }
