@@ -62,11 +62,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m app.data.repair")
     parser.add_argument("step", choices=sorted(STEPS))
     parser.add_argument("--apply", action="store_true", help="write changes (default: dry run)")
-    parser.add_argument("--review-file", help="decisions CSV for *-import steps; r2l/r2l-export/r2m: the reviewed date-lookup CSV")
-    parser.add_argument("--out", help="output path for *-export steps")
     parser.add_argument(
         "--review-file",
-        help="decisions CSV for *-import steps (mf-tags-import: accidents absent from the file keep any tag they hold)",
+        help="decisions CSV for *-import steps (mf-tags-import: accidents absent from the file keep any tag they hold); "
+        "r2l/r2l-export/r2m: the reviewed date-lookup CSV",
     )
     parser.add_argument("--out", help="output path for *-export steps")
     parser.add_argument("--kept-file", help="d3-links: the kept-link proposals CSV (held_links_v2 --kept-out)")
