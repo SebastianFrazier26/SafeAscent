@@ -182,3 +182,29 @@ def test_states_refuse_to_replace_another_state(tmp_path):
             run_on_conn(name, lambda c: d3_apply.run_d3_states(c, _ns(apply=True, review_file=f,
                                                                      accept_unreviewed_sure=False)))
         assert fetch(name, "SELECT state FROM accidents WHERE accident_id = 2") == [("Colorado",)]
+
+
+def test_state_fix_replaces_only_the_reviewed_state_audited_and_reversible(tmp_path):
+    f = tmp_path / "fixes.csv"
+    f.write_text("accident_id,old_state,new_state,place_text,evidence,decided_by\n"
+                 "2,Colorado,Utah,Fixture Canyon,place is in Utah,owner 2026-12-22\n", encoding="utf-8")
+    with _world() as name:
+        out = run_on_conn(name, lambda c: d3_apply.run_d3_state_fix(c, _ns(apply=True, review_file=str(f))))
+        assert out["applied"] == 1
+        assert fetch(name, "SELECT state FROM accidents WHERE accident_id = 2") == [("Utah",)]
+        assert fetch(name, "SELECT old_value, new_value, method FROM internal.accident_revisions "
+                           "WHERE rule_version = 'd3-state-fix-v1'") == [("Colorado", "Utah", "agent_correction")]
+        again = run_on_conn(name, lambda c: d3_apply.run_d3_state_fix(c, _ns(apply=True, review_file=str(f))))
+        assert (again["proposed_total"], again["already_set"]) == (0, 1)
+
+
+def test_state_fix_refuses_a_state_that_moved_since_review(tmp_path):
+    f = tmp_path / "fixes.csv"
+    f.write_text("accident_id,old_state,new_state,place_text,evidence,decided_by\n"
+                 "2,Wyoming,Utah,Fixture Canyon,place is in Utah,owner 2026-12-22\n", encoding="utf-8")
+    with _world() as name:
+        dry = run_on_conn(name, lambda c: d3_apply.run_d3_state_fix(c, _ns(apply=False, review_file=str(f))))
+        assert dry["report"]["quarantined"] == {"state_changed_since_review": 1}
+        with pytest.raises(ValueError, match="reviewed old_state"):
+            run_on_conn(name, lambda c: d3_apply.run_d3_state_fix(c, _ns(apply=True, review_file=str(f))))
+        assert fetch(name, "SELECT state FROM accidents WHERE accident_id = 2") == [("Colorado",)]

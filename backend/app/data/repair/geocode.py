@@ -36,7 +36,10 @@ from app.pipelines.validate import ValidationReport, in_us
 # r3-v8 (2026-12-22): a blank snapshot state reads the owner-reviewed D3 backfill (d3-state-v1), so a
 # backfilled foreign place gets its country and leaves accidents_clean (owner: "record canadian
 # accidents but leave out for now"). A new version, because every field's revision is keyed by it.
-R3_VERSION = "r3-v8"
+# Still r3-v8 after the 2026-12-22 "no links for left-out rows" change: r3-v8 had run on practice branches only.
+# r3-v9 (2026-12-23): an owner-ruled d3-state-fix correction replaces the snapshot state, stated or blank. r3-v8 ran
+# on prod after the four 2026-12-22 corrections but read their wrong snapshot states.
+R3_VERSION = "r3-v9"
 # Owner decisions. Every r3-review-* revision freezes the row against later R3 runs.
 R3_REVIEW_VERSION = "r3-review-v1"
 R3_PICK_VERSION = "r3-review-pick-v1"
@@ -79,6 +82,7 @@ NO_STATE_UNVERIFIED = "no_state_unverified"
 # area no coordinates), so d2 is about R3's label: route_link/crag would vouch for a state centroid
 # to the plot check and every TRUSTED_POINT_PRECISIONS consumer. The link goes too.
 STATE_LEVEL_ROUTE = "state_level_route"
+FOREIGN_PLACE = "foreign_place"
 ALASKA_MIN_LAT = 55.0
 # The Aleutians and the western Alaska Peninsula lie south of 55N at these longitudes; the
 # 55N rule is for AK-labelled rows geocoded into the lower 48 or Hawaii. The latitude floor
@@ -484,7 +488,9 @@ def _decide(
     # The state field alone decides foreign, matched whole (N3); mountain text never does.
     foreign = None if state else foreign_state(row.state)
     if foreign is not None:
-        return GeoFix(row.accident_id, None, "unknown", "foreign_place", foreign)
+        # Owner, 2026-12-22: "'leave out' should mean no links too". A snapshot link is cleared (audited)
+        # and never restored; snapshot_fixes also clears a live link another rule wrote.
+        return GeoFix(row.accident_id, None, "unknown", FOREIGN_PLACE, foreign, row.mp_route_id is not None)
     lat, lon = row.lat, row.lon
     # Every stated row's point (r3-v5). The rule is about the point, so a route-linked or avalanche
     # row is no exception; PointState's border guard keeps a point near a state line.
@@ -588,7 +594,8 @@ def snapshot_fixes(
     is an R3 one. Owner-decided rows are skipped before that: an owner placement is labelled
     area/owner_summit or unknown/gnis_rejected, never route_link/crag, so a cleared link under it
     is consistent. `live_links` (live mp_route_id) limits the restore to rows whose link is still
-    NULL; without it the writer's unchanged check does that at apply."""
+    NULL; without it the writer's unchanged check does that at apply. A foreign row (left out of the
+    model) is never restored, and loses whatever link it has, snapshot or live."""
     fallback = find_fallback_points(list(raw.values()), index, mp_index)
     states = point_states(stated_points(raw.values()), index)
     fixes: list[GeoFix] = []
@@ -607,6 +614,8 @@ def snapshot_fixes(
             fix = GeoFix(accident_id, KEEP, "unknown", NOT_IN_SNAPSHOT, None)
         else:
             fix = geocode_fix(row, index, fallback, states, state_level_routes)
+            if fix.method == FOREIGN_PLACE and live_links is not None and live_links.get(accident_id) is not None:
+                fix = replace(fix, clear_route_link=True)
             if fix.location is KEEP and row.lat is not None and row.lon is not None and (lat, lon) != (row.lat, row.lon):
                 if any(field == LOCATION and not version.startswith("r3-") for field, version in past):
                     # An audited non-R3 rule placed the live point: keep it, but the decision
@@ -713,9 +722,25 @@ async def _mp_index(conn: AsyncConnection) -> MpAreaIndex:
 
 
 D3_STATE_SQL = (
-    "SELECT DISTINCT ON (accident_id) accident_id, new_value FROM internal.accident_revisions "
+    "SELECT DISTINCT ON (accident_id) accident_id, new_value, rule_version FROM internal.accident_revisions "
     "WHERE field = 'state' AND rule_version LIKE 'd3-state-%' ORDER BY accident_id, id DESC"
 )
+D3_STATE_FIX_PREFIX = "d3-state-fix-"
+
+
+def with_reviewed_states(rows: Mapping[int, GeoRow], revisions: Iterable[Sequence[object]]) -> dict[int, GeoRow]:
+    """Applies D3 state revisions over the snapshot states. Expects one revision per accident, already the latest
+    (as D3_STATE_SQL returns them); it does not pick among several. A d3-state-v1 backfill only fills a blank (it
+    never replaced a state); a d3-state-fix correction is the owner replacing a wrong one, so it wins over a stated
+    snapshot too."""
+    out = dict(rows)
+    for accident_id, state, version in revisions:
+        row = out.get(int(str(accident_id)))
+        if row is None or not state:
+            continue
+        if str(version).startswith(D3_STATE_FIX_PREFIX) or not (row.state or "").strip():
+            out[row.accident_id] = replace(row, state=str(state))
+    return out
 
 
 async def raw_geo_rows(conn: AsyncConnection) -> dict[int, GeoRow]:
@@ -726,11 +751,7 @@ async def raw_geo_rows(conn: AsyncConnection) -> dict[int, GeoRow]:
         )
     )
     rows = {int(r.accident_id): _geo_row(dict(r._mapping)) for r in result}
-    backfilled = await conn.execute(text(D3_STATE_SQL))
-    for accident_id, state in backfilled.all():
-        row = rows.get(int(accident_id))
-        if row is not None and not (row.state or "").strip() and state:
-            rows[int(accident_id)] = replace(row, state=str(state))
+    rows = with_reviewed_states(rows, (await conn.execute(text(D3_STATE_SQL))).all())
     if not rows:
         raise SystemExit("internal.accidents_raw is empty: 0004 snapshots accidents before any repair")
     return rows

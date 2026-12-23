@@ -102,3 +102,30 @@ def test_area_only_supplemental_rows_load_an_area_and_no_route():
     assert [r["route_id"] for r in route_rows(rows)] == [8000000002]
     with pytest.raises(ValueError, match="route_name"):
         parse_rows([base | {"route_id": "8000000003", "route_name": ""}])
+
+
+FIX_HEADER = "accident_id,old_state,new_state,place_text,evidence,decided_by\n"
+
+
+def _fixes(tmp_path, body):
+    path = tmp_path / "fixes.csv"
+    path.write_text(FIX_HEADER + body, encoding="utf-8")
+    return path
+
+
+def test_state_fix_reads_owner_ruled_corrections(tmp_path):
+    rows = d3_apply.read_state_fixes(_fixes(tmp_path, "7,Pennsylvania,New Jersey,Fixture Peak,place in NJ,owner 2026-12-22\n"))
+    assert rows == [d3_apply.StateFix(7, "Pennsylvania", "New Jersey")]
+    assert "d3-state-fix" in STEPS
+
+
+@pytest.mark.parametrize("body, message", [
+    ("7,,New Jersey,p,e,o\n", "old_state is blank"),
+    ("7,Pennsylvania,Pennsylvania,p,e,o\n", "equals old_state"),
+    ("7,Pennsylvania,Atlantis,p,e,o\n", "not a US state"),
+    ("7,Pennsylvania,New Jersey,p,,o\n", "evidence and decided_by"),
+    ("7,Pennsylvania,New Jersey,p,e,o\n7,Ohio,Utah,p,e,o\n", "duplicate"),
+])
+def test_state_fix_rejects_bad_rows(tmp_path, body, message):
+    with pytest.raises(ValueError, match=message):
+        d3_apply.read_state_fixes(_fixes(tmp_path, body))
