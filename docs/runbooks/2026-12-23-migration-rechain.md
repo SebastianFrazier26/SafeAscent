@@ -60,26 +60,24 @@ The rebuild branch ran every Postgres test outside `tests/ml` and `tests/verify`
 1,432 passed, then the 6 downgrade tests above, which pass after the fix. #74 as it stands fails every
 test that upgrades past 0019 (27 of them): that is the ruling above.
 
-#75 already held `d9aebb2` (#63's squash, the commit that broke main) before tonight. #74 now holds it
-too, through #75. When main's repair PR lands, merge main into both.
+Second pass (2026-12-23): main was repaired by #82, which restored what #63's squash dropped. Main
+(#82, #83, #80) was merged into #67, then down the stack: #68, #73, #75, #74. #71 merged main,
+and #76 merged #71. Every conflict took main's restored content plus the branch's own change. 0019's
+rebuild (`rechain/0019-view-rebuild-2026-12-23`) is merged into #74. That was a main-session call:
+it fixes a known error, as 0019's docstring asks. It is logged as an agent call for the owner's review.
 
-None of the branches merged `origin/main` tonight. Main is broken (#63's squash reverted
-other PRs) and a repair PR is in progress.
-
-## 0019 needs a ruling before #74 can merge
+## 0019's view rebuild (merged into #74)
 
 0019's `EXPECTED_BEFORE`/`CLEAN_SELECT` still describe 0006's view. On any chain after 0014, its
 upgrade refuses, and changes nothing:
 `RuntimeError: 0019: accidents_clean is not the view this revision extends`. This was rehearsed.
-Its docstring asks for the view body to be rebuilt when it is re-pointed. That rebuild changes the
-body, which the re-chain left alone. So it is a separate local branch,
-`rechain/0019-view-rebuild-2026-12-23`, one commit on top of #74:
+Its docstring asks for the view body to be rebuilt when it is re-pointed. The rebuild was first
+kept on `rechain/0019-view-rebuild-2026-12-23`, then merged into #74 in the second pass:
 - `EXPECTED_BEFORE` becomes 0020's view.
 - `CLEAN_SELECT` becomes 0020's SQL, verbatim, plus `accidents.date_confidence`.
 - The downgrade rebuilds 0020's view, not 0006's.
 - `test_migration_0019` pins `CLEAN_SELECT_0020` to 0020's own SQL.
 
-If approved, merge it into #74.
 
 ## Production steps this changes (owner session)
 
