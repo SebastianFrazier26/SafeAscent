@@ -8,7 +8,8 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "0011_exposure_index"
-down_revision = "0015_story_death_tags"
+# Chain order (re-chain 2026-12-23): 0015 -> 0016 -> 0017 -> 0011, so both reach production before the weather window.
+down_revision = "0017_map_hidden_routes"
 branch_labels = None
 depends_on = None
 

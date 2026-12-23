@@ -41,9 +41,9 @@ INSERT INTO block_objects VALUES
   ('0015', 'internal.story_death_tags', 'r');
 
 -- active: every relation of the block exists, so all of its expectations below apply.
--- rank: chain order, as grants_phase2.sql (0010s, 0014 and 0015 run between 0010 and 0011).
+-- rank: chain order, as grants_phase2.sql (0010s, 0014, 0015, 0016 and 0017 run between 0010 and 0011).
 CREATE TEMP TABLE blocks AS
-SELECT o.rev, CASE o.rev WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 ELSE o.rev::numeric END AS rank,
+SELECT o.rev, CASE o.rev WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 WHEN '0016' THEN 10.4 WHEN '0017' THEN 10.5 ELSE o.rev::numeric END AS rank,
        bool_and(r.tbl IS NOT NULL) AS active, bool_or(r.tbl IS NOT NULL) AS present
 FROM block_objects o LEFT JOIN rels r ON r.tbl = o.tbl
 GROUP BY o.rev;
@@ -87,7 +87,7 @@ SELECT 'alembic_version holds exactly one NNNN_ (or NNNNs_) revision',
        :recorded_count = 1 AND :'recorded_version' ~ '^[0-9]{4}s?_'
 UNION ALL
 SELECT 'migration block ' || b.rev || ' presence matches alembic_version',
-       coalesce(b.present = (b.rank <= CASE (substring(:'recorded_version' from '^[0-9]{4}s?(?=_)')) WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 ELSE (substring(:'recorded_version' from '^[0-9]{4}s?(?=_)'))::numeric END), false)
+       coalesce(b.present = (b.rank <= CASE (substring(:'recorded_version' from '^[0-9]{4}s?(?=_)')) WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 WHEN '0016' THEN 10.4 WHEN '0017' THEN 10.5 ELSE (substring(:'recorded_version' from '^[0-9]{4}s?(?=_)'))::numeric END), false)
 FROM blocks b;
 
 INSERT INTO role_checks
