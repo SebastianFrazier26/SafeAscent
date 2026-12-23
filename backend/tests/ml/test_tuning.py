@@ -147,7 +147,8 @@ def test_phi_grid_is_posteriors_and_no_conf_is_none_never_inf():
     assert NEUTRAL.conf_high is None and NEUTRAL.conf_medium is None and math.isinf(NEUTRAL.d_star)
     th = tuning_mod.thresholds_from(d_star=1.5, conf=None, phi=2.0)
     assert th.conf_high is None and th.conf_medium is None
-    assert tuning_mod.thresholds_from(d_star=1.5, conf=(2.0, 6.0), phi=2.0).conf_high == 2.0
+    th = tuning_mod.thresholds_from(d_star=1.5, conf=tuning_mod.ConfChoice(2.0, 6.0, 5.0, 2.0, 1.0), phi=2.0)
+    assert (th.conf_high, th.conf_medium, th.n_high, th.n_geo, th.n_own) == (2.0, 6.0, 5.0, 2.0, 1.0)
 
 
 def test_tune_is_deterministic(tuned31):
@@ -241,3 +242,149 @@ def test_select_conf_refuses_when_no_cell_is_high_or_medium(monkeypatch):
     # Every pair would pass on its Low stratum alone with share 0: none is a selection, so
     # conf_selected is False and G4 fails rather than passing vacuously.
     assert select_conf(good, phi=1.0) is None
+
+
+
+def test_evidence_gate_is_tuned_not_fixed(tuned31):
+    """Owner ruling 2026-12-22: the gate on "high" comes from the same held-out coverage test as the width
+    cut-points; its values come from the search grids and are reported with the version."""
+    _, th, report = tuned31
+    if report["conf_selected"]:
+        assert th.n_high in tuning_mod.N_HIGH_GRID and th.n_geo in tuning_mod.N_GEO_GRID
+        assert th.n_own in tuning_mod.N_OWN_GRID
+    assert (report["n_high"], report["n_geo"], report["n_own"]) == (th.n_high, th.n_geo, th.n_own)
+
+
+def test_gate_selection_takes_the_largest_confident_share_then_the_stricter_gate(monkeypatch):
+    good = fold_results_toy(calibrated=True)[0]
+
+    def fake_levels(ratio, insufficient, th, n_geo, n_feat, y_own):
+        # A loose gate (n_high < 5) rates every cell high; a strict one only half; both pass the checks
+        # unless the gate is off entirely (n_high == 0), which here breaks coverage.
+        out = np.full(ratio.shape, "medium", dtype=object)
+        out[: len(out) // 2 if th.n_high >= 5 else len(out)] = "high"
+        return out
+
+    monkeypatch.setattr(tuning_mod, "confidence_level", fake_levels)
+    monkeypatch.setattr(tuning_mod, "_levels_pass", lambda R, conf, keep, phi, **kw: True)
+    pick = select_conf(good, phi=1.0)
+    # Every candidate rates all cells high or medium (equal share), so the strictest gate wins the tie,
+    # and the smallest t_high pair is kept.
+    assert pick == tuning_mod.ConfChoice(2.0, 3.0, max(tuning_mod.N_HIGH_GRID), max(tuning_mod.N_GEO_GRID),
+                                         max(tuning_mod.N_OWN_GRID))
+
+    def fake_levels_share(ratio, insufficient, th, n_geo, n_feat, y_own):
+        # Now a stricter gate rates fewer cells high or medium at all: the loosest passing gate wins.
+        out = np.full(ratio.shape, "low", dtype=object)
+        out[: max(1, len(out) // (2 if th.n_high >= 5 else 1))] = "high"
+        return out
+
+    monkeypatch.setattr(tuning_mod, "confidence_level", fake_levels_share)
+    monkeypatch.setattr(tuning_mod, "_levels_pass", lambda R, conf, keep, phi, **kw: True)
+    assert select_conf(good, phi=1.0).n_high < 5
+
+
+def test_no_passing_gate_disables_both_levels(monkeypatch):
+    monkeypatch.setattr(tuning_mod, "_levels_pass", lambda R, conf, keep, phi, **kw: False)
+    assert select_conf(fold_results_toy(calibrated=True)[0], phi=1.0) is None
+
+
+
+def test_the_gate_can_never_be_tuned_off():
+    assert 0.0 not in tuning_mod.N_HIGH_GRID and 0.0 not in tuning_mod.N_OWN_GRID
+    assert min(tuning_mod.N_HIGH_GRID) > 0 and min(tuning_mod.N_OWN_GRID) > 0
+
+
+def test_levels_must_also_cover_on_borrowed_evidence_only_cells(monkeypatch):
+    good = fold_results_toy(calibrated=True)[0]
+    R = tuning_mod._cat(good)
+    # The toy has no own incidents anywhere; give half the cells some so there is a borrowed-only subgroup.
+    R = dataclasses.replace(R, y_own=np.where(np.arange(len(R.y_own)) % 2 == 0, 1.0, 0.0))
+    keep = ~R.insufficient
+    conf = np.where(keep, "high", "insufficient").astype(object)
+
+    # Pooled coverage is fine; the borrowed-only subgroup (y_own == 0) is badly under-covered.
+    def fake_cov(obs, shape, rate, scale, phi):
+        return 0.30 if len(obs) == int((keep & (R.y_own <= 0)).sum()) else 0.90
+
+    monkeypatch.setattr(tuning_mod, "interval_coverage", fake_cov)
+    monkeypatch.setattr(tuning_mod, "calibration", lambda mu, obs: type("C", (), {"passed": True})())
+    assert (R.y_own <= 0).any() and (R.y_own > 0).any()
+    assert tuning_mod._levels_pass(R, conf, keep, 1.0) is False
+    # With every cell carrying own-incident mass there is no borrowed subgroup to fail.
+    R2 = dataclasses.replace(R, y_own=np.ones_like(R.y_own))
+    assert tuning_mod._levels_pass(R2, conf, keep, 1.0) is True
+
+
+def test_nested_cv_selects_without_the_outer_fold(monkeypatch):
+    good = [fold_results_toy(calibrated=True, seed=s)[0][0] for s in range(3)]  # three distinct folds
+    seen = []
+    real = tuning_mod.select_conf
+
+    def spy(results, phi, *, d_star=math.inf):
+        seen.append({id(r) for r in results})
+        return real(results, phi, d_star=d_star)
+
+    monkeypatch.setattr(tuning_mod, "select_conf", spy)
+    out = tuning_mod.nested_conf_coverage(good, 1.0)
+    assert len(out["picks"]) == len(good) == len(seen)
+    for k, ids in enumerate(seen):
+        assert id(good[k]) not in ids and len(ids) == len(good) - 1
+    for lvl, cov in out["outer_coverage"].items():
+        assert cov is None or 0.0 <= cov <= 1.0
+
+
+def test_tune_records_nested_coverage(tuned31):
+    nested = tuned31.report["conf_nested_cv"]
+    assert set(nested["outer_coverage"]) == {"high", "medium", "low"} and nested["picks"]
+    json.dumps(nested)  # it goes into the model card
+
+
+def _nested_with(monkeypatch, per_fold):
+    """nested_conf_coverage with each outer fold's per-level coverage and expected count fixed."""
+    folds = [fold_results_toy(calibrated=True, seed=s)[0][0] for s in range(len(per_fold))]
+    by_id = {id(f): v for f, v in zip(folds, per_fold)}
+    monkeypatch.setattr(tuning_mod, "select_conf", lambda results, phi, d_star=math.inf: None)
+    monkeypatch.setattr(tuning_mod, "level_coverage", lambda results, th: by_id[id(results[0])])
+    return tuning_mod.nested_conf_coverage(folds, 1.0)
+
+
+def _lv(high, medium, low, exp=40.0):
+    return {"high": high, "medium": medium, "low": low, "high_expected": exp, "medium_expected": exp,
+            "low_expected": exp}
+
+
+def test_nested_verdict_passes_inside_the_range(monkeypatch):
+    out = _nested_with(monkeypatch, [_lv(0.90, 0.91, 0.93), _lv(0.88, 0.92, 0.94)])
+    assert out["passed"] and out["failures"] == [] and out["skipped_levels"] == []
+    assert out["outer_coverage"]["high"] == pytest.approx(0.89)
+
+
+def test_nested_verdict_blocks_outside_the_range(monkeypatch):
+    out = _nested_with(monkeypatch, [_lv(0.70, 0.91, 0.93), _lv(0.74, 0.92, 0.99)])
+    assert not out["passed"]
+    assert any(f.startswith("high: outer-fold coverage 0.720") for f in out["failures"])
+    assert len(out["failures"]) == 1  # low pools to 0.96, inside the range
+
+
+def test_nested_verdict_skips_thin_levels(monkeypatch):
+    # High has only 2 x 5 = 10 expected incidents (< MIN_LEVEL_EXPECTED): too thin to judge, so skipped.
+    thin = {**_lv(0.50, 0.91, 0.93), "high_expected": 5.0}
+    out = _nested_with(monkeypatch, [thin, thin])
+    assert out["passed"] and out["skipped_levels"] == ["high"]
+
+
+def test_borrowed_coverage_diagnostic_reports_each_level():
+    good = fold_results_toy(calibrated=True)[0]
+    th = tuning_mod.thresholds_from(d_star=math.inf, conf=tuning_mod.ConfChoice(2.0, 6.0, 5.0, 2.0, 1.0), phi=1.0)
+    out = tuning_mod.borrowed_coverage(good, th)
+    assert set(out) == {"high", "medium", "low"}
+    assert sum(v["cells"] for v in out.values()) == int((~tuning_mod._cat(good).insufficient).sum())
+    for v in out.values():
+        assert v["coverage"] is None or 0.0 <= v["coverage"] <= 1.0
+
+
+def test_tune_reports_borrowed_coverage(tuned31):
+    diag = tuned31.report["conf_borrowed_coverage"]
+    assert diag["thresholds"] in ("selected", "pooled-only pick", "none") and set(diag) >= {"high", "medium", "low"}
+    json.dumps(diag)

@@ -31,7 +31,11 @@ VERIFY_PHASE3 = ROLES_DIR / "verify_roles_phase3.sql"
 TRAINER_PASSWORD = "t" * 40
 ALLOW_SELECT = ("public.accidents_clean", "public.accident_route_links", "public.canonical_areas",
                 "public.canonical_routes", "public.scorable_routes", "public.scoring_unit_features",
-                "public.historical_predictions", "internal.exposure_index", "model.registry", "model.route_scores")
+                "public.historical_predictions", "internal.exposure_index", "model.registry", "model.route_scores",
+                # 0018: the conditions model fit (spec 2026-12-22 rev 2); no narrative in any of them.
+                "public.accident_conditions", "public.cell_daily_conditions", "public.cell_climatology",
+                "public.cell_climate_normals", "public.route_static_features", "model.condition_models",
+                "model.condition_factors")
 
 
 def _phase3(fresh_db: str) -> tuple[str, str]:  # noqa: F811
@@ -53,7 +57,7 @@ def test_trainer_reads_allowlist_and_writes_only_model(role_cleanup, fresh_db): 
     assert str(stored[0]).startswith("SCRAM-SHA-256$") and stored[1] == 4
     for rel in ALLOW_SELECT:
         _as(trainer, f"SELECT count(*) FROM {rel}")
-    for rel in ("public.accidents", "public.accidents_clean_daily", "public.accident_conditions",
+    for rel in ("public.accidents", "public.accidents_clean_daily", "public.feature_points",
                 "internal.mp_tick_aggregates", "internal.route_tick_scrapes", "public.mp_ticks"):
         _denied(trainer, f"SELECT count(*) FROM {rel}")
     _as(trainer, "UPDATE model.registry SET metrics = metrics WHERE false")
@@ -69,6 +73,12 @@ def test_trainer_reads_allowlist_and_writes_only_model(role_cleanup, fresh_db): 
     _denied(trainer, "CREATE TABLE public.nope (x int)")
     _denied(trainer, "UPDATE historical_predictions SET risk_score = 1 WHERE false")
     _denied(trainer, "INSERT INTO internal.exposure_index SELECT * FROM internal.exposure_index WHERE false")
+    _as(trainer, "UPDATE model.condition_models SET status = status WHERE false")
+    _denied(trainer, "DELETE FROM model.condition_factors WHERE false")
+    _denied(trainer, "UPDATE model.condition_factors SET adopted = adopted WHERE false")
+    for rel in ("model.daily_runs", "model.route_daily_scores", "model.route_weekly_scores"):
+        _denied(trainer, f"SELECT count(*) FROM {rel}")
+    _denied(trainer, "INSERT INTO cell_daily_conditions SELECT * FROM cell_daily_conditions WHERE false")
     app = _role_url(fresh_db, "app", PASSWORDS["app"])
     _as(app, "SELECT count(*) FROM model.registry; SELECT count(*) FROM model.route_scores")
     _denied(app, "DELETE FROM model.route_scores WHERE false")

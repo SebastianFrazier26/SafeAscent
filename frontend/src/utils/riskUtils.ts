@@ -99,6 +99,56 @@ const evidenceCount = (n: number): string => (n > 0 && n < 0.5 ? '<1' : String(M
 export const formatEvidence = (evidence: { geo: number; similar: number }): string =>
   `≈ ${evidenceCount(evidence.geo)} local, ${evidenceCount(evidence.similar)} from similar routes elsewhere`;
 
+// Weather factors a daily score can carry (backend app.ml.conditions_model.FACTORS); each is fitted to past
+// accidents, never set by hand (owner ruling 2026-12-22).
+export const CONDITION_LABEL: Record<string, string> = {
+  wet_rock: 'Wet rock (unusually heavy rain for this place and season)',
+  wet_sandstone: 'Wet sandstone (rain today or yesterday)',
+  snow_on_rock: 'New snow on rock',
+  freeze_thaw: 'Freeze-thaw at route elevation',
+  warm_ice: 'Unusually warm for ice',
+  heat: 'Unusually hot for this place and season',
+  cold: 'Unusually cold for this place and season',
+  wind: 'Unusually strong gusts',
+  new_snow: 'New snow',
+};
+
+export const conditionLabel = (name: string): string => CONDITION_LABEL[name] ?? name;
+
+export interface ConfidenceComponents {
+  data: { level: Confidence; evidence: { geo: number; similar: number } | null };
+  weather: {
+    level: Confidence | null;
+    source: string | null;
+    calibrated?: boolean | null;
+    multiplier: number | null;
+    range: [number, number] | null;
+    factors: string[];
+  } | null;
+  days_ahead: { lead_day: number; level: Confidence } | null;
+}
+
+/** "Today", "Tomorrow", "In 3 days": how far ahead a daily score's forecast looks. */
+export const formatDaysAhead = (lead: number): string =>
+  lead === 0 ? 'Today' : lead === 1 ? 'Tomorrow' : `In ${lead} days`;
+
+/** The weather line of the breakdown: what the forecast changed, or why nothing did. */
+// Each reason names the actual cause (review of #71): "switched off" is not "not enough evidence".
+export const describeWeather = (w: ConfidenceComponents['weather']): string => {
+  if (w === null) return 'No daily forecast covers this date: this is the monthly score.';
+  if (w.source === 'no_forecast') return 'Forecast unavailable for this place: seasonal baseline only.';
+  if (w.source === 'disabled') return 'Weather adjustment is switched off: seasonal baseline only.';
+  if (w.source === 'no_model') {
+    return 'No weather factor has enough accident evidence yet: seasonal baseline only.';
+  }
+  const factors = w.factors.length === 0
+    ? 'No weather factor applies on this day.'
+    : `${w.factors.map(conditionLabel).join(', ')}${w.multiplier === null ? '' : ` (×${w.multiplier.toFixed(2)})`}`;
+  return w.calibrated === false
+    ? `${factors} Weather confidence is not yet calibrated, so it does not count toward the confidence shown.`
+    : factors;
+};
+
 export const RISK_DISCLAIMER =
   'Based on reported incidents and estimated climbing traffic, not on the current condition of this route.';
 

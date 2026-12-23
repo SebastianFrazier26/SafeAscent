@@ -57,6 +57,7 @@ from app.ml.metrics import (
     top_capture,
 )
 from app.ml.model import Fitted, ModelParams, fit_model, fold_train_mask
+from app.ml.fixtures import FIXTURE_GATES
 from app.ml.posterior import Thresholds, summarize
 
 F64 = NDArray[np.float64]
@@ -430,7 +431,7 @@ def run_suite(raw: RawData, params: ModelParams, thresholds: Thresholds, *, cuto
     return Suite(main, geo_only, permuted, sensitivity, prospective, reason, recent_report(raw, params, thresholds))
 
 
-FIXTURE_TH = Thresholds(d_star=2.0, conf_high=3.0, conf_medium=8.0, phi=1.5)
+FIXTURE_TH = Thresholds(d_star=2.0, conf_high=3.0, conf_medium=8.0, phi=1.5, **FIXTURE_GATES)
 COVERAGE_FLOOR = (0.80, 0.97)
 
 

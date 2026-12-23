@@ -239,7 +239,8 @@ def _day_score_fields(stored: Optional[model_scores.StoredScore]) -> dict:
     if stored is None:
         return dict(_MISSING_SCORE)
     f = _validated_score_fields(stored)
-    return {k: f[k] for k in ("risk_score", "color_code", "data_status", "confidence", "score_range")}
+    return {k: f[k] for k in ("risk_score", "color_code", "data_status", "confidence", "score_range", "score_basis",
+                              "score_basis_note", "lead_day", "forecast_confidence", "conditions")}
 
 
 async def get_route_with_location_coords(db: AsyncSession, mp_route_id: int):
@@ -501,9 +502,9 @@ async def get_mp_routes_with_safety(
 
     route_ids = [row.mp_route_id for row in rows]
     version = await model_scores.active_version(db)
-    # One stored row per route for the month (CM = 1 in MVP-1). A route without a row is
-    # missing (safety=None), never 0 and never gray.
-    scores = await model_scores.get_scores(db, route_ids, model_scores.stored_row_month(target_date)) if version else {}
+    # The day's row of the covering published run, else the month's row labelled monthly (spec
+    # 2026-12-22). A route without a month row is missing (safety=None), never 0 and never gray.
+    scores = await model_scores.get_day_scores(db, route_ids, target_date) if version else {}
 
     routes_with_safety = []
     stored_count = 0
@@ -587,13 +588,12 @@ async def get_mp_routes_with_safety_compact(
     if abs((target_date - today).days) > map_payload.MAX_DATE_OFFSET_DAYS:
         raise HTTPException(status_code=422,
                             detail=f"target_date must be within {map_payload.MAX_DATE_OFFSET_DAYS} days of today")
-    version = await model_scores.active_version(db)
-    key = map_payload.MapKey(model_version=version, score_date=target_date, season=season)
+    version, run_id = await model_scores.covering_run(db, target_date)
+    key = map_payload.MapKey(model_version=version, score_date=target_date, season=season, daily_run_id=run_id)
 
     async def build() -> map_payload.MapPayload:
         rows = await _map_route_rows(db, season)
-        scores = (await model_scores.get_scores(db, [r.mp_route_id for r in rows],
-                                                model_scores.stored_row_month(target_date))
+        scores = (await model_scores.get_day_scores(db, [r.mp_route_id for r in rows], target_date)
                   if version else {})
         meta = {"target_date": target_date.isoformat(), "season": season, "model_version": version}
         # Serializing and compressing ~150K routes takes about a second; off the event loop.
@@ -676,7 +676,7 @@ async def get_mp_route(
 @router.post("/mp-routes/{mp_route_id}/safety", response_model=MpRouteSafetyResponse)
 async def calculate_mp_route_safety(
     mp_route_id: int,
-    target_date: date = Query(..., description="Target date (YYYY-MM-DD); its month selects the stored score"),
+    target_date: date = Query(..., description="Target date (YYYY-MM-DD): its day row, else its month's stored score"),
     bypass_cache: bool = Query(
         default=False,
         description="Accepted for older clients and ignored: scores are stored per model version (A:137).",
@@ -688,7 +688,7 @@ async def calculate_mp_route_safety(
     range, confidence and evidence. 404 "score unavailable" when there is no active model or
     no stored row for the route: unavailable is not the same as insufficient (gray).
     """
-    stored = await model_scores.get_score(db, mp_route_id, model_scores.stored_row_month(target_date))
+    stored = await model_scores.get_day_score(db, mp_route_id, target_date)
     if stored is None:
         raise HTTPException(status_code=404, detail=SCORE_UNAVAILABLE)
     name = (await db.execute(select(MpRoute.name).where(MpRoute.mp_route_id == mp_route_id))).scalar_one_or_none()
@@ -732,10 +732,10 @@ async def get_route_forecast(
 
     forecast_days = []
     days = [start_date + timedelta(days=i) for i in range(7)]
-    # Each day carries its month's stored score (CM = 1 in MVP-1): no per-day model call.
+    # Each day carries its own row from the nightly run (spec 2026-12-22), or its month's row labelled
+    # monthly outside the run's 7 days: no per-day model call.
     version = await model_scores.active_version(db)
-    month_scores = {m: await model_scores.get_score(db, mp_route_id, m)
-                    for m in sorted({model_scores.stored_row_month(d) for d in days})}
+    day_scores = {d: await model_scores.get_day_score(db, mp_route_id, d) for d in days}
 
     # The seven days' fetches run side by side on the outbound limiter; a failed day stays that day's error.
     weathers = await asyncio.gather(
@@ -745,7 +745,7 @@ async def get_route_forecast(
     )
 
     for target_date, weather in zip(days, weathers):
-        stored = month_scores[model_scores.stored_row_month(target_date)]
+        stored = day_scores[target_date]
         try:
             if isinstance(weather, BaseException):
                 raise weather
@@ -1023,7 +1023,7 @@ async def get_route_accidents(
 @router.get("/mp-routes/{mp_route_id}/risk-breakdown")
 async def get_risk_breakdown(
     mp_route_id: int,
-    target_date: date = Query(..., description="Date (YYYY-MM-DD); its month selects the stored score"),
+    target_date: date = Query(..., description="Date (YYYY-MM-DD): its day row, else its month's stored score"),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -1031,7 +1031,7 @@ async def get_risk_breakdown(
     relative rate (each a multiplier against the typical route of its type and month), plus the
     evidence term. Nearby incidents are context, not cause, and stay in /accidents.
     """
-    stored = await model_scores.get_score(db, mp_route_id, model_scores.stored_row_month(target_date))
+    stored = await model_scores.get_day_score(db, mp_route_id, target_date)
     if stored is None:
         raise HTTPException(status_code=404, detail=SCORE_UNAVAILABLE)
     name = (await db.execute(select(MpRoute.name).where(MpRoute.mp_route_id == mp_route_id))).scalar_one_or_none()
@@ -1041,6 +1041,8 @@ async def get_risk_breakdown(
 
     # Kernel-era keys kept, empty, so the response stays additive for older clients (F54).
     body = {**body, "factors": None, "top_accidents": [], "extreme_weather": None, "num_contributing_accidents": None}
+    # The parts of the one confidence word (owner ruling 2026-12-22): data evidence, weather evidence, days ahead.
+    body["confidence_components"] = model_scores.confidence_components(stored)
 
     if body["data_status"] == "insufficient_data":
         # No number, so nothing to decompose: an empty term list, never zero-effect terms.

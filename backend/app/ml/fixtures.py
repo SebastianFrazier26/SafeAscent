@@ -30,6 +30,10 @@ SYNTHETIC_ID_FLOOR = 900_000_000
 BACKGROUND = (0.0, 0.0, 6.0, 0.0, 3.0, 0.0)
 STATES = {"CO": (39.0, -105.5), "UT": (38.5, -111.0), "WA": (47.5, -121.0), "NH": (44.0, -71.5)}
 
+# The evidence-gate values posterior used before they were tuned (owner ruling 2026-12-22). Synthetic tests and
+# the fixture backtest only; a real version's gates always come from tuning.select_conf.
+FIXTURE_GATES: dict[str, float] = {"n_high": 10.0, "n_geo": 5.0, "n_own": 1.0}
+
 
 def synthetic_cells(seed: int, n_areas: int, rock_tick_coverage: float = 1.0) -> CellData:
     """Areas across CO/UT/WA/NH, one to three type groups each, 12 months per group. Rock-family
@@ -190,7 +194,7 @@ def toy_bundle_and_row() -> tuple[Any, dict[str, Any]]:
     for name, c in _TOY_COEF.items():
         coef[d.names.index(name)] = c
     design = dataclasses.replace(d, X=X, center=center, scale=scale)
-    th = Thresholds(d_star=1.0, conf_high=2.0, conf_medium=4.0, phi=1.0)
+    th = Thresholds(d_star=1.0, conf_high=2.0, conf_medium=4.0, phi=1.0, **FIXTURE_GATES)
     inputs = {**toy.inputs(th), "design": design, "coef": coef}
     s = summarize(**inputs)
     _, mean, _ = _gamma(toy, th)
@@ -227,7 +231,7 @@ def bundle_reference_terms(bundle: Any, row: dict[str, Any]) -> ReferenceTerms:
     from app.ml.posterior import Thresholds
 
     toy = fitted_toy(local_incidents=2, archetype_incidents=3)
-    th = Thresholds(d_star=1.0, conf_high=2.0, conf_medium=4.0, phi=1.0)
+    th = Thresholds(d_star=1.0, conf_high=2.0, conf_medium=4.0, phi=1.0, **FIXTURE_GATES)
     d = toy.design
     coef = bundle.arrays["coef"]
     ex = list(d.exposure_cols)
@@ -526,6 +530,13 @@ def challenger_metrics(*, worse: bool = False, break_: str | None = None) -> dic
         "capacity": {"wall_hours": 6.0 if break_ == "capacity" else 1.0, "peak_rss_gb": 4.0, "bundle_mb": 40.0,
                      "curve": None},
         "vs_active": {k: {"log_score_ci": [0.02, 0.05, 0.08]} for k in ("spatial", "rolling")},
+        "tuning": {"conf_nested_cv": (
+            {"passed": False, "outer_coverage": {"high": 0.72, "medium": 0.9, "low": 0.93},
+             "failures": ["high: outer-fold coverage 0.720 outside 0.85-0.97 (60 expected incidents)"],
+             "skipped_levels": [], "range": [0.85, 0.97]}
+            if break_ == "g4_nested_confidence" else
+            {"passed": True, "outer_coverage": {"high": 0.9, "medium": 0.91, "low": 0.93}, "failures": [],
+             "skipped_levels": [], "range": [0.85, 0.97]})},
     }
     return m
 

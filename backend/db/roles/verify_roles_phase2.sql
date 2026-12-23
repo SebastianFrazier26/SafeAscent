@@ -255,7 +255,10 @@ SELECT 'trainer holds no privilege on ' || tbl,
 -- Phase 3 grants these (verify_roles_phase3.sql owns trainer from here).
 FROM rels WHERE relkind <> 'S' AND tbl NOT IN ('public.accidents_clean', 'public.accident_route_links',
   'public.canonical_areas', 'public.canonical_routes', 'public.scorable_routes', 'public.scoring_unit_features',
-  'public.historical_predictions', 'internal.exposure_index');
+  'public.historical_predictions', 'internal.exposure_index',
+  -- 0018 (daily scores): the conditions model fit's inputs, granted by grants_phase3.sql.
+  'public.accident_conditions', 'public.cell_daily_conditions', 'public.cell_climatology',
+  'public.cell_climate_normals', 'public.route_static_features');
 
 -- ingest's column grants on mp_ticks: SELECT exactly what R8 reads (never climber_name),
 -- UPDATE exactly the two quarantine columns.

@@ -8,7 +8,7 @@ from app.ml import model as model_mod
 from app.ml.bundle import ModelBundle
 from app.ml.cells import TYPE_GROUPS
 from app.ml.explain import Term
-from app.ml.fixtures import permute_problem, synthetic_problem
+from app.ml.fixtures import FIXTURE_GATES, permute_problem, synthetic_problem
 from app.ml.folds import spatial_folds
 from app.ml.model import (
     BundleParityError,
@@ -21,7 +21,7 @@ from app.ml.model import (
 )
 from app.ml.posterior import Thresholds, interval90
 
-TH = Thresholds(d_star=float("inf"), conf_high=3.0, conf_medium=None, phi=1.5)
+TH = Thresholds(d_star=float("inf"), conf_high=3.0, conf_medium=None, phi=1.5, **FIXTURE_GATES)
 
 
 def test_fit_is_deterministic_and_row_order_invariant():
@@ -257,7 +257,7 @@ def _state_only_problem(mass):
     return cells, dataclasses.replace(counts, y=np.where(nh, 0.0, counts.y)), nh
 
 
-GRAY_BY_DISTANCE = Thresholds(d_star=0.0, conf_high=3.0, conf_medium=8.0, phi=1.0)
+GRAY_BY_DISTANCE = Thresholds(d_star=0.0, conf_high=3.0, conf_medium=8.0, phi=1.0, **FIXTURE_GATES)
 
 
 def test_state_only_mass_keeps_a_cell_out_of_gray_and_reads_low():

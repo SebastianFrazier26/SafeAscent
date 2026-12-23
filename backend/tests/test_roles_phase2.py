@@ -743,7 +743,7 @@ def test_verify_phase2_catches_stray_grants(role_cleanup, fresh_db):  # noqa: F8
         "GRANT DELETE ON public.grid_bucket_series TO ingest;"
         "GRANT TRUNCATE ON public.cell_daily_conditions TO ingest;"
         "GRANT INSERT ON public.cell_daily_conditions TO app;"
-        "GRANT SELECT ON public.accident_conditions TO trainer;"
+        "GRANT SELECT ON public.accidents_clean_daily TO trainer;"
         "GRANT UPDATE ON public.accidents_clean TO app;"
         "REVOKE SELECT ON public.accidents_clean_daily FROM analyst;"
         "GRANT CREATE ON SCHEMA internal TO app;"
@@ -790,7 +790,7 @@ def test_verify_phase2_catches_stray_grants(role_cleanup, fresh_db):  # noqa: F8
         "ingest DELETE on public.grid_bucket_series matches the expected set",
         "ingest TRUNCATE on public.cell_daily_conditions matches the expected set",
         "app can SELECT public.cell_daily_conditions and nothing else",
-        "trainer holds no privilege on public.accident_conditions",
+        "trainer holds no privilege on public.accidents_clean_daily",
         "app can SELECT public.accidents_clean and nothing else",
         "analyst can SELECT public.accidents_clean_daily and nothing else",
         "app has no CREATE on schema internal",

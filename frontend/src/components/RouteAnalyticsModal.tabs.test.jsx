@@ -717,4 +717,66 @@ describe('RouteAnalyticsModal stored-score responses (additive API, Task 22)', (
     expect(within(dialog).getByText('Low confidence')).toBeInTheDocument();
     expect(within(dialog).queryByText(/Factor Contributions|pts/)).toBeNull();
   });
+
+  it('the breakdown explains the one confidence word by its parts', async () => {
+    breakdown.confidence = 'medium';
+    breakdown.confidence_components = {
+      data: { level: 'high', evidence: { geo: 2.4, similar: 11.6 } },
+      weather: { level: 'medium', source: 'rules', multiplier: 1.5, range: [1.2, 1.9], factors: ['wet_rock'] },
+      days_ahead: { lead_day: 1, level: 'high' },
+    };
+    try {
+      const user = userEvent.setup();
+      render(<Modal routeData={route(1, 'Route A')} />);
+      await user.click(screen.getByRole('tab', { name: 'Risk Breakdown' }));
+      const panel = await screen.findByTestId('confidence-breakdown');
+      expect(within(panel).getByText('How sure is this score?')).toBeInTheDocument();
+      const data = within(panel).getByTestId('confidence-data');
+      expect(data).toHaveTextContent('Accident evidence');
+      expect(data).toHaveTextContent('High confidence');
+      expect(data).toHaveTextContent('≈ 2 local, 12 from similar routes elsewhere');
+      const weather = within(panel).getByTestId('confidence-weather');
+      expect(weather).toHaveTextContent('Medium confidence');
+      expect(weather).toHaveTextContent('Wet rock (unusually heavy rain for this place and season) (×1.50)');
+      expect(within(panel).getByTestId('confidence-days')).toHaveTextContent('Tomorrow');
+    } finally {
+      delete breakdown.confidence_components;
+      breakdown.confidence = 'low';
+    }
+  });
+
+  it('uncalibrated weather is marked and switched-off weather says so', async () => {
+    breakdown.confidence_components = {
+      data: { level: 'high', evidence: { geo: 2.4, similar: 11.6 } },
+      weather: { level: null, source: 'rules', calibrated: false, multiplier: 1.5, range: [1.2, 1.9], factors: ['wet_rock'] },
+      days_ahead: { lead_day: 0, level: 'high' },
+    };
+    try {
+      const user = userEvent.setup();
+      render(<Modal routeData={route(1, 'Route A')} />);
+      await user.click(screen.getByRole('tab', { name: 'Risk Breakdown' }));
+      const weather = within(await screen.findByTestId('confidence-breakdown')).getByTestId('confidence-weather');
+      expect(weather).toHaveTextContent('Not yet calibrated');
+      expect(weather).toHaveTextContent(/does not count toward the confidence shown/);
+    } finally {
+      delete breakdown.confidence_components;
+    }
+  });
+
+  it('a monthly score has no days-ahead row and says why the weather does not apply', async () => {
+    breakdown.confidence_components = {
+      data: { level: 'low', evidence: { geo: 0.4, similar: 2.1 } }, weather: null, days_ahead: null,
+    };
+    try {
+      const user = userEvent.setup();
+      render(<Modal routeData={route(1, 'Route A')} />);
+      await user.click(screen.getByRole('tab', { name: 'Risk Breakdown' }));
+      const panel = await screen.findByTestId('confidence-breakdown');
+      expect(within(panel).queryByTestId('confidence-days')).toBeNull();
+      expect(within(panel).getByTestId('confidence-weather'))
+        .toHaveTextContent('No daily forecast covers this date: this is the monthly score.');
+    } finally {
+      delete breakdown.confidence_components;
+    }
+  });
 });

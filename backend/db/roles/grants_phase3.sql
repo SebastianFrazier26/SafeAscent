@@ -23,10 +23,27 @@ REVOKE CREATE ON SCHEMA public, internal, model FROM trainer, app, analyst;
 REVOKE ALL ON SCHEMA model FROM PUBLIC, ingest;
 GRANT USAGE ON SCHEMA model TO trainer, app, analyst;
 GRANT SELECT ON model.registry, model.route_scores TO app, analyst;
+-- Daily scores (0018, spec 2026-12-22): read by the API and analyst; written by the scorer role
+-- (grants_daily_scores.sql, run after this file) and, for the fitted conditions model, by trainer.
+-- Guarded: the rollout runs this file at every Phase 3 revision, and these tables arrive with 0018.
+DO $$ BEGIN
+  IF to_regclass('model.daily_runs') IS NOT NULL THEN
+    GRANT SELECT ON model.daily_runs, model.route_daily_scores, model.route_weekly_scores, model.condition_models,
+      model.condition_factors TO app, analyst;
+  END IF;
+END $$;
 -- registry rows are inserted and moved through the state machine, never deleted (prune nulls the
 -- bundle, keeps the row); a version's scores are inserted whole and pruned, never updated.
 GRANT SELECT, INSERT, UPDATE ON model.registry TO trainer;
 GRANT SELECT, INSERT, DELETE ON model.route_scores TO trainer;
+-- The conditions model fit (app.ml.conditions_store): versions are inserted, activated and retired, never
+-- deleted; their factors are inserted once.
+DO $$ BEGIN
+  IF to_regclass('model.condition_models') IS NOT NULL THEN
+    GRANT SELECT, INSERT, UPDATE ON model.condition_models TO trainer;
+    GRANT SELECT, INSERT ON model.condition_factors TO trainer;
+  END IF;
+END $$;
 
 -- Training reads (allowlist, DP17): views without narratives, the catalog, static features, the
 -- kernel's history for the prospective backtest, and the exposure snapshots (X-conflict 1).
@@ -34,6 +51,10 @@ GRANT USAGE ON SCHEMA public, internal TO trainer;
 GRANT SELECT ON public.accidents_clean, public.accident_route_links, public.canonical_areas,
   public.canonical_routes, public.scorable_routes, public.scoring_unit_features,
   public.historical_predictions TO trainer;
+-- Conditions model inputs (0018): accident days by (cell, crag time zone, local date) with no narrative or
+-- coordinates beyond the cell, the ERA5 days, the cell climatology and elevations, and route elevation.
+GRANT SELECT ON public.accident_conditions, public.cell_daily_conditions, public.cell_climatology,
+  public.cell_climate_normals, public.route_static_features TO trainer;
 GRANT SELECT ON internal.exposure_index TO trainer;
 
 RESET ROLE;

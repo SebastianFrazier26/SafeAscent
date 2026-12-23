@@ -8,6 +8,7 @@ import pytest
 
 from app.ml import train
 from app.ml.model import ModelParams
+from app.ml.fixtures import FIXTURE_GATES
 from app.ml.posterior import Thresholds
 
 
@@ -37,7 +38,7 @@ def test_clean_turns_non_finite_into_null_and_numpy_into_python():
 
 
 def test_thresholds_and_params_round_trip_through_the_bundle_manifest_form():
-    th = Thresholds(d_star=math.inf, conf_high=None, conf_medium=None, phi=1.5)
+    th = Thresholds(d_star=math.inf, conf_high=None, conf_medium=None, phi=1.5, **FIXTURE_GATES)
     d = train.thresholds_json(th)
     assert d["d_star"] is None
     assert train.thresholds_from_json(json.loads(json.dumps(d, allow_nan=False))) == th
