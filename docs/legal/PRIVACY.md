@@ -49,6 +49,7 @@ Neither our code, the Mapbox map library, nor our error-reporting library (Sentr
 Other providers support the service and do not receive your details from us:
 
 - Neon (database host).
+- Google (geocoding) and Anthropic (AI models): received accident report text, as described in section 6.
 - Open-Meteo (weather): our servers send route coordinates and dates.
 - Open-Elevation and the U.S. Geological Survey (elevation): our servers send route coordinates.
 - healthchecks.io (job monitoring): our servers send signals that scheduled jobs ran or failed.
@@ -69,7 +70,7 @@ The site shows records of climbing and mountain accidents from public sources: t
 
 - **Why:** to estimate risk and help climbers learn from past accidents.
 - **Sources:** the publications and public records above. We do not collect this from the people themselves.
-- **Processing:** we use automated tools to extract facts from reports, place accidents on a map and match them to routes. To place some accidents on the map, text from the reports was sent to Google's geocoding service; we are replacing those points with other sources (such as U.S. Geological Survey place names, route locations and OpenStreetMap) where one exists, and keep Google's only where none does.
+- **Processing:** we use automated tools to extract facts from reports, place accidents on a map and match them to routes. To place some accidents on the map, text from the reports was sent to Google's geocoding service; we are replacing those points with other sources (such as U.S. Geological Survey place names, route locations and OpenStreetMap) where one exists, and keep Google's only where none does. To label and check records, some report text has also been read by AI models (Anthropic's Claude).
 - **Display:** we keep report text as we received it. For each route, visitors can read the report descriptions (long ones may be shortened on screen) and download them in full in the route's JSON export. A CSV export holds shortened text. We do not offer a bulk listing of accident records, and we limit how fast the API can be called.
 - **Correction or removal:** **if a record is about you or a family member, email safeascent@gmail.com.** We will review requests to correct, anonymize or remove it and reply as soon as we reasonably can. Removing a record from the site may not remove it from the original source or from copies others have already downloaded.
 
