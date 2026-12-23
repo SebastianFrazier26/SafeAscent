@@ -9,7 +9,9 @@ from collections.abc import Awaitable, Callable
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.data.repair import activity, area_weekly, d3_apply, dates, death_tags, dedupe, experience, geocode, legacy_links, severity
+from app.data.repair import (
+    activity, area_weekly, d3_apply, dates, death_tags, dedupe, experience, facts_fallback, geocode, legacy_links, severity,
+)
 
 Step = Callable[[AsyncConnection, argparse.Namespace], Awaitable[dict[str, object]]]
 STEPS: dict[str, Step] = {
@@ -50,6 +52,7 @@ STEPS: dict[str, Step] = {
     "d3-states": d3_apply.run_d3_states,
     "d3-links": d3_apply.run_d3_links,
     "d3-state-fix": d3_apply.run_d3_state_fix,
+    "r11-fallback": facts_fallback.run_r11_fallback,
 }
 
 

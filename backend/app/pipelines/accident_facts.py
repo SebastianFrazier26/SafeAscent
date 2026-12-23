@@ -337,7 +337,7 @@ FALLBACK_POINTS_SQL = (
 )
 
 
-async def _fallback_points(conn: AsyncConnection) -> set[tuple[float, float]]:
+async def fallback_points(conn: AsyncConnection) -> set[tuple[float, float]]:
     return {(round(lat, 3), round(lon, 3)) for lat, lon in (await conn.execute(text(FALLBACK_POINTS_SQL))).all()}
 
 
@@ -377,7 +377,7 @@ async def plan_new(conn: AsyncConnection, rows: list[FactRow], *, report: Valida
     --dry-run runs exactly this."""
     existing, canonical = await _existing(conn)
     known = await _known_routes(conn, {r.mp_route_id for r in rows if r.mp_route_id is not None})
-    fallback = await _fallback_points(conn)
+    fallback = await fallback_points(conn)
     planned: list[Planned] = []
     for row in rows:
         precision = row.geocode_precision
