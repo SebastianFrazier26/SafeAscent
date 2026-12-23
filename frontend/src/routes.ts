@@ -25,10 +25,15 @@ export function localHref(href: string): string {
 }
 
 // Draft text is trusted today, but a javascript: or data: URL must never become a live link.
-// "//host" is another site, not a path, so it is refused too.
+// A "/" path counts only if it stays on this site once parsed: browsers read "//host", "/\host"
+// and a path with a tab or newline inside as another site. Control characters are refused outright.
+const PROBE_ORIGIN = 'https://x.invalid';
+
 export function safeHref(href: string): string | null {
-  if (href.startsWith('/')) return href.startsWith('//') ? null : href;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(href)) return null;
   try {
+    if (href.startsWith('/')) return new URL(href, PROBE_ORIGIN).origin === PROBE_ORIGIN ? href : null;
     return ['https:', 'http:', 'mailto:'].includes(new URL(href).protocol) ? href : null;
   } catch {
     return null;

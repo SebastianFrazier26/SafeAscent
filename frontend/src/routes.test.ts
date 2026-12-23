@@ -35,7 +35,7 @@ describe('safeHref', () => {
     expect(safeHref(href)).toBe(href);
   });
 
-  it.each(['javascript:alert(1)', 'JavaScript:alert(1)', 'data:text/html,<b>x</b>', '//evil.test/x', 'ftp://x.test/', 'privacy', ''])(
+  it.each(['javascript:alert(1)', 'JavaScript:alert(1)', 'data:text/html,<b>x</b>', '//evil.test/x', '/\\evil.test/x', '/\t/evil.test/x', '/terms\n', 'ftp://x.test/', 'privacy', ''])(
     'refuses %s',
     (href) => {
       expect(safeHref(href)).toBeNull();
