@@ -49,10 +49,11 @@ Neither our code, the Mapbox map library, nor our error-reporting library (Sentr
 Other providers support the service and do not receive your details from us:
 
 - Neon (database host).
-- Google (geocoding) and Anthropic (AI models): received accident report text, as described in section 6.
 - Open-Meteo (weather): our servers send route coordinates and dates.
 - Open-Elevation and the U.S. Geological Survey (elevation): our servers send route coordinates.
 - healthchecks.io (job monitoring): our servers send signals that scheduled jobs ran or failed.
+
+Google (geocoding) and Anthropic (AI models) have received accident report text, which can describe people named in records; see section 6.
 
 Some pages link to other sites, such as Mountain Project. Those sites have their own privacy practices.
 
