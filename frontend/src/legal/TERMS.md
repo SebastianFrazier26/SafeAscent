@@ -1,4 +1,4 @@
-> **Draft — not legal advice; pending review.** Version 0.1, 2026-12-21. Not published. Bracketed items must be filled or decided first.
+> **Draft — not legal advice; pending review.** Version 0.2, 2026-12-23 (reviewed). Not published. Bracketed items must be filled or decided first.
 
 # SafeAscent Terms of Use
 
@@ -7,20 +7,20 @@
 ## Read this first
 
 - Climbing is dangerous. You can be seriously injured or killed.
-- SafeAscent scores are daily estimates of relative risk, built from past records and weather forecasts. They are **not safety advice** and **not a guarantee**.
+- SafeAscent scores are statistical estimates of relative risk, built from past accident records and weather. They are **not safety advice** and **not a guarantee**.
 - A low score does **not** mean a route is safe.
 - You alone decide whether, when and how to climb.
 - These Terms limit our liability and ask you to accept the risks of climbing (sections 4, 11 and 12).
 
 ## 1. Who we are and what these Terms cover
 
-SafeAscent (the "Service") is a free website at safeascent.us, with its supporting API, operated by Sebastian Frazier, an individual in the United States ("we", "us"). You can reach us at sebastianfrazier26@gmail.com.
+SafeAscent (the "Service") is a free website at safeascent.us, with its supporting API at api.safeascent.us, operated by Sebastian Frazier, an individual in the United States ("we", "us"). You can reach us at sebastianfrazier26@gmail.com.
 
-"You" means anyone who uses the Service. "Score" means any risk number, range, colour, label, chart, ranking or description of risk shown by the Service. "Content" means everything else shown by the Service, including route details, accident records and weather information.
+"You" means anyone who uses the Service. "Score" means any risk number, range, color, label, chart, ranking or description of risk shown by the Service. "Content" means everything else shown by the Service, including route details, accident records and weather information.
 
 ## 2. Accepting these Terms
 
-By using the Service, you agree to these Terms. Our [Privacy Policy](https://safeascent.us/privacy) explains how we handle information. If you do not agree to these Terms, do not use the Service.
+When you first visit the website, we show a notice that links to these Terms and our Privacy Policy and says that by continuing you agree to them. By selecting "I understand" on that notice, or by otherwise using the Service (including its API), you agree to these Terms. Our [Privacy Policy](https://safeascent.us/privacy) explains how we handle information. If you do not agree to these Terms, do not use the Service.
 
 ## 3. Who may use the Service
 
@@ -36,15 +36,15 @@ If you use the Service while guiding, instructing or leading others, you remain 
 
 ## 5. Scores are estimates, not advice
 
-5.1 A Score is a daily estimate of **relative** risk for one of the next seven days. It combines a statistical model built on incomplete past accident records with rules applied to the weather forecast for that day. [How scores work](https://safeascent.us/how-scores-work) explains more.
+5.1 A Score is an estimate of how the risk of an accident on a route compares with other routes of the same type. It comes from a statistical model built on incomplete past accident records, the route's type and location, how much similar routes are climbed, and weather. A Score may be for a period such as a month or a single day, as shown with it. [How scores work](https://safeascent.us/how-scores-work) explains more.
 
-5.2 A Score compares. It is not the probability that you will have an accident, and it is not a measurement of the current condition of a route. Band names such as "lower than typical" or "higher than typical" compare one estimate with others. They are not instructions to climb or not to climb.
+5.2 A Score compares. It is not the probability that you will have an accident, and it is not a measurement of the current condition of a route. Band names such as "Lower than typical for this type" or "Above typical for this type" compare one estimate with others. They are not instructions to climb or not to climb.
 
-5.3 Scores are refreshed from forecasts, normally overnight. Forecasts change, so the Score for a day can change. Days further ahead are less certain than sooner days. An update can fail or be late, and a Score does not reflect changes after its last update.
+5.3 Scores are recalculated from time to time. Where a Score uses a weather forecast, the forecast can change, so the Score can change, and days further ahead are less certain than sooner days. An update can fail or be late, and a Score does not reflect changes after its last update.
 
 5.4 A Score is not safety advice, professional guidance, an avalanche forecast or a weather warning. It does not know your experience, fitness, equipment, partners or plan. It may not reflect the actual weather, snow, ice, rock, anchors, access or crowding on your day.
 
-5.5 A lower Score does not mean a route is safe. A missing, "Unavailable" or "Not enough evidence" result does not mean there is no risk.
+5.5 A lower Score does not mean a route is safe. A missing, "Unavailable" or "Not enough evidence" result, or a gray or empty marker, does not mean there is no risk.
 
 5.6 We may change the model or weather rules at any time, so Scores may change.
 
@@ -63,7 +63,7 @@ If you see an error, tell us at sebastianfrazier26@gmail.com. We may correct or 
 The Service uses data and services from others, listed with their attributions on our [data licensing page](https://safeascent.us/data-licensing). They include:
 
 - Map: © Mapbox © OpenStreetMap contributors.
-- Weather: [Weather data by Open-Meteo.com](https://open-meteo.com/), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). We indicate if changes were made: SafeAscent aggregates and summarises this data and applies its own rules to it. Contains modified Copernicus Climate Change Service (C3S) information 2026.
+- Weather: [Weather data by Open-Meteo.com](https://open-meteo.com/), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). We indicate if changes were made: SafeAscent aggregates and summarizes this data and applies its own rules to it. Contains modified Copernicus Climate Change Service (C3S) information 2026.
 - Accident records: from U.S. National Park Service, American Alpine Club, and avalanche center sources.
 - Route information: from third-party climbing sources, including Mountain Project.
 
@@ -77,7 +77,7 @@ You must not:
 - scrape, harvest, bulk download or republish data from the Service or its API, or use it to train machine-learning models;
 - present a Score as a safety rating, certification or professional assessment;
 - use the Service in a product that you sell, or as part of a commercial guiding or rating service, without our written permission;
-- send malware, probe or bypass security, evade rate limits or access anything you are not authorised to access;
+- send malware, probe or bypass security, evade rate limits or access anything you are not authorized to access;
 - interfere with or overload the Service;
 - infringe anyone's intellectual property or privacy, including by using accident information to identify, contact or harass people involved or their families.
 
@@ -85,7 +85,7 @@ The export button is for your own personal, non-commercial reference. Exported f
 
 ## 10. Ownership
 
-The software source code is available under the Apache License 2.0 in our public repository. Nothing in these Terms limits your rights under that license. It covers code only.
+The software source code is available under the Apache License 2.0 in our [public repository](https://github.com/SebastianFrazier26/SafeAscent). Nothing in these Terms limits your rights under that license. It covers code only.
 
 The SafeAscent name, site design and the Scores belong to us or our licensors, to the extent the law protects them. You may use the Service for personal, non-commercial purposes. Third-party data and content belong to their owners. We grant you no rights in them.
 
@@ -119,7 +119,7 @@ If someone else brings a claim against us because you broke section 9 or misused
 
 We may change, suspend or end all or part of the Service at any time. We may block access for anyone who breaks these Terms or puts the Service at risk. You may stop using the Service at any time. Sections 4 to 13 and 15 to 16 survive.
 
-We may update these Terms. We will post the new version with a new effective date and a summary of changes. For material changes we will also show a notice on the site. Changes do not apply to claims that arose before them.
+We may update these Terms. We will post the new version with a new effective date and a summary of changes. For material changes we will also show a notice on the site and ask you to confirm again. Changes do not apply to claims that arose before them.
 
 ## 15. Disputes
 
@@ -142,3 +142,4 @@ These Terms and the Privacy Policy are the whole agreement about the Service. If
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-21 | First draft |
+| 0.2 | 2026-12-23 | Review: acceptance through the first-visit notice; score description matches the live site; band names; links |

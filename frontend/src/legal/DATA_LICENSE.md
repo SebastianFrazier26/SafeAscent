@@ -1,6 +1,6 @@
 # Data licensing and attribution
 
-> **Draft — not legal advice; pending review.** Updated 2026-12-21. Items marked **Unconfirmed** have not been verified.
+> **Draft — not legal advice; pending review.** Updated 2026-12-23. Items marked **Unconfirmed** have not been verified.
 
 **Correction or takedown:** rights holders, and people described in accident records, can write to **sebastianfrazier26@gmail.com** with the page, the content and the reason.
 
@@ -34,7 +34,7 @@
 
 ### Avalanche records (Colorado Avalanche Information Center, Avalanche.org)
 
-- Rights belong to the publishing organisations. See CAIC's [terms](https://avalanche.state.co.us/terms-use) and [Avalanche.org](https://avalanche.org/).
+- Rights belong to the publishing organizations. See CAIC's [terms](https://avalanche.state.co.us/terms-use) and [Avalanche.org](https://avalanche.org/).
 - **Attribution:** Colorado Avalanche Information Center, *US Avalanche Accident Reports*; Avalanche.org; the reporting avalanche center.
 
 ### U.S. National Park Service
@@ -44,9 +44,9 @@
 
 ### Open-Meteo and Copernicus (weather)
 
-- API data is offered under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([licence page](https://open-meteo.com/en/licence), [terms](https://open-meteo.com/en/terms), read 2026-12-21).
+- API data is offered under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([license page](https://open-meteo.com/en/licence), [terms](https://open-meteo.com/en/terms), read 2026-12-21).
 - **Credit,** next to displayed data: [Weather data by Open-Meteo.com](https://open-meteo.com/).
-- **Changes:** SafeAscent aggregates and summarises the data and applies its own rules to it.
+- **Changes:** SafeAscent aggregates and summarizes the data and applies its own rules to it.
 - **Copernicus Climate Change Service (C3S):** Contains modified Copernicus Climate Change Service information 2026. Neither the European Commission nor ECMWF is responsible for any use made of it.
 
 ### Mapbox and OpenStreetMap (map)
@@ -63,7 +63,8 @@
 
 ### Geocoding
 
-- Accident coordinates come from source records and from geocoding, including GNIS and, for some earlier records, the Google Maps Geocoding API. **[PENDING: geocoding method under review.]**
+- Accident coordinates come from source records, from the linked route or area, from USGS GNIS place names, and from geocoding with the Google Maps Geocoding API. Google-geocoded points are being replaced with other sources (GNIS, Mountain Project route and area locations, OpenStreetMap via Nominatim) where one exists; Google remains the fallback where none does.
+- Points taken from OpenStreetMap: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, available under the Open Database License (ODbL).
 
 ### OpenBeta (not currently used)
 

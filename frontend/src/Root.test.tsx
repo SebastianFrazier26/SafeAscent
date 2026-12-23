@@ -52,7 +52,7 @@ describe('Root routing', () => {
     render(<Root pathname="/privacy" />);
     await screen.findByRole('heading', { level: 1, name: 'SafeAscent Privacy Policy' });
     expect(screen.getAllByRole('table')).toHaveLength(3);
-    expect(screen.getByText(/GAP — region unconfirmed/)).toBeInTheDocument();
+    expect(screen.getByText(/GAP — confirm the region of the web and API services/)).toBeInTheDocument();
   });
 
   it('resolves every link in the first-visit notice to a page', async () => {
