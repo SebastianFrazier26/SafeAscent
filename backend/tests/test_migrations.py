@@ -64,6 +64,9 @@ def _alembic_cfg(dbname: str) -> Config:
 
 
 PRE_WEATHER_DROP = "0012_model_registry"
+# Re-chain 2026-12-23: 0020 (forward-only) runs before 0011, so a test that downgrades to an early
+# revision starts here, the last revision below it.
+LAST_REVERSIBLE = "0017_map_hidden_routes"
 
 
 @pytest.fixture
@@ -137,8 +140,7 @@ def test_0003_stores_insufficient_days_as_null_gray_and_rejects_mixed_pairs(fres
 
 def test_0003_downgrade_refuses_while_null_scores_exist(fresh_db):
     cfg = _alembic_cfg(fresh_db)
-    # Below 0020, not PRE_WEATHER_DROP: 0020 (re-chained before 0011 on 2026-12-23) is forward-only.
-    command.upgrade(cfg, "0015_story_death_tags")
+    command.upgrade(cfg, LAST_REVERSIBLE)
     asyncio.run(_insert_history(_db_url(fresh_db), [(1, None, "gray"), (2, 30.0, "yellow")]))
     with pytest.raises(RuntimeError, match="refusing to downgrade 0003"):
         command.downgrade(cfg, "0002_drop_ascents_climbers")
