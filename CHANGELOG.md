@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Frontend test environment: jsdom 27 - 2026-12-23
+
+- `jsdom` `^26.1.0` -> `^27.4.0` (vitest test environment only), which takes `parse5` 8.1.1 (GHSA-wp8c-jm64-5g84, high). 27.0.0 still pins `parse5` ^7.3.0, so 27 is the smallest major with the fix. Node floor is now `^20.19.0 || ^22.12.0 || >=24.0.0`; CI runs Node 22. `npm audit` 2 -> 0. All 258 frontend tests pass unchanged.
+
 ### Frontend dev-dependency advisories - 2026-12-23
 
 - `typescript-eslint` pin 8.70.1 -> 8.77.0 (its `@typescript-eslint/typescript-estree` now takes `minimatch` 11.0.22; GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4). Lockfile only: `cross-spawn` 7.0.6 -> 7.1.2 (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f), `ws` 8.21.3 -> 8.23.4 (GHSA-37g9-w4hg-h9qr), `semver` 6.3.1 -> 6.3.2 and 7.7.3/7.8.5 -> 7.8.6 (GHSA-rfgr-cjwv-66j6). `npm audit` 12 -> 2.
