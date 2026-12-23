@@ -9,7 +9,7 @@ three characters has no trigram, so a 2-character search still scans.
 from alembic import op
 
 revision = "0016_search_trgm_indexes"
-down_revision = "0013_drop_legacy_weather"
+down_revision = "0015_story_death_tags"
 branch_labels = None
 depends_on = None
 

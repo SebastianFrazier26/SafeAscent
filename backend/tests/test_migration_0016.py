@@ -17,7 +17,7 @@ def test_0016_indexes_serve_ilike_and_downgrade_drops_them():
                       "SELECT 900000000 + g, md5(g::text), 'Trad' FROM generate_series(1, 50000) g; ANALYZE mp_routes")
         plan = fetch(name, "EXPLAIN SELECT * FROM mp_routes WHERE name ILIKE '%' || md5('7') || '%' ESCAPE '\\'")
         assert any("mp_routes_name_trgm" in line for (line,) in plan), plan
-        command.downgrade(_alembic_cfg(name), "0013_drop_legacy_weather")
+        command.downgrade(_alembic_cfg(name), "0015_story_death_tags")
         assert fetch(name, "SELECT count(*) FROM pg_indexes WHERE indexname LIKE '%_name_trgm'") == [(0,)]
 
 
