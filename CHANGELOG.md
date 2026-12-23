@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Frontend: Terms, Privacy, data licensing and How scores work pages - 2026-12-23
+
+- Owner ruling 2026-12-23: ship the legal pages with the first-visit notice. `/terms`, `/privacy`, `/data-licensing` and `/how-scores-work` now render pages instead of reopening the map, so the notice's links resolve. The text is the drafts as written (`docs/legal/TERMS.md`, `docs/legal/PRIVACY.md`, `DATA_LICENSE.md`), draft banner and `[EFFECTIVE DATE]`/`[VERSION]`/`[GAP]`/`[PENDING]` markers included; How scores work reuses the dialog's text.
+- Routing is a pathname check in `Root.tsx` (`routes.ts`, `pageForPath`); no router dependency. Any other path still shows the map. The pages render outside `App`, so the notice never covers them, and load as a lazy chunk. nginx already answers every path with `index.html`, so no hosting change.
+- `frontend/src/legal/` holds byte copies of the drafts, because Railway builds the image from `frontend/` alone; `legal.test.ts` fails if a copy drifts. A small Markdown reader (`utils/markdown.ts`) covers only the syntax the drafts use and leaves anything else as literal text. Links to `https://safeascent.us/<page>` open the page on the current host.
+
 ### Frontend: one-time "I understand" notice - 2026-12-22, wording approved 2026-12-23
 
 - Owner ruling 2026-12-22 (reverses "no agree screen"): a first-visit dialog says the risk scores are statistical estimates comparing routes, not safety advice; climbing is dangerous; check current conditions and use your own judgement. Links to Terms of Use (`/terms`) and Privacy Policy (`/privacy`), both placeholders until the legal pages land, and to "How scores work". Wording approved by the owner 2026-12-23; `FirstVisitNotice.test.tsx` pins it word for word.
