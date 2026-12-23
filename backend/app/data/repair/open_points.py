@@ -29,7 +29,12 @@ Each qualifying row takes, in order:
    or 3 also go to the owner's review export (r3o-review-export / r3o-review-import).
 
 Never decided again: rows with an owner decision (r3-review-*, r3o-review-*) or an agent review
-(r3o-agent-review-*), and rows whose point another rule or a hand edit has moved since the snapshot."""
+(r3o-agent-review-*), and rows whose point another rule or a hand edit has moved since the snapshot.
+
+One removed point is decided again (owner ruling 2026-12-23, accident 3618): a row R3 cleared as
+fallback_state_contradiction after an owner d3-state-fix corrected its state. Every open point is
+already checked against the row's live (corrected) state; the Google point contradicts it, so such
+a row is never labelled google_fallback and a keep-Google pick on it is refused."""
 
 from __future__ import annotations
 
@@ -49,7 +54,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.data.repair import geocode, nominatim, review
 from app.data.repair.framework import LOCATION, Change, fetch_accidents, run_step
-from app.data.repair.geocode import GNIS_ALIASES, clean_mp_name, crag_norm, google_like
+from app.data.repair.geocode import D3_STATE_FIX_PREFIX, GNIS_ALIASES, STATE_CONTRADICTION, clean_mp_name, crag_norm, google_like
 from app.data.repair.sources import source_family
 from app.pipelines.area_tree import LocationRow, build_area_tree, root_state
 from app.pipelines.geo import haversine_km
@@ -304,8 +309,18 @@ def changes_for(d: Decision, *, method: str | None = None) -> list[Change]:
     return out
 
 
+def state_fix_cleared(live_point: Point | None, live_method: str | None, history: Sequence[tuple[str, str]]) -> bool:
+    """R3 removed the point for contradicting a state the owner corrected (module doc)."""
+    last_move = next((v for f, v in reversed(history) if f == LOCATION), None)
+    return (
+        live_point is None and live_method == STATE_CONTRADICTION
+        and last_move is not None and last_move.startswith("r3-v")
+        and any(f == "state" and v.startswith(D3_STATE_FIX_PREFIX) for f, v in history)
+    )
+
+
 def skip_reason(
-    raw_point: Point, live_point: Point | None, history: Sequence[tuple[str, str]],
+    raw_point: Point, live_point: Point | None, history: Sequence[tuple[str, str]], live_method: str | None = None,
 ) -> str | None:
     if any(v.startswith(OWNER_PREFIXES) for _, v in history):
         return "owner_decided"
@@ -313,6 +328,8 @@ def skip_reason(
         return "agent_decided"
     last_move = next((v for f, v in reversed(history) if f == LOCATION), None)
     if live_point == raw_point or (last_move is not None and last_move.startswith("r3o-v")):
+        return None
+    if state_fix_cleared(live_point, live_method, history):
         return None
     return "point_removed" if live_point is None else "point_moved"
 
@@ -348,6 +365,7 @@ class Loaded:
     indexes: tuple[NameIndex, ...] = ()
     mp_location_points: int = 0
     agent_decided: set[int] = field(default_factory=set)
+    state_fix_cleared: set[int] = field(default_factory=set)
 
 
 async def load(conn: AsyncConnection, *, include_agent_decided: bool = False) -> Loaded:
@@ -356,7 +374,7 @@ async def load(conn: AsyncConnection, *, include_agent_decided: bool = False) ->
     raw = (await conn.execute(text(RAW_SQL))).all()
     live = {
         int(str(r["accident_id"])): r
-        for r in await fetch_accidents(conn, ["latitude", "longitude", "state", "location"])
+        for r in await fetch_accidents(conn, ["latitude", "longitude", "state", "location", "geocode_method"])
     }
     history: dict[int, list[tuple[str, str]]] = defaultdict(list)
     for a, f, v in (await conn.execute(text(HISTORY_SQL))).all():
@@ -383,13 +401,17 @@ async def load(conn: AsyncConnection, *, include_agent_decided: bool = False) ->
             continue
         live_lat, live_lon = row["latitude"], row["longitude"]
         live_point = None if live_lat is None or live_lon is None else (float(str(live_lat)), float(str(live_lon)))
-        why = skip_reason((float(lat), float(lon)), live_point, history.get(a, ()))
+        past = history.get(a, ())
+        live_method = None if row["geocode_method"] is None else str(row["geocode_method"])
+        why = skip_reason((float(lat), float(lon)), live_point, past, live_method)
         if why == "agent_decided" and include_agent_decided:
             loaded.agent_decided.add(a)
             why = None
         if why is not None:
             loaded.skipped[why] += 1
             continue
+        if state_fix_cleared(live_point, live_method, past):
+            loaded.state_fix_cleared.add(a)
         raw_state = None if row["state"] is None else str(row["state"])
         loaded.rows.append(OpenRow(
             a, state_code(raw_state), raw_state, None if mountain is None else str(mountain),
@@ -434,7 +456,8 @@ async def run_r3o(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, 
             report.accept()
         else:
             report.quarantine(str(d.accident_id), d.outcome)
-        changes += changes_for(d)
+        if d.point is not None or d.accident_id not in loaded.state_fix_cleared:
+            changes += changes_for(d)
     summary = await run_step(conn, step="r3o", rule_version=R3O_VERSION, changes=changes, report=report, apply=args.apply)
     by_source: dict[str, list[float]] = defaultdict(list)
     for d in decided:
@@ -445,6 +468,7 @@ async def run_r3o(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, 
         "mp_location_points_not_google": loaded.mp_location_points,
         "considered": len(loaded.rows),
         "skipped": dict(sorted(loaded.skipped.items())),
+        "state_fix_cleared": len(loaded.state_fix_cleared),
         "outcomes": dict(sorted(outcomes.items())),
         "coord_source": dict(sorted(Counter(d.coord_source for d in decided).items())),
         "reasons": dict(sorted(Counter(d.reason for d in decided if d.point is None).items())),
@@ -479,9 +503,9 @@ def _token(c: Candidate) -> str:
 
 async def _review_pool(
     conn: AsyncConnection, args: argparse.Namespace, *, owner: bool = False,
-) -> tuple[dict[int, OpenRow], dict[int, Decision], list[Decision]]:
-    """Rows pending review, every decision, and (owner only) the agent-reviewed rows the owner may
-    overrule, each as a review over all of its open candidates."""
+) -> tuple[dict[int, OpenRow], dict[int, Decision], list[Decision], frozenset[int]]:
+    """Rows pending review, every decision, (owner only) the agent-reviewed rows the owner may
+    overrule, each as a review over all of its open candidates, and the state-fix cleared rows."""
     loaded = await load(conn, include_agent_decided=owner)
     cache = _cache(args)
     decided = [decide(r, loaded.indexes, cache) for r in loaded.rows]
@@ -491,12 +515,12 @@ async def _review_pool(
     pool = {d.accident_id: d for d in decided if d.outcome == "review" and d.accident_id not in loaded.agent_decided}
     for a in loaded.agent_decided:
         pool[a] = Decision(a, "review", reason="agent_decided", candidates=all_candidates(rows[a], loaded.indexes, cache))
-    return rows, pool, [d for d in decided if d.accident_id not in loaded.agent_decided]
+    return rows, pool, [d for d in decided if d.accident_id not in loaded.agent_decided], frozenset(loaded.state_fix_cleared)
 
 
 async def run_r3o_review_export(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, object]:
     """Place text, state, the Google point and the candidates only: never the narrative or anyone's name."""
-    rows, pool, _ = await _review_pool(conn, args)
+    rows, pool, _, _ = await _review_pool(conn, args)
     source_ids = {
         int(str(r["accident_id"])): r["source_id"] for r in await fetch_accidents(conn, ["source_id"])
     }
@@ -746,16 +770,21 @@ def owner_keep_over_agent(
 async def run_r3o_review_import(conn: AsyncConnection, args: argparse.Namespace) -> dict[str, object]:
     reviewer = file_reviewer(Path(args.review_file), getattr(args, "reviewer", None))
     rule_version, _, keep_method = REVIEWERS[reviewer]
-    rows, pool, decided = await _review_pool(conn, args, owner=reviewer == "owner")
+    rows, pool, decided, cleared = await _review_pool(conn, args, owner=reviewer == "owner")
     refused: dict[int, str] = {}
     points_file = getattr(args, "points_file", None)
     if points_file:
         if reviewer != "agent":
             raise ValueError("--points-file is for an agent's review only (--reviewer agent)")
         # The rows r3o left at google_fallback have no candidates to pick from; the agent's own
-        # point becomes the row's one candidate, so the pick checks below apply unchanged.
+        # point becomes the row's one candidate, so the pick checks below apply unchanged. A
+        # state-fix cleared row may be a review row too: its candidates sit near the contradicted
+        # Google point, so the agent's point joins them.
         points, covered = load_agent_points(Path(points_file))
-        fallback = {d.accident_id: d for d in decided if d.outcome == "google_fallback" and d.accident_id in covered}
+        fallback = {
+            d.accident_id: d for d in decided if d.accident_id in covered
+            and (d.outcome == "google_fallback" or (d.outcome == "review" and d.accident_id in cleared))
+        }
         state_file = getattr(args, "state_file", None)
         states = record_states({a: rows[a].state for a in fallback}, Path(state_file) if state_file else None)
         gnis_file = getattr(args, "gnis_file", None)
@@ -764,12 +793,16 @@ async def run_r3o_review_import(conn: AsyncConnection, args: argparse.Namespace)
         for a, d in fallback.items():
             c = points.get(a)
             extra = () if c is None else (replace(c, km=_km(rows[a], c.lat, c.lon)),)
-            pool[a] = replace(d, candidates=extra)
+            pool[a] = replace(d, candidates=d.candidates + extra)
     allowed = frozenset({KEEP_GOOGLE} | {_token(c) for d in pool.values() for c in d.candidates})
     picks = review.read_decisions(Path(args.review_file), key="accident_id", decision_column="pick", allowed=allowed)
     stray = sorted(set(picks) - set(pool))
     if stray:
         raise ValueError(f"{len(stray)} accident id(s) not pending r3o review, e.g. {stray[:5]}")
+    no_google = sorted(a for a, p in picks.items() if p == KEEP_GOOGLE and a in cleared)
+    if no_google:
+        raise ValueError(f"accident(s) {no_google[:5]}: R3 cleared the Google point for contradicting the corrected "
+                         "state, so there is no point to keep; pick an open point or leave the row out")
     # A refused point is reported, not imported: its row stays as r3o left it.
     picks = {a: p for a, p in picks.items() if a not in refused or p == KEEP_GOOGLE}
     overruled = sorted(a for a in picks if pool[a].reason == "agent_decided")
