@@ -24,7 +24,6 @@ Updated [EFFECTIVE DATE: the merge day].
 - **Project rule (owner decision 2026-09-28):** route facts (name, grade, location, type), rock routes, and tick aggregates (ascent counts by season and month) may be displayed. No public datasets or bulk downloads.
 - No Mountain Project prose (descriptions, comments, beta) is displayed or committed.
 - Mountain Project data does not appear in fixtures, tests, docs, screenshots or commits.
-- Candidate route names, grades, types and area names may be sent to a third-party AI service to match accident reports to routes.
 
 ### American Alpine Club, *Accidents in North American Climbing*
 

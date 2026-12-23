@@ -18,7 +18,7 @@ SafeAscent (safeascent.us) is operated by Sebastian Frazier, an individual in th
 
 | Data | How we get it | Why | How long |
 |---|---|---|---|
-| IP address, date and time, page or API address requested, browser type, referring page | Automatically, in hosting and web server logs, which may include your IP address | Run, secure and fix the service | Up to 12 months |
+| IP address, date and time, page or API address requested, browser type, referring page | Automatically, in hosting and web server logs | Run, secure and fix the service | Up to 12 months |
 | Route and area searches, selected routes and dates | Sent by your browser to our API; search text can appear in request logs | Answer your request | Same as logs above |
 | IP address (for IPv6, only its first half), in a request counter | Automatically, when your browser calls our API | Limit how often one address can call the API | Deleted automatically after about one minute |
 | Error reports: error message, where in the code it happened, the page or API path without its query string, browser and operating system type. Timing data for about 5% of page loads and API requests | Automatically, from the website and our servers, through Sentry | Find and fix faults and slow pages | Up to 90 days |
@@ -35,7 +35,7 @@ The Mapbox map library that runs on our page does store data in your browser:
 - entries in local storage, with names beginning `mapbox.eventData`, including a random ID used in usage events sent to Mapbox;
 - cached map data (a cache named `mapbox-tiles`), so the map loads faster.
 
-Neither our code nor the Mapbox map library sets cookies. You can clear the stored items above in your browser's settings.
+Neither our code, the Mapbox map library, nor our error-reporting library (Sentry) sets cookies. You can clear the stored items above in your browser's settings.
 
 ## 4. Who receives data
 
