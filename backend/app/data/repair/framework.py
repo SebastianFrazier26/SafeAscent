@@ -24,8 +24,10 @@ REPAIRABLE_FIELDS = frozenset(
         "inclusion_flag", "incident_group_id", "is_canonical", "severity_scale", "excluded_reason",
         "source_url", "exp_years_climbing", "exp_stated_level", "exp_first_season", "guided",
         "exp_rule_version",
-        # R3 (r3-v5) clears a link whose point contradicts the row's state; no repair ever sets one.
+        # R3 (r3-v5) clears a link whose point contradicts the row's state; D3 (d3-kept-v1) moves an owner-reviewed one.
         "mp_route_id",
+        # D3 (d3-state-v1, owner 2026-12-21): the reviewed backfill fills a blank state, never replaces one.
+        "state",
         # r3o (0020): which open source replaced a Google point, or google_fallback.
         "coord_source",
     }
@@ -149,6 +151,31 @@ async def apply_changes(
         )
         result.applied += 1
     return result
+
+
+async def pending(conn: AsyncConnection, changes: Sequence[Change], *, rule_version: str) -> list[Change]:
+    """The changes an apply would write: not already recorded under rule_version and different from the
+    live row. Read-only, two queries, so a dry run can name exactly the rows it would touch."""
+    fields = sorted({c.field for c in changes if c.field != LOCATION} - {"accident_id"})
+    unknown = set(fields) - REPAIRABLE_FIELDS
+    if unknown:
+        raise ValueError(f"not repairable: {sorted(unknown)}")
+    cols = ", ".join(["accident_id", "latitude", "longitude", *fields])
+    live = {int(r.accident_id): r._mapping for r in (await conn.execute(text(f"SELECT {cols} FROM accidents"))).all()}
+    recorded = {(int(a), str(f)) for a, f in (await conn.execute(text(
+        "SELECT accident_id, field FROM internal.accident_revisions WHERE rule_version = :v"), {"v": rule_version})).all()}
+    out = []
+    for c in changes:
+        row = live.get(c.accident_id)
+        if row is None or (c.accident_id, c.field) in recorded:
+            continue
+        if c.field == LOCATION:
+            old: object = None if row["latitude"] is None and row["longitude"] is None else (row["latitude"], row["longitude"])
+        else:
+            old = row[c.field]
+        if old != c.new_value:
+            out.append(c)
+    return out
 
 
 def _proposal(change: Change) -> str:

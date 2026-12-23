@@ -530,11 +530,11 @@ The blocks' own `[ -n "${OPEN_METEO_API_KEY:-}" ] || ... ; export OPEN_METEO_API
 
 **C3-3. There is no usage dashboard to compare against.** The pricing page, read 2026-11-24, says: "A usage dashboard is in development — until it is live, no hard cutoffs are enforced." It also says email alerts go out at 80%, 90% and 100% of the monthly budget. That changes the owner checks after the branch slice and after 4d (`owner_units_confirmed_branch`, `owner_units_confirmed_prod`). **OWNER-REVIEW decision.** The proposed default: our own ledger is the record. That is `units_spent_window` in the run JSON, the `cost_units` sum in `source_ingest_log`, and `era5w1_branch_spent.txt`. It uses the ceiling formula, which over-counts. The owner passes each gate after confirming that no Open-Meteo usage alert email has arrived. Any alert is a STOP, because the plan stays under 40% of 5M (C3-6), so an alert would mean the formula under-counts. Option rejected: asking Open-Meteo support for usage numbers, which is slow and not needed at this margin.
 
-**C3-4. 4a's revision gate (K3 and K19).** Prod is at `0010_accident_route_links` once D1 is done. Replace 4a's two `cur=` lines with the following, and record the owner's confirmation of the changed revision:
+**C3-4. 4a's revision gate (K3 and K19).** Prod is at `0010_accident_route_links` once D1 is done, and at `0015_story_death_tags` once the D3 owner session (`docs/runbooks/2026-12-21-d3-owner-session.md`) has run (0010s, 0014, then 0015, all chained before 0011): owner sequencing 2026-12-21, added routes and links before the one weather run (mig-order ruling). The gate accepts only `0015_story_death_tags`, so the window cannot start before that session. Replace 4a's two `cur=` lines with the following, and record the owner's confirmation of the changed revision (changed again 2026-12-22, from `0010_accident_route_links`):
 
 ```bash
 cur="$(MIG current)" || exit 1; printf '%s\n' "$cur"
-case "$cur" in 0010_accident_route_links | "0010_accident_route_links (head)") ;; *) echo "prod is not at 0010_accident_route_links: STOP" >&2; exit 1 ;; esac
+case "$cur" in 0015_story_death_tags | "0015_story_death_tags (head)") ;; *) echo "prod is not at 0015_story_death_tags (run the D3 owner session first): STOP" >&2; exit 1 ;; esac
 ```
 
 Add `[ -f ../data/review/gates_mpc2_prod/<D2's last gate>.ok ] || { echo "D2 is not on prod: STOP" >&2; exit 1; }` once D2's gate directory and last gate name exist; D2's plan names them.
@@ -645,7 +645,7 @@ Expected: `finished ok`, `fill.done` > 0, `fill.failed: 0`, `fill.stopped_for_bu
   [ -s ../data/review/era5w1_branch_spent.txt ] || { echo "branch spend not recorded: STOP" >&2; exit 1; }
   ( set -a; . ./.env.ingest; set +a; case "${INGEST_DATABASE_URL:-}" in ""|*-pooler*) exit 1 ;; esac ) || { echo "ingest URL is missing or a -pooler host: STOP" >&2; exit 1; }
   cur="$(MIG current)" || exit 1; printf '%s\n' "$cur"
-  case "$cur" in 0010_accident_route_links | "0010_accident_route_links (head)") ;; *) echo "prod is not at 0010_accident_route_links: STOP" >&2; exit 1 ;; esac
+  case "$cur" in 0015_story_death_tags | "0015_story_death_tags (head)") ;; *) echo "prod is not at 0015_story_death_tags (run the D3 owner session first): STOP" >&2; exit 1 ;; esac
   gate_pass prod_ready )
 ```
 

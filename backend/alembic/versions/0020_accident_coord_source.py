@@ -9,10 +9,10 @@ column keeps its place and accident_conditions (on accidents_clean_daily) keeps 
 Forward-only: a view cannot drop a column without rebuilding accident_conditions, so rollback is a
 pre-0020 snapshot branch.
 
-Numbering (assigned centrally, 2026-12-22): 0014_multi_fatal_severity, 0015_story_death_tags,
-0016 trigram, 0017 map_hidden_routes, 0018 route_daily_scores, 0019_accident_date_confidence, then
-this one. down_revision must become "0019_accident_date_confidence" once that chain is on main; it
-points at main's head (0013) until then. The views this recreates are accidents_clean and
+Numbering (assigned centrally, 2026-12-22; re-chained 2026-12-23, revision id unchanged): 0015 ->
+0016 trigram -> 0017 map_hidden_routes -> this one -> 0019_accident_date_confidence -> 0021 weather
+archive -> 0011 -> 0012 -> 0013 -> 0018 route_daily_scores. It runs before 0019 because 0019 must
+then be rebuilt on this revision's view, not the other way round. The views this recreates are accidents_clean and
 accidents_clean_daily, on whichever column list the chain left: 0006's, or 0014's (death_count,
 severity_level, with 0015's death_count once internal.story_death_tags exists). Any other column
 found on accidents_clean (0019 or a later revision adding one) stops the upgrade: this revision
@@ -22,7 +22,7 @@ must then be rebuilt on that list rather than drop it.
 from alembic import op
 
 revision = "0020_accident_coord_source"
-down_revision = "0013_drop_legacy_weather"
+down_revision = "0017_map_hidden_routes"
 branch_labels = None
 depends_on = None
 

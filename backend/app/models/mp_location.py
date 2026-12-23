@@ -15,6 +15,8 @@ class MpLocation(Base):
         Index("idx_mp_locations_coords", "latitude", "longitude"),
         Index("idx_mp_locations_name", "name"),
         Index("idx_mp_locations_parent", "parent_id"),
+        # 0016: the typeahead's ILIKE '%term%'.
+        Index("mp_locations_name_trgm", "name", postgresql_using="gin", postgresql_ops={"name": "gin_trgm_ops"}),
     )
 
     mp_id = Column(BigInteger, primary_key=True)

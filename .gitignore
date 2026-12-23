@@ -131,6 +131,7 @@ data/.*cache*.json
 # header template is committable.
 data/manual/**/*.csv
 !data/manual/accident_facts.template.csv
+!data/manual/supplemental_routes.csv
 
 # =============================================================================
 # Logs

@@ -834,13 +834,13 @@ def test_owner_overrules_an_agent_pick_and_an_agent_never_touches_an_owner_row(t
 
 @requires_pg
 def test_0020_adds_the_checked_column_and_is_forward_only():
-    with migrated_db() as name:
+    with migrated_db("0020_accident_coord_source") as name:
         with pytest.raises(Exception, match="coord_source_check"):
             run_sql(name, "INSERT INTO accidents (accident_id, source, coord_source) VALUES (1, 'AAC', 'google')")
         assert fetch(name, "SELECT column_name::text FROM information_schema.columns WHERE table_name = "
                            "'accidents_clean_daily' ORDER BY ordinal_position DESC LIMIT 1") == [("coord_source",)]
         with pytest.raises(NotImplementedError, match="forward-only"):
-            command.downgrade(_alembic_cfg(name), "0013_drop_legacy_weather")
+            command.downgrade(_alembic_cfg(name), "0017_map_hidden_routes")
 
 
 def _load_0020():
@@ -862,12 +862,10 @@ def test_0020_refuses_a_clean_view_with_columns_it_does_not_know():
 
 @requires_pg
 def test_0020_rebuilds_on_0014s_columns_when_that_revision_ran_first():
-    # Stands in for 0014_multi_fatal_severity (an open PR): its view, then 0020 on top.
+    # Re-chain 2026-12-23: 0014/0015 now run before 0020 in the chain itself.
     m = _load_0020()
-    deaths_view = m.clean_view_sql(m.NAMES_0014, False).replace(", accidents.coord_source ", " ")
-    with migrated_db("0013_drop_legacy_weather") as name:
-        run_sql(name, deaths_view)
-        command.upgrade(_alembic_cfg(name), "head")
+    with migrated_db("0017_map_hidden_routes") as name:
+        command.upgrade(_alembic_cfg(name), "0020_accident_coord_source")
         cols = [r[0] for r in fetch(name, "SELECT column_name::text FROM information_schema.columns "
                                           "WHERE table_name = 'accidents_clean' ORDER BY ordinal_position")]
         assert cols[-3:] == ["death_count", "severity_level", "coord_source"]

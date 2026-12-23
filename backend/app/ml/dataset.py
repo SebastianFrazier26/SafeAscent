@@ -25,7 +25,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.ml.cells import G_INDEX, TYPE_GROUPS, region_key
-from app.ml.incidents import AreaInfo, IncidentRow, Placement, window_fraction
+from app.ml.incidents import AreaInfo, IncidentRow, Placement, severity_weight, window_fraction
 
 STATIC_FEATURES = ("elevation_m", "lat", "tmax_mean", "tmin_mean", "precip_mm", "snowfall_cm", "freeze_thaw_days")
 MAX_SNAPSHOT_AGE_DAYS = 35
@@ -35,7 +35,7 @@ INCIDENTS_SQL = """
 SELECT a.accident_id, a.date, a.date_precision, a.year_lo, a.year_hi, a.state, a.geocode_precision,
        a.latitude, a.longitude, a.inclusion_flag, l.method, l.route_id, l.area_id,
        r.area_id AS route_area_id, r.type_group AS route_type_group, r.scorable AS route_scorable, a.year,
-       a.coord_source
+       a.severity_level, a.coord_source
 FROM accidents_clean a
 LEFT JOIN accident_route_links l ON l.accident_id = a.accident_id
 LEFT JOIN canonical_routes r ON r.route_id = l.route_id
@@ -201,9 +201,9 @@ async def read_incidents(
                 accident_id=int(r[0]), date=r[1], date_precision=r[2], year_lo=_int(r[3]), year_hi=_int(r[4]),
                 state=r[5], geocode_precision=r[6], lat=_num(r[7]), lon=_num(r[8]), inclusion_flag=r[9],
                 link_method=r[10], link_route_id=_int(r[11]), link_area_id=_int(r[12]), route_area_id=_int(r[13]),
-                route_type_group=r[14], route_scorable=r[15], year=_int(r[16]),
+                route_type_group=r[14], route_scorable=r[15], year=_int(r[16]), weight=severity_weight(r[17]),
             ),
-            r[17],
+            r[18],
         )
         for r in rows
     ], google_fallback)
