@@ -68,8 +68,8 @@ it fixes a known error, as 0019's docstring asks. It is logged as an agent call 
 
 ## 0019's view rebuild (merged into #74)
 
-0019's `EXPECTED_BEFORE`/`CLEAN_SELECT` still describe 0006's view. On any chain after 0014, its
-upgrade refuses, and changes nothing:
+As first written, 0019's `EXPECTED_BEFORE`/`CLEAN_SELECT` described 0006's view. On any chain after
+0014 its upgrade refused, and changed nothing:
 `RuntimeError: 0019: accidents_clean is not the view this revision extends`. This was rehearsed.
 Its docstring asks for the view body to be rebuilt when it is re-pointed. The rebuild was first
 kept on `rechain/0019-view-rebuild-2026-12-23`, then merged into #74 in the second pass:
