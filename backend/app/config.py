@@ -102,8 +102,8 @@ class Settings(BaseSettings):
     OPEN_METEO_FREE_MONTH_CAP: int = 270_000
     DAILY_ARCHIVE_DAYS: int = 14
     # Conditions model OWNER DECISIONS (spec 2026-12-22 §1.6); the values are the spec's, not tuned.
-    # Owner ruling 2026-12-22: likely dates at 0.75 in the main fit.
-    CM_LIKELY_WEIGHT: float = Field(0.75, ge=0.0, le=1.0)
+    # Owner ruling 2026-12-23: likely dates count as 1 here and in the base model (was 0.75, 2026-12-22).
+    CM_LIKELY_WEIGHT: float = Field(1.0, ge=0.0, le=1.0)
     CM_REFERENT_SCHEME: Literal["same_month", "cross_year"] = "same_month"
     CM_CROSS_YEAR_YEARS: int = Field(8, ge=1)
     CM_MIN_EXPOSED_CASES: int = Field(100, ge=1)

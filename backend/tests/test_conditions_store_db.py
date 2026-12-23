@@ -63,7 +63,7 @@ def test_reader_builds_standard_strata_with_lapse_and_calendar_doy():
         # Same weekday, same month and year: 3 or 4 referents; the case day is the only wet one.
         assert all(s.X.shape[0] in (4, 5) for s in strata)
         assert all(s.X[0, 0] == 1.0 and s.X[1:, 0].sum() == 0 for s in strata)
-        assert [s.weight for s in strata] == [1.0, 1.0, 0.75]  # owner ruling 2026-12-22: likely dates at 0.75
+        assert [s.weight for s in strata] == [1.0, 1.0, 1.0]  # owner ruling 2026-12-23: likely dates count as 1
         assert all(s.X.shape[0] > 10 for s in ds.sensitivity["referents_cross_year"]["rock_family"])
 
 
@@ -101,7 +101,7 @@ def test_write_estimate_activate_and_refusal_rolls_back():
         assert fetch(name, "SELECT version, status FROM model.condition_models ORDER BY version") == \
             [("cm-a", "retired"), ("cm-b", "active")]
         assert fetch(name, "SELECT definitions->'config'->>'likely_weight' FROM model.condition_models "
-                           "WHERE version = 'cm-b'") == [("0.75",)]
+                           "WHERE version = 'cm-b'") == [("1.0",)]
 
 
 def test_calibration_compares_forecast_and_era5_frequencies():

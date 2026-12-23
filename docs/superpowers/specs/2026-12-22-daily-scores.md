@@ -62,7 +62,7 @@ learned CM forward and drops the hand-rule stage (v2.1) entirely. RR stays the a
   elsewhere. A group gets its own fit once it alone has enough cases.
 - **Monthly and seasonal pattern:** held by design. Each stratum sits inside one calendar month of one year,
   so neither the month's baseline (the monthly model's job) nor long-run trends are re-learned here.
-- **Likely dates:** weighted `CM_LIKELY_WEIGHT` (owner decision, 0.5) and tagged on the case. A refit without
+- **Likely dates:** weighted `CM_LIKELY_WEIGHT` (owner decision, 1.0: counted in full, §1.6) and tagged on the case. A refit without
   them must agree in direction before a factor is adopted.
 - **Missing data:** a referent with any missing input is dropped. A case whose own day is missing drops its
   stratum. Missing is never "not exposed".
@@ -196,7 +196,7 @@ recorded in every fitted version's `definitions.config`. Changing one is an owne
 
 | Decision | Value | Status |
 |---|---|---|
-| `CM_LIKELY_WEIGHT` | **0.75** | owner-decided 2026-12-22 ("likely dates at half weight... 75%") |
+| `CM_LIKELY_WEIGHT` | **1.0** | owner-decided 2026-12-23 ("count as 1 in both", same as the base model's `DatePolicy.likely_weight`); was 0.75 (2026-12-22) |
 | `CM_REFERENT_SCHEME` | `same_month` (Janes et al. 2005); `cross_year` is a sensitivity analysis | owner-decided 2026-12-22 ("keep all four") |
 | `CM_CROSS_YEAR_YEARS` | 8 (the sensitivity design's window) | owner-decided 2026-12-22 |
 | `CM_MIN_EXPOSED_CASES` | 100 (power in §1.3) | owner-decided 2026-12-22 |
