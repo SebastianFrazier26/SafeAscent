@@ -3,15 +3,19 @@ MP Routes API endpoints.
 Uses mp_routes table for Mountain Project climbing routes.
 Includes all analytics and safety endpoints.
 """
-from typing import Optional
+import gzip
+from typing import Literal, Optional
 from datetime import date, datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, text, or_, and_, not_
 import logging
+import asyncio
 import calendar
 import math
 
+from app.api.v1.search import SEARCH_MAX_LENGTH, SEARCH_MAX_LIMIT, SEARCH_MIN_LENGTH, contains_pattern, search_term
 from app.db.session import get_db
 from app.models.mp_route import MpRoute
 from app.models.mp_location import MpLocation
@@ -25,12 +29,14 @@ from app.schemas.mp_route import (
     MpRouteWithSafety,
     MpRouteMapWithSafetyResponse,
     MpRouteMapWithSafetyMeta,
+    MpRouteMapCompactResponse,
     SafetyScore,
 )
 from app.ml.dataset import STATIC_FEATURES
 from app.ml.explain import explain
 from app.ml.registry import BundleCorrupt, BundleMissing
-from app.services import model_scores
+from app.services import map_payload, model_scores
+from app.services.outbound import run_outbound
 from app.services.weather_service import (
     WEATHER_API_URL,
     OPEN_METEO_API_KEY,
@@ -45,6 +51,22 @@ from app.services.risk_bands import (
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+BREADCRUMB_MAX_DEPTH = 15
+# The whole parent chain in one round trip (it was one query per level). `seen` stops a parent_id
+# cycle, which the old loop walked round until the depth cap, repeating names.
+BREADCRUMB_SQL = text("""
+    WITH RECURSIVE chain AS (
+        SELECT mp_id, name, parent_id, 0 AS depth, ARRAY[mp_id] AS seen
+        FROM mp_locations WHERE mp_id = :location_id
+        UNION ALL
+        SELECT l.mp_id, l.name, l.parent_id, c.depth + 1, c.seen || l.mp_id
+        FROM chain c JOIN mp_locations l ON l.mp_id = c.parent_id
+        WHERE c.depth + 1 < :max_depth AND l.mp_id <> ALL(c.seen)
+    )
+    SELECT name, depth FROM chain ORDER BY depth
+""")
 
 
 async def get_location_breadcrumb(db: AsyncSession, location_id: int, exclude_states: bool = True) -> str:
@@ -77,29 +99,11 @@ async def get_location_breadcrumb(db: AsyncSession, location_id: int, exclude_st
     }
 
     path_parts = []
-    current_id = location_id
-    max_depth = 15  # Safety limit to prevent infinite loops
-
-    for _ in range(max_depth):
-        if current_id is None:
-            break
-
-        # Fetch location name and parent
-        query = select(MpLocation.name, MpLocation.parent_id).where(MpLocation.mp_id == current_id)
-        result = await db.execute(query)
-        row = result.one_or_none()
-
-        if not row:
-            break
-
-        name, parent_id = row
-
-        # Check if this is a state/country to exclude
+    rows = (await db.execute(BREADCRUMB_SQL, {"location_id": location_id, "max_depth": BREADCRUMB_MAX_DEPTH})).all()
+    for name, _depth in rows:
         if exclude_states and name.lower().strip() in STATE_NAMES:
             break
-
         path_parts.append(name)
-        current_id = parent_id
 
     # Reverse to get top-down order (most general → most specific)
     path_parts.reverse()
@@ -282,55 +286,23 @@ async def get_route_with_location_coords(db: AsyncSession, mp_route_id: int):
 
 @router.get("/mp-routes", response_model=MpRouteListResponse)
 async def list_mp_routes(
-    search: Optional[str] = Query(None, description="Search route name"),
-    location_id: Optional[int] = Query(None, description="Filter by location ID"),
-    route_type: Optional[str] = Query(None, description="Filter by route type"),
-    grade: Optional[str] = Query(None, description="Filter by grade (e.g., '5.10')"),
-    limit: int = Query(50, ge=1, le=500, description="Number of results to return"),
-    offset: int = Query(0, ge=0, description="Number of results to skip"),
+    search: str = Query(..., min_length=SEARCH_MIN_LENGTH, max_length=SEARCH_MAX_LENGTH,
+                        description="Search route name (case-insensitive)"),
+    limit: int = Query(8, ge=1, le=SEARCH_MAX_LIMIT, description="Number of results to return"),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    List and search MP routes with optional filters.
-
-    - **search**: Search in route name
-    - **location_id**: Filter by specific location
-    - **route_type**: Filter by type (rock, ice, mixed, etc.)
-    - **grade**: Filter by grade
-    - **limit**: Number of results (max 500)
-    - **offset**: Pagination offset
+    Typeahead search over route names. Not a listing: a search term is required, there is no
+    paging, and total is the number returned (owner ruling 2026-12-22), so no count(*) runs.
     """
-    query = select(MpRoute)
-
-    # Apply filters
-    if search:
-        query = query.where(MpRoute.name.ilike(f"%{search}%"))
-    if location_id is not None:
-        query = query.where(MpRoute.location_id == location_id)
-    if route_type:
-        query = query.where(MpRoute.type.ilike(f"%{route_type}%"))
-    if grade:
-        query = query.where(MpRoute.grade.ilike(f"%{grade}%"))
-
-    # Order by name
-    query = query.order_by(MpRoute.name)
-
-    # Get total count
-    count_query = select(func.count()).select_from(query.subquery())
-    total_result = await db.execute(count_query)
-    total = total_result.scalar() or 0
-
-    # Apply pagination
-    query = query.limit(limit).offset(offset)
-
-    # Execute query
-    result = await db.execute(query)
-    routes = result.scalars().all()
-
-    return MpRouteListResponse(
-        total=total,
-        data=[MpRouteResponse.model_validate(r) for r in routes]
+    query = (
+        select(MpRoute)
+        .where(MpRoute.name.ilike(contains_pattern(search_term(search)), escape="\\"))
+        .order_by(MpRoute.name)
+        .limit(limit)
     )
+    routes = (await db.execute(query)).scalars().all()
+    return MpRouteListResponse(total=len(routes), data=[MpRouteResponse.model_validate(r) for r in routes])
 
 
 @router.get("/mp-routes/map", response_model=MpRouteMapResponse)
@@ -437,6 +409,56 @@ async def get_mp_routes_for_map(
 # BULK SAFETY ENDPOINT - Returns routes with pre-computed safety scores
 # ============================================================================
 
+async def _map_route_rows(db: AsyncSession, season: Optional[str]) -> list:
+    query = (
+        select(
+            MpRoute.mp_route_id,
+            MpRoute.name,
+            MpRoute.grade,
+            MpRoute.type,
+            MpRoute.location_id,
+            MpLocation.latitude,
+            MpLocation.longitude,
+        )
+        .join(MpLocation, MpRoute.location_id == MpLocation.mp_id)
+        .where(
+            MpLocation.latitude.isnot(None),
+            MpLocation.longitude.isnot(None)
+        )
+    )
+
+    # ALWAYS exclude 'unknown' type routes from display and calculations
+    if season == "winter":
+        query = query.where(
+            and_(
+                or_(
+                    func.lower(MpRoute.type).contains('ice'),
+                    func.lower(MpRoute.type).contains('mixed')
+                ),
+                func.lower(MpRoute.type) != 'unknown'
+            )
+        )
+    else:
+        query = query.where(
+            and_(
+                not_(func.lower(MpRoute.type).contains('ice')),
+                not_(func.lower(MpRoute.type).contains('mixed')),
+                func.lower(MpRoute.type) != 'unknown'
+            )
+        )
+
+    # Exclude known bad-coordinate routes
+    query = query.where(
+        not_(func.lower(MpRoute.name).in_([
+            "itchy bitchy",
+            "rompin' with the rattlers",
+        ]))
+    )
+
+    result = await db.execute(query)
+    return result.fetchall()
+
+
 @router.get("/mp-routes/map-with-safety", response_model=MpRouteMapWithSafetyResponse)
 async def get_mp_routes_with_safety(
     target_date: date = Query(
@@ -475,62 +497,13 @@ async def get_mp_routes_with_safety(
 
     date_str = target_date.isoformat()
 
-    # Query routes with coordinates (same as /mp-routes/map)
-    query = (
-        select(
-            MpRoute.mp_route_id,
-            MpRoute.name,
-            MpRoute.grade,
-            MpRoute.type,
-            MpRoute.location_id,
-            MpLocation.latitude,
-            MpLocation.longitude,
-        )
-        .join(MpLocation, MpRoute.location_id == MpLocation.mp_id)
-        .where(
-            MpLocation.latitude.isnot(None),
-            MpLocation.longitude.isnot(None)
-        )
-    )
-
-    # Apply season filter
-    # ALWAYS exclude 'unknown' type routes from display and calculations
-    if season == "winter":
-        query = query.where(
-            and_(
-                or_(
-                    func.lower(MpRoute.type).contains('ice'),
-                    func.lower(MpRoute.type).contains('mixed')
-                ),
-                func.lower(MpRoute.type) != 'unknown'
-            )
-        )
-    else:
-        # Default: rock routes (everything except ice/mixed/unknown)
-        query = query.where(
-            and_(
-                not_(func.lower(MpRoute.type).contains('ice')),
-                not_(func.lower(MpRoute.type).contains('mixed')),
-                func.lower(MpRoute.type) != 'unknown'
-            )
-        )
-
-    # Exclude known bad-coordinate routes
-    query = query.where(
-        not_(func.lower(MpRoute.name).in_([
-            "itchy bitchy",
-            "rompin' with the rattlers",
-        ]))
-    )
-
-    result = await db.execute(query)
-    rows = result.fetchall()
+    rows = await _map_route_rows(db, season)
 
     route_ids = [row.mp_route_id for row in rows]
     version = await model_scores.active_version(db)
     # One stored row per route for the month (CM = 1 in MVP-1). A route without a row is
     # missing (safety=None), never 0 and never gray.
-    scores = await model_scores.get_scores(db, route_ids, target_date.month) if version else {}
+    scores = await model_scores.get_scores(db, route_ids, model_scores.stored_row_month(target_date)) if version else {}
 
     routes_with_safety = []
     stored_count = 0
@@ -583,6 +556,66 @@ async def get_mp_routes_with_safety(
     )
 
 
+@router.get(
+    "/mp-routes/map-with-safety/compact",
+    response_class=Response,
+    responses={
+        200: {"description": "Gzipped JSON when the client accepts gzip; the shape of map-with-safety with "
+                             "only the fields the map draws (no location_id; safety holds risk_score, "
+                             "color_code, data_status and confidence, or is null).",
+              "content": {"application/json": {"schema": MpRouteMapCompactResponse.model_json_schema()}}},
+        304: {"description": "The client's copy (If-None-Match) is current."},
+    },
+)
+async def get_mp_routes_with_safety_compact(
+    request: Request,
+    target_date: Optional[date] = Query(
+        default=None,
+        description="Target date (YYYY-MM-DD). Defaults to today.",
+    ),
+    season: Literal["rock", "winter"] = Query("rock", description="'rock' (default) or 'winter' (ice/mixed)"),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """
+    The map's payload: map-with-safety's routes and meta with only the fields the map reads, built
+    once per (active model version, date, season) and served gzipped with an ETag. Same stored rows,
+    same unavailable/insufficient rules: a route without a stored row has safety=null.
+    """
+    today = map_payload.today()
+    if target_date is None:
+        target_date = today
+    if abs((target_date - today).days) > map_payload.MAX_DATE_OFFSET_DAYS:
+        raise HTTPException(status_code=422,
+                            detail=f"target_date must be within {map_payload.MAX_DATE_OFFSET_DAYS} days of today")
+    version = await model_scores.active_version(db)
+    key = map_payload.MapKey(model_version=version, score_date=target_date, season=season)
+
+    async def build() -> map_payload.MapPayload:
+        rows = await _map_route_rows(db, season)
+        scores = (await model_scores.get_scores(db, [r.mp_route_id for r in rows],
+                                                model_scores.stored_row_month(target_date))
+                  if version else {})
+        meta = {"target_date": target_date.isoformat(), "season": season, "model_version": version}
+        # Serializing and compressing ~150K routes takes about a second; off the event loop.
+        payload = await run_in_threadpool(lambda: map_payload.pack(map_payload.build_body(rows, scores, meta)))
+        logger.info("compact map payload built: %s %s %s, %d bytes (%d gzipped)", version, target_date,
+                    season, payload.raw_size, len(payload.gzipped))
+        return payload
+
+    payload = await map_payload.cache.get_or_build(key, build)
+    gzipped = "gzip" in request.headers.get("accept-encoding", "")
+    etag = payload.gzip_etag if gzipped else payload.etag
+    headers = {"ETag": etag, "Cache-Control": map_payload.CACHE_CONTROL, "Vary": "Accept-Encoding"}
+    if map_payload.etag_matches(request.headers.get("if-none-match"), etag):
+        return Response(status_code=304, headers=headers)
+    if gzipped:
+        return Response(payload.gzipped, media_type="application/json",
+                        headers={**headers, "Content-Encoding": "gzip"})
+    # Rare (every browser accepts gzip); inflating ~25 MB still stays off the event loop.
+    body = await run_in_threadpool(gzip.decompress, payload.gzipped)
+    return Response(body, media_type="application/json", headers=headers)
+
+
 @router.get("/mp-routes/{mp_route_id}", response_model=MpRouteDetail)
 async def get_mp_route(
     mp_route_id: int,
@@ -631,7 +664,7 @@ async def get_mp_route(
     lon = route.longitude or loc_lon
     if lat and lon:
         from app.services.elevation_service import fetch_elevation
-        elevation = fetch_elevation(lat, lon)
+        elevation = await run_outbound(fetch_elevation, lat, lon)
         route_data.elevation_meters = elevation
         # Also ensure lat/lon are set in response
         route_data.latitude = lat
@@ -655,7 +688,7 @@ async def calculate_mp_route_safety(
     range, confidence and evidence. 404 "score unavailable" when there is no active model or
     no stored row for the route: unavailable is not the same as insufficient (gray).
     """
-    stored = await model_scores.get_score(db, mp_route_id, target_date.month)
+    stored = await model_scores.get_score(db, mp_route_id, model_scores.stored_row_month(target_date))
     if stored is None:
         raise HTTPException(status_code=404, detail=SCORE_UNAVAILABLE)
     name = (await db.execute(select(MpRoute.name).where(MpRoute.mp_route_id == mp_route_id))).scalar_one_or_none()
@@ -695,23 +728,27 @@ async def get_route_forecast(
     # Fetch elevation for the route location
     elevation_meters = None
     if route.latitude and route.longitude:
-        elevation_meters = fetch_elevation(route.latitude, route.longitude)
+        elevation_meters = await run_outbound(fetch_elevation, route.latitude, route.longitude)
 
     forecast_days = []
     days = [start_date + timedelta(days=i) for i in range(7)]
     # Each day carries its month's stored score (CM = 1 in MVP-1): no per-day model call.
     version = await model_scores.active_version(db)
-    month_scores = {m: await model_scores.get_score(db, mp_route_id, m) for m in sorted({d.month for d in days})}
+    month_scores = {m: await model_scores.get_score(db, mp_route_id, m)
+                    for m in sorted({model_scores.stored_row_month(d) for d in days})}
 
-    for target_date in days:
-        stored = month_scores[target_date.month]
+    # The seven days' fetches run side by side on the outbound limiter; a failed day stays that day's error.
+    weathers = await asyncio.gather(
+        *(run_outbound(fetch_current_weather_pattern, latitude=route.latitude, longitude=route.longitude,
+                            target_date=d) for d in days),
+        return_exceptions=True,
+    )
+
+    for target_date, weather in zip(days, weathers):
+        stored = month_scores[model_scores.stored_row_month(target_date)]
         try:
-            # Fetch weather for this date
-            weather = fetch_current_weather_pattern(
-                latitude=route.latitude,
-                longitude=route.longitude,
-                target_date=target_date
-            )
+            if isinstance(weather, BaseException):
+                raise weather
 
             # Extract weather details (last day of pattern is target date)
             if weather and len(weather.temperature) > 0:
@@ -787,6 +824,57 @@ async def get_route_forecast(
     }
 
 
+# Day 0 of the accident's stored series: its own local day, joined on (cell, crag tz, date) by the
+# view. An accident the view does not cover (untrusted point, no known day, before 1990) has none.
+ACCIDENT_WEATHER_SQL = text("""
+    SELECT accident_id, tmax, tmin, precip_mm, wind_max_ms
+    FROM accident_conditions
+    WHERE day_offset = 0 AND accident_id = ANY(CAST(:ids AS bigint[]))
+""")
+
+
+async def _stored_accident_weather(db: AsyncSession, accident_ids: list[int]) -> dict[int, tuple]:
+    if not accident_ids:
+        return {}
+    rows = (await db.execute(ACCIDENT_WEATHER_SQL, {"ids": [int(i) for i in accident_ids]})).fetchall()
+    return {int(r.accident_id): (r.tmax, r.tmin, r.precip_mm, r.wind_max_ms) for r in rows}
+
+
+def _accident_weather(stored: Optional[tuple]) -> Optional[dict]:
+    if stored is None:
+        return None
+    tmax, tmin, precip, wind = (None if v is None else float(v) for v in stored)
+    if tmax is None and tmin is None and precip is None and wind is None:
+        return None
+    # The (tmax + tmin) / 2 daily mean, as climatological normals define it; the table holds no tmean.
+    temp_avg = (tmax + tmin) / 2 if tmax is not None and tmin is not None else None
+
+    conditions = []
+    if temp_avg is not None:
+        if temp_avg < -10:
+            conditions.append("Extreme Cold")
+        elif temp_avg < 0:
+            conditions.append("Freezing")
+        elif temp_avg < 10:
+            conditions.append("Cold")
+    if precip is not None and precip > 10:
+        conditions.append("Heavy Precip")
+    elif precip is not None and precip > 2:
+        conditions.append("Rain/Snow")
+    if wind is not None and wind > 15:
+        conditions.append("High Winds")
+    elif wind is not None and wind > 10:
+        conditions.append("Windy")
+
+    return {
+        "temp": f"{round(tmin) if tmin is not None else '?'}-{round(tmax) if tmax is not None else '?'}°C",
+        "temp_avg": round(temp_avg, 1) if temp_avg is not None else None,
+        "wind_speed": round(wind, 1) if wind is not None else None,
+        "precipitation": round(precip, 1) if precip is not None else None,
+        "conditions": ", ".join(conditions) if conditions else "Moderate",
+    }
+
+
 @router.get("/mp-routes/{mp_route_id}/accidents")
 async def get_route_accidents(
     mp_route_id: int,
@@ -803,14 +891,12 @@ async def get_route_accidents(
     - distance_km / impact_score: null when either the accident or the route has no
       coordinates (never a guessed distance)
     - same_route: True only when accidents.mp_route_id is this route
-    - weather: historical conditions on the accident date, when available
+    - weather: the stored conditions (cell_daily_conditions, through accident_conditions) for the
+      accident's local day; null when none are stored. Never fetched from Open-Meteo here.
     - nearby_search: False when the route has no coordinates, so only linked rows could
       be listed; an empty list then means "not searched", not "no accidents nearby"
     - total_accidents: all matching rows, not capped by limit
     """
-    import requests
-    import math
-
     # Fetch route with location coordinates
     route = await get_route_with_location_coords(db, mp_route_id)
 
@@ -870,6 +956,7 @@ async def get_route_accidents(
     )
     accidents = accidents_result.fetchall()
     total_accidents = int(accidents[0].total_count) if accidents else 0
+    weather_by_id = await _stored_accident_weather(db, [a.accident_id for a in accidents])
 
     # Format accident data with weather and relevance scoring
     accidents_data = []
@@ -889,72 +976,7 @@ async def get_route_accidents(
         # (e.g. "X" vs "X Direct") as this route.
         same_route = acc_mp_route_id is not None and int(acc_mp_route_id) == mp_route_id
 
-        # Fetch historical weather for accident date
-        weather_data = None
-        if acc_date and acc_lat and acc_lon:
-            try:
-                params = {
-                    "latitude": acc_lat,
-                    "longitude": acc_lon,
-                    "start_date": acc_date.isoformat(),
-                    "end_date": acc_date.isoformat(),
-                    "daily": [
-                        "temperature_2m_mean",
-                        "temperature_2m_min",
-                        "temperature_2m_max",
-                        "precipitation_sum",
-                        "wind_speed_10m_max",
-                    ],
-                    "temperature_unit": "celsius",
-                    "wind_speed_unit": "ms",
-                    "precipitation_unit": "mm",
-                }
-
-                response = requests.get(
-                    "https://archive-api.open-meteo.com/v1/archive",
-                    params=params,
-                    timeout=5
-                )
-
-                if response.status_code == 200:
-                    data = response.json()
-                    daily = data.get("daily", {})
-
-                    if daily and len(daily.get("temperature_2m_mean", [])) > 0:
-                        temp_avg = daily["temperature_2m_mean"][0]
-                        temp_min = daily["temperature_2m_min"][0]
-                        temp_max = daily["temperature_2m_max"][0]
-                        precip = daily["precipitation_sum"][0]
-                        wind = daily["wind_speed_10m_max"][0]
-
-                        conditions = []
-                        if temp_avg is not None:
-                            if temp_avg < -10:
-                                conditions.append("Extreme Cold")
-                            elif temp_avg < 0:
-                                conditions.append("Freezing")
-                            elif temp_avg < 10:
-                                conditions.append("Cold")
-
-                        if precip and precip > 10:
-                            conditions.append("Heavy Precip")
-                        elif precip and precip > 2:
-                            conditions.append("Rain/Snow")
-
-                        if wind and wind > 15:
-                            conditions.append("High Winds")
-                        elif wind and wind > 10:
-                            conditions.append("Windy")
-
-                        weather_data = {
-                            "temp": f"{round(temp_min) if temp_min else '?'}-{round(temp_max) if temp_max else '?'}°C",
-                            "temp_avg": round(temp_avg, 1) if temp_avg else None,
-                            "wind_speed": round(wind, 1) if wind else None,
-                            "precipitation": round(precip, 1) if precip else None,
-                            "conditions": ", ".join(conditions) if conditions else "Moderate",
-                        }
-            except Exception as e:
-                logger.warning(f"Failed to fetch weather for accident {accident_id}: {e}")
+        weather_data = _accident_weather(weather_by_id.get(accident_id))
 
         accidents_data.append({
             "accident_id": accident_id,
@@ -1009,7 +1031,7 @@ async def get_risk_breakdown(
     relative rate (each a multiplier against the typical route of its type and month), plus the
     evidence term. Nearby incidents are context, not cause, and stay in /accidents.
     """
-    stored = await model_scores.get_score(db, mp_route_id, target_date.month)
+    stored = await model_scores.get_score(db, mp_route_id, model_scores.stored_row_month(target_date))
     if stored is None:
         raise HTTPException(status_code=404, detail=SCORE_UNAVAILABLE)
     name = (await db.execute(select(MpRoute.name).where(MpRoute.mp_route_id == mp_route_id))).scalar_one_or_none()
@@ -1121,7 +1143,7 @@ async def get_time_of_day_analysis(
         if OPEN_METEO_API_KEY:
             params["apikey"] = OPEN_METEO_API_KEY
 
-        response = requests.get(WEATHER_API_URL, params=params, timeout=10)
+        response = await run_outbound(requests.get, WEATHER_API_URL, params=params, timeout=10)
         response.raise_for_status()
         hourly = response.json()["hourly"]
     except Exception as e:
@@ -1249,7 +1271,8 @@ async def _weather_volatility(route, mp_route_id: int, reference_date: date) -> 
         )
 
         if weather_stats and weather_stats.get("monthly_volatility"):
-            current_weather = fetch_current_weather_pattern(
+            current_weather = await run_outbound(
+                fetch_current_weather_pattern,
                 latitude=route.latitude,
                 longitude=route.longitude,
                 target_date=reference_date,

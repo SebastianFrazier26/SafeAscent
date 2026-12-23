@@ -36,11 +36,15 @@ INSERT INTO block_objects VALUES
   ('0010', 'public.accident_legacy_links', 'r'), ('0010', 'public.accident_route_links', 'v'),
   ('0010', 'internal.r10_unresolved', 'r'), ('0010', 'internal.r10_llm_calls', 'r'),
   ('0010', 'internal.r10_llm_gates', 'r'),
-  ('0011', 'internal.exposure_index', 'r');
+  ('0011', 'internal.exposure_index', 'r'),
+  ('0010s', 'public.supplemental_areas', 'r'), ('0010s', 'public.supplemental_routes', 'r'),
+  ('0015', 'internal.story_death_tags', 'r');
 
 -- active: every relation of the block exists, so all of its expectations below apply.
+-- rank: chain order, as grants_phase2.sql (0010s, 0014 and 0015 run between 0010 and 0011).
 CREATE TEMP TABLE blocks AS
-SELECT o.rev, bool_and(r.tbl IS NOT NULL) AS active, bool_or(r.tbl IS NOT NULL) AS present
+SELECT o.rev, CASE o.rev WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 ELSE o.rev::numeric END AS rank,
+       bool_and(r.tbl IS NOT NULL) AS active, bool_or(r.tbl IS NOT NULL) AS present
 FROM block_objects o LEFT JOIN rels r ON r.tbl = o.tbl
 GROUP BY o.rev;
 
@@ -52,7 +56,7 @@ SELECT 'migration block ' || b.rev || ' is complete or absent', b.active OR NOT 
 FROM blocks b
 UNION ALL
 SELECT 'migration block ' || b.rev || ' is absent, or every earlier block is present',
-       NOT b.present OR NOT EXISTS (SELECT 1 FROM blocks e WHERE e.rev < b.rev AND NOT e.active)
+       NOT b.present OR NOT EXISTS (SELECT 1 FROM blocks e WHERE e.rank < b.rank AND NOT e.active)
 FROM blocks b
 UNION ALL
 SELECT 'block ' || o.rev || ' relation exists with its expected kind: ' || o.tbl,
@@ -60,13 +64,13 @@ SELECT 'block ' || o.rev || ' relation exists with its expected kind: ' || o.tbl
 FROM block_objects o JOIN blocks b ON b.rev = o.rev
 WHERE b.present
 UNION ALL
-SELECT 'block list holds exactly 0004-0011',
+SELECT 'block list holds exactly 0004-0010, 0010s, 0011 and 0015',
        (SELECT array_agg(rev ORDER BY rev) FROM blocks)
-         = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0011'];
+         = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0010s', '0011', '0015'];
 
 -- An absent trailing block looks like an earlier revision, so the schema alone cannot tell "at 0010"
 -- from "0011 recorded but its table missing" (a bad stamp, a hand drop). alembic_version settles it:
--- exactly the blocks at or below the recorded revision must be present (revision ids start NNNN_).
+-- exactly the blocks at or below the recorded revision must be present (revision ids start NNNN_ or NNNNs_).
 -- migrator owns alembic_version; an owner holding SET but not INHERIT on migrator (Phase 1 relaunch
 -- step 3 and its re-grant) reads it only after SET ROLE, which is reset before any other check.
 SELECT has_table_privilege('public.alembic_version', 'SELECT') AS alembic_readable,
@@ -79,12 +83,11 @@ SELECT count(*) AS recorded_count, coalesce(min(version_num), '') AS recorded_ve
 RESET ROLE;
 
 INSERT INTO role_checks
-SELECT 'alembic_version holds exactly one NNNN_ revision',
-       :recorded_count = 1 AND :'recorded_version' ~ '^[0-9]{4}_'
+SELECT 'alembic_version holds exactly one NNNN_ (or NNNNs_) revision',
+       :recorded_count = 1 AND :'recorded_version' ~ '^[0-9]{4}s?_'
 UNION ALL
 SELECT 'migration block ' || b.rev || ' presence matches alembic_version',
-       coalesce(b.present = (b.rev::int <= CASE WHEN :'recorded_version' ~ '^[0-9]{4}_'
-                                                THEN left(:'recorded_version', 4)::int END), false)
+       coalesce(b.present = (b.rank <= CASE (substring(:'recorded_version' from '^[0-9]{4}s?(?=_)')) WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 ELSE (substring(:'recorded_version' from '^[0-9]{4}s?(?=_)'))::numeric END), false)
 FROM blocks b;
 
 INSERT INTO role_checks
@@ -193,7 +196,15 @@ INSERT INTO ingest_privs VALUES
   ('internal.r10_llm_gates', 'SELECT'), ('internal.r10_llm_gates', 'INSERT'),
   -- Exposure (0011): snapshots are cleared, reinserted and pruned, never updated.
   ('internal.exposure_index', 'SELECT'), ('internal.exposure_index', 'INSERT'),
-  ('internal.exposure_index', 'DELETE');
+  ('internal.exposure_index', 'DELETE'),
+  -- Story death tags (0015): owner tags in, changed or withdrawn.
+  ('internal.story_death_tags', 'SELECT'), ('internal.story_death_tags', 'INSERT'),
+  ('internal.story_death_tags', 'UPDATE'), ('internal.story_death_tags', 'DELETE'),
+  -- Supplemental catalog (0010s): upserted, withdrawn by status, never deleted.
+  ('public.supplemental_areas', 'SELECT'), ('public.supplemental_areas', 'INSERT'),
+  ('public.supplemental_areas', 'UPDATE'),
+  ('public.supplemental_routes', 'SELECT'), ('public.supplemental_routes', 'INSERT'),
+  ('public.supplemental_routes', 'UPDATE');
 -- Plan 3 reads the 0006 clean views. R7: area_weekly_weather SELECT is table-level; UPDATE is
 -- column-level (longitude only), checked below.
 INSERT INTO ingest_privs
@@ -268,9 +279,10 @@ FROM cols;
 -- description, source, source_id or accident_id), plus mp_route_id (R3's link clear, then R11's
 -- fills) and plan 3's tz; SELECT on accidents_raw only the R1-R4 inputs. INSERT (R11) is exactly
 -- accident_facts.INSERT_COLUMNS: never accident_id, location, tags or elevation_meters.
--- mp_route_id is block 0005's; tz and INSERT are block 0007's.
+-- mp_route_id is block 0005's; tz and INSERT are block 0007's; state (D3's reviewed backfill) is 0010's.
 WITH at5 AS (SELECT active FROM blocks WHERE rev = '0005'),
 at7 AS (SELECT active FROM blocks WHERE rev = '0007'),
+at10 AS (SELECT active FROM blocks WHERE rev = '0010'),
 cols AS (
   SELECT a.attnum, a.attname,
          a.attname IN ('date', 'year', 'latitude', 'longitude', 'coordinates', 'country', 'date_precision',
@@ -280,6 +292,7 @@ cols AS (
                        'exp_years_climbing', 'exp_stated_level', 'exp_first_season', 'guided', 'exp_rule_version')
            OR ((SELECT active FROM at5) AND a.attname = 'mp_route_id')
            OR ((SELECT active FROM at7) AND a.attname = 'tz')
+           OR ((SELECT active FROM at10) AND a.attname = 'state')
            AS may_update,
          (SELECT active FROM at7) AND a.attname IN ('source', 'source_id', 'date', 'year', 'date_precision', 'state', 'mountain', 'route',
                        'mp_route_id', 'latitude', 'longitude', 'geocode_precision', 'geocode_method', 'country',
@@ -395,7 +408,7 @@ WHERE r.tbl IN ('public.accidents_clean', 'public.accidents_clean_daily', 'publi
                 'public.cell_climate_normals', 'public.cell_climatology', 'public.canonical_areas',
                 'public.canonical_routes', 'public.scorable_routes', 'public.feature_points',
                 'public.route_static_features', 'public.scoring_unit_features', 'public.accident_legacy_links',
-                'public.accident_route_links');
+                'public.accident_route_links', 'public.supplemental_areas', 'public.supplemental_routes');
 
 -- 0010: owner decisions on internal.r10_unresolved are final only while this trigger exists and
 -- fires ('O' = enabled in origin mode); ingest holds UPDATE/DELETE on the table (final review S7).
