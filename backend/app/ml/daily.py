@@ -97,10 +97,10 @@ WeatherCuts = tuple[float | None, float | None]
 
 def weather_confidence(cm_lo: float, cm_hi: float, cuts: WeatherCuts | None) -> ForecastConfidence | None:
     """The weather side's word from the width of the conditions multiplier's range, cm_hi / cm_lo, against the
-    weather word's own cut-points (condition_models.weather_conf_high / _medium), calibrated on held-out data
-    for this quantity (spec §2.1). The RR width cut-points are never borrowed: until the weather cut-points are
-    calibrated (`cuts` None, or both levels None) the word is None, so it does not enter the combined word. A
-    disabled (None) level is skipped, as in posterior.confidence_level."""
+    weather word's own cut-points (weather_conf_high / _medium on model.condition_models), calibrated on
+    held-out data for this quantity (spec §2.1). The RR width cut-points are never borrowed: until the weather
+    cut-points are calibrated (`cuts` None, or both levels None) the word is None, so it does not enter the
+    combined word. A disabled (None) level is skipped, as in posterior.confidence_level."""
     if not (1.0 <= cm_lo <= cm_hi):
         raise ValueError("need 1 <= cm_lo <= cm_hi")
     if cuts is None or (cuts[0] is None and cuts[1] is None):
