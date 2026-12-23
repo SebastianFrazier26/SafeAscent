@@ -182,9 +182,9 @@ footer { margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--line);
         <p>The number is a percentile: where a route's estimated incident rate falls among all routes of its type (sport, trad, alpine, ice, mixed) for that month, nationally. The same four bands are used everywhere, each including its lower edge:</p>
         <div class="bands" aria-label="Risk bands">
           <div class="band b-green">Lower<small>0 – 25</small></div>
-          <div class="band b-yellow">Moderate<small>25 – 50</small></div>
-          <div class="band b-orange">Elevated<small>50 – 75</small></div>
-          <div class="band b-red">High Risk<small>75 – 100</small></div>
+          <div class="band b-yellow">Middle<small>25 – 50</small></div>
+          <div class="band b-orange">Higher<small>50 – 75</small></div>
+          <div class="band b-red">Highest<small>75 – 100</small></div>
         </div>
         <p class="note" style="margin:0">The lowest band reads <em>Lower than typical for this type</em>, in neutral slate. It is a rank, not a verdict, and never says the route is safe.</p>
       </div>
@@ -358,7 +358,7 @@ score           = percentile of the relative rate among routes of the same type<
     "lowest_band": "Lower than typical for this type",
     "insufficient": "Not enough evidence",
     "insufficient_message": "Not enough reported incidents or similar routes to estimate",
-    "band": {"green": "Lower", "yellow": "Moderate", "orange": "Elevated", "red": "High Risk"},
+    "band": {"green": "Lower", "yellow": "Middle", "orange": "Higher", "red": "Highest"},
     "confidence": {"high": "High confidence", "medium": "Medium confidence", "low": "Low confidence"},
     "disclaimer": "Based on reported incidents and estimated climbing traffic, not on the current condition of this route."
   },
