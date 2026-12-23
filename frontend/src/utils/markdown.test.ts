@@ -25,6 +25,30 @@ describe('parseInline', () => {
     expect(parseInline('[EFFECTIVE DATE]')).toEqual([{ kind: 'text', text: '[EFFECTIVE DATE]' }]);
   });
 
+  it('keeps balanced parentheses in a link URL', () => {
+    expect(parseInline('[a](https://e.test/x_(y)) z')).toEqual([
+      { kind: 'link', href: 'https://e.test/x_(y)', children: [{ kind: 'text', text: 'a' }] },
+      { kind: 'text', text: ' z' },
+    ]);
+  });
+
+  it('shows a link whose URL never closes as literal text', () => {
+    expect(parseInline('[a](https://e.test/x_(y)')).toEqual([{ kind: 'text', text: '[a](https://e.test/x_(y)' }]);
+  });
+
+  it('parses bold nested inside italic', () => {
+    expect(parseInline('*a **b** c*')).toEqual([
+      {
+        kind: 'em',
+        children: [
+          { kind: 'text', text: 'a ' },
+          { kind: 'strong', children: [{ kind: 'text', text: 'b' }] },
+          { kind: 'text', text: ' c' },
+        ],
+      },
+    ]);
+  });
+
   it('leaves unmatched markers and a spaced asterisk as text', () => {
     expect(parseInline('a * b **c')).toEqual([{ kind: 'text', text: 'a * b **c' }]);
   });

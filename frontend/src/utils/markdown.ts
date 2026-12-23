@@ -29,6 +29,36 @@ const startsBlock = (line: string) =>
 const splitRow = (line: string): string[] =>
   line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
 
+// The single "*" that closes *italic*, stepping over any **bold** inside it.
+function emphasisEnd(source: string, from: number): number {
+  let j = from;
+  while (j < source.length) {
+    if (source[j] === '*') {
+      if (source[j + 1] !== '*') return j;
+      const boldEnd = source.indexOf('**', j + 2);
+      if (boldEnd < 0) return -1;
+      j = boldEnd + 2;
+      continue;
+    }
+    j += 1;
+  }
+  return -1;
+}
+
+// The ")" that closes a link URL, counting balanced parentheses inside it, as in
+// https://e.test/x_(y). -1 when it never closes, so the link stays literal text.
+function linkUrlEnd(source: string, from: number): number {
+  let depth = 0;
+  for (let j = from; j < source.length; j += 1) {
+    if (source[j] === '(') depth += 1;
+    else if (source[j] === ')') {
+      if (depth === 0) return j;
+      depth -= 1;
+    }
+  }
+  return -1;
+}
+
 export function parseInline(source: string): Inline[] {
   const out: Inline[] = [];
   let text = '';
@@ -48,7 +78,7 @@ export function parseInline(source: string): Inline[] {
         continue;
       }
     } else if (source[i] === '*' && source[i + 1] !== undefined && !/\s/.test(source[i + 1])) {
-      const end = source.indexOf('*', i + 1);
+      const end = emphasisEnd(source, i + 1);
       if (end > i + 1) {
         flush();
         out.push({ kind: 'em', children: parseInline(source.slice(i + 1, end)) });
@@ -66,7 +96,7 @@ export function parseInline(source: string): Inline[] {
     } else if (source[i] === '[') {
       const close = source.indexOf(']', i + 1);
       if (close > i && source[close + 1] === '(') {
-        const end = source.indexOf(')', close + 2);
+        const end = linkUrlEnd(source, close + 2);
         if (end > close) {
           flush();
           out.push({

@@ -23,3 +23,14 @@ export function localHref(href: string): string {
   const path = href.slice(SITE_ORIGIN.length);
   return pageForPath(path) ? path : href;
 }
+
+// Draft text is trusted today, but a javascript: or data: URL must never become a live link.
+// "//host" is another site, not a path, so it is refused too.
+export function safeHref(href: string): string | null {
+  if (href.startsWith('/')) return href.startsWith('//') ? null : href;
+  try {
+    return ['https:', 'http:', 'mailto:'].includes(new URL(href).protocol) ? href : null;
+  } catch {
+    return null;
+  }
+}

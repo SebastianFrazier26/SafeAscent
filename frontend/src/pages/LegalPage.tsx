@@ -17,7 +17,7 @@ import {
 import { Terrain as TerrainIcon } from '@mui/icons-material';
 import type { Block, Inline } from '../utils/markdown';
 import { pageBlocks, pageTitle } from '../legal/pages';
-import { PAGE_PATHS, localHref, type PageKey } from '../routes';
+import { PAGE_PATHS, localHref, safeHref, type PageKey } from '../routes';
 
 const NAV: { page: PageKey; label: string }[] = [
   { page: 'terms', label: 'Terms of Use' },
@@ -25,6 +25,18 @@ const NAV: { page: PageKey; label: string }[] = [
   { page: 'data-licensing', label: 'Data licensing' },
   { page: 'how-scores-work', label: 'How scores work' },
 ];
+
+const VISUALLY_HIDDEN = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  p: 0,
+  m: '-1px',
+  overflow: 'hidden',
+  clip: 'rect(0 0 0 0)',
+  whiteSpace: 'nowrap',
+  border: 0,
+} as const;
 
 function renderInline(nodes: Inline[]): ReactNode {
   return nodes.map((node, i) => {
@@ -42,16 +54,31 @@ function renderInline(nodes: Inline[]): ReactNode {
           </Box>
         );
       case 'link': {
-        const href = localHref(node.href);
+        const href = safeHref(localHref(node.href));
+        if (!href) return <Fragment key={i}>{renderInline(node.children)}</Fragment>;
         const external = /^https?:\/\//.test(href);
+        if (!external) {
+          return (
+            <Link key={i} href={href}>
+              {renderInline(node.children)}
+            </Link>
+          );
+        }
         return (
-          <Link key={i} href={href} {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>
+          <Link key={i} href={href} target="_blank" rel="noopener noreferrer">
             {renderInline(node.children)}
+            <Box component="span" sx={VISUALLY_HIDDEN}>
+              {' (opens in a new tab)'}
+            </Box>
           </Link>
         );
       }
     }
   });
+}
+
+export function MarkdownInline({ nodes }: { nodes: Inline[] }) {
+  return <>{renderInline(nodes)}</>;
 }
 
 function renderBlock(block: Block, key: number): ReactNode {
