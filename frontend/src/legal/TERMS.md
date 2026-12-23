@@ -1,8 +1,6 @@
-> **Draft — not legal advice; pending review.** Version 0.2, 2026-12-23 (reviewed). Not published. Bracketed items must be filled or decided first.
-
 # SafeAscent Terms of Use
 
-**Effective date:** [EFFECTIVE DATE] · **Version:** [VERSION]
+**Effective date:** [EFFECTIVE DATE: the merge day] · **Version:** 1.0
 
 ## Read this first
 
@@ -14,7 +12,7 @@
 
 ## 1. Who we are and what these Terms cover
 
-SafeAscent (the "Service") is a free website at safeascent.us, with its supporting API at api.safeascent.us, operated by Sebastian Frazier, an individual in the United States ("we", "us"). You can reach us at sebastianfrazier26@gmail.com.
+SafeAscent (the "Service") is a free website at safeascent.us, with its supporting API at api.safeascent.us, operated by Sebastian Frazier, an individual in the United States ("we", "us"). You can reach us at safeascent@gmail.com.
 
 "You" means anyone who uses the Service. "Score" means any risk number, range, color, label, chart, ranking or description of risk shown by the Service. "Content" means everything else shown by the Service, including route details, accident records and weather information.
 
@@ -56,7 +54,7 @@ If you use the Service while guiding, instructing or leading others, you remain 
 
 Route names, grades, locations, accident records, dates, places and weather information may be wrong, incomplete, out of date, duplicated or matched to the wrong route. Accident records under-report many events. Forecasts are often wrong, especially in mountains. A route with no listed accidents may still have had accidents.
 
-If you see an error, tell us at sebastianfrazier26@gmail.com. We may correct or remove content but do not promise to.
+If you see an error, tell us at safeascent@gmail.com. We may correct or remove content but do not promise to.
 
 ## 8. Third-party data, maps and links
 
@@ -91,7 +89,7 @@ The SafeAscent name, site design and the Scores belong to us or our licensors, t
 
 If you send us feedback, you allow us to use it without payment or obligation.
 
-**Rights complaints.** If you believe content on the Service infringes your rights, or you want an accident record about you or a family member corrected or removed, email sebastianfrazier26@gmail.com with the page, the content and your reason.
+**Rights complaints.** If you believe content on the Service infringes your rights, or you want an accident record about you or a family member corrected or removed, email safeascent@gmail.com with the page, the content and your reason.
 
 ## 11. Disclaimer of warranties
 
@@ -123,7 +121,7 @@ We may update these Terms. We will post the new version with a new effective dat
 
 ## 15. Disputes
 
-**Informal resolution first.** Email sebastianfrazier26@gmail.com describing the problem. Give us 30 days to resolve it before filing a claim, unless a legal deadline would expire.
+**Informal resolution first.** Email safeascent@gmail.com describing the problem. Give us 30 days to resolve it before filing a claim, unless a legal deadline would expire.
 
 **Governing law.** The laws of the Commonwealth of Massachusetts and applicable U.S. federal law govern these Terms, without regard to conflict-of-law rules. This does not remove consumer protections that the law of your home state gives you and that cannot be waived.
 
@@ -135,11 +133,10 @@ There is no arbitration requirement.
 
 ## 16. General
 
-These Terms and the Privacy Policy are the whole agreement about the Service. If part is unenforceable, the rest stays in effect. Not enforcing a right does not waive it. You may not transfer your rights under these Terms. We may transfer ours to a successor that runs the Service. Notices to us go to sebastianfrazier26@gmail.com; notices to you may be posted on the Service.
+These Terms and the Privacy Policy are the whole agreement about the Service. If part is unenforceable, the rest stays in effect. Not enforcing a right does not waive it. You may not transfer your rights under these Terms. We may transfer ours to a successor that runs the Service. Notices to us go to safeascent@gmail.com; notices to you may be posted on the Service.
 
 ## Version history
 
 | Version | Date | Change |
 |---|---|---|
-| 0.1 | 2026-12-21 | First draft |
-| 0.2 | 2026-12-23 | Review: acceptance through the first-visit notice; score description matches the live site; band names; links |
+| 1.0 | [EFFECTIVE DATE: the merge day] | First published version |

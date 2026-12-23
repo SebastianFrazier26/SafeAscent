@@ -34,12 +34,14 @@ describe('Root routing', () => {
     expect(document.title).toBe(`${title} | SafeAscent`);
   });
 
-  it('shows the drafts as written, placeholders included', async () => {
+  it('shows the 1.0 terms as written, with only the merge-day date token left', async () => {
     render(<Root pathname="/terms" />);
     await screen.findByRole('heading', { level: 1, name: 'SafeAscent Terms of Use' });
-    expect(screen.getByText(/Draft — not legal advice; pending review/)).toBeInTheDocument();
-    expect(screen.getByText(/\[EFFECTIVE DATE\]/)).toBeInTheDocument();
     const main = within(screen.getByRole('main'));
+    expect(main.queryByText(/Draft — not legal advice/)).not.toBeInTheDocument();
+    expect(main.getAllByText(/\[EFFECTIVE DATE: the merge day\]/).length).toBeGreaterThan(0);
+    expect(screen.getByRole('main')).toHaveTextContent(/Version: 1\.0/);
+    expect(screen.getByRole('main')).toHaveTextContent(/safeascent@gmail\.com/);
     expect(main.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', '/privacy');
     expect(main.getByRole('link', { name: /Open-Meteo\.com/ })).toHaveAttribute('target', '_blank');
     expect(within(screen.getByRole('navigation', { name: 'Site pages' })).getByRole('link', { name: 'Terms of Use' })).toHaveAttribute(
@@ -48,11 +50,20 @@ describe('Root routing', () => {
     );
   });
 
-  it('renders the privacy tables and their [GAP] markers', async () => {
+  it('renders the privacy tables with the owner-confirmed hosting region', async () => {
     render(<Root pathname="/privacy" />);
     await screen.findByRole('heading', { level: 1, name: 'SafeAscent Privacy Policy' });
     expect(screen.getAllByRole('table')).toHaveLength(3);
-    expect(screen.getByText(/GAP — confirm the region of the web and API services/)).toBeInTheDocument();
+    expect(screen.getByText(/our web, API and cache services run in the United States/)).toBeInTheDocument();
+  });
+
+  it.each(['/terms', '/privacy', '/data-licensing'])('%s shows no review markers or old contact address', async (path) => {
+    render(<Root pathname={path} />);
+    await screen.findByRole('heading', { level: 1 });
+    const text = screen.getByRole('main').textContent ?? '';
+    expect(text).not.toMatch(/\[(GAP|PENDING)\b|\[VERSION\]|Draft — not legal advice|sebastianfrazier26@/);
+    expect(text).toContain('safeascent@gmail.com');
+    expect(document.querySelector('main blockquote')).toBeNull();
   });
 
   it('resolves every link in the first-visit notice to a page', async () => {

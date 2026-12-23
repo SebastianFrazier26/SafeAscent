@@ -1,8 +1,8 @@
 # Data licensing and attribution
 
-> **Draft — not legal advice; pending review.** Updated 2026-12-23. Items marked **Unconfirmed** have not been verified.
+Updated [EFFECTIVE DATE: the merge day].
 
-**Correction or takedown:** rights holders, and people described in accident records, can write to **sebastianfrazier26@gmail.com** with the page, the content and the reason.
+**Correction or takedown:** rights holders, and people described in accident records, can write to **safeascent@gmail.com** with the page, the content and the reason.
 
 ## What SafeAscent licenses
 
@@ -24,7 +24,6 @@
 - **Project rule (owner decision 2026-09-28):** route facts (name, grade, location, type), rock routes, and tick aggregates (ascent counts by season and month) may be displayed. No public datasets or bulk downloads.
 - No Mountain Project prose (descriptions, comments, beta) is displayed or committed.
 - Mountain Project data does not appear in fixtures, tests, docs, screenshots or commits.
-- Candidate route names, grades, types and area names may be sent to a third-party AI service to match accident reports to routes.
 
 ### American Alpine Club, *Accidents in North American Climbing*
 
