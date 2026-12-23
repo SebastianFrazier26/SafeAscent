@@ -46,8 +46,19 @@ On GitHub, retarget each PR's base so its diff shows only its own work: #68 on #
 #75 on #73, #74 on #75, #71 on main, #76 on #71.
 
 Because 0020 is forward-only and now sits before 0011, the tests that downgraded across it were
-changed on #73: `test_0003_downgrade_refuses_while_null_scores_exist` now upgrades only to 0015, and
-`test_0011_downgrade_refuses_while_rows_exist` steps back one revision (`-1`).
+changed on #73:
+- `tests/test_migrations.py` gains `LAST_REVERSIBLE = "0017_map_hidden_routes"`.
+- The 0003, 0004 and 0006 downgrade tests start there instead of at `PRE_WEATHER_DROP`.
+- The 0011 downgrade test steps back one revision (`-1`).
+
+## Tests (2026-12-23, local)
+
+Every branch ran the offline suite with no Postgres, and all of it passed. Each branch also ran the
+Postgres tests that touch migrations, on a local `postgis/postgis:16-3.4-alpine` with `jit = off`
+(under amd64 emulation, JIT crashed the server).
+The rebuild branch ran every Postgres test outside `tests/ml` and `tests/verify` (1,439):
+1,432 passed, then the 6 downgrade tests above, which pass after the fix. #74 as it stands fails every
+test that upgrades past 0019 (27 of them): that is the ruling above.
 
 #75 already held `d9aebb2` (#63's squash, the commit that broke main) before tonight. #74 now holds it
 too, through #75. When main's repair PR lands, merge main into both.
