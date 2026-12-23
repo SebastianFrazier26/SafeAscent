@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import csv
 import json
+from dataclasses import replace
 
 import pytest
 from sqlalchemy import text
@@ -45,6 +46,7 @@ from app.data.repair.geocode import (
     run_r3_plot_import,
     run_r3a_export,
     run_r3a_import,
+    with_reviewed_states,
 )
 from app.pipelines.geo import haversine_km
 from app.pipelines.gnis import Summit
@@ -1748,6 +1750,97 @@ def test_r3_reads_the_reviewed_d3_state_for_a_blank_snapshot_state(monkeypatch):
             # Row 1's snapshot state is set ('WA'), so a backfill revision never overrides it.
             assert got == [(1, 46.853, "gnis_summit", "US"), (3, None, "foreign_place", "CA")]
             assert clean == [(0,)]
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=GEO_SEED) as name:
+        asyncio.run(scenario(sa_url(name)))
+
+
+def test_a_state_fix_replaces_a_stated_snapshot_state_and_a_backfill_never_does():
+    raw = {i: row(i, state=st) for i, st in ((1, "Pennsylvania"), (2, None), (3, "  "), (4, "Kentucky"))}
+    got = with_reviewed_states(raw, [
+        (1, "New Jersey", "d3-state-fix-v1"), (2, "Alberta", "d3-state-v1"), (3, "Ohio", "d3-state-fix-v1"),
+        (4, "Ohio", "d3-state-v1"), (5, "Utah", "d3-state-fix-v1"), (4, None, "d3-state-fix-v1"),
+    ])
+    assert {i: r.state for i, r in got.items()} == {1: "New Jersey", 2: "Alberta", 3: "Ohio", 4: "Kentucky"}
+    assert raw[1].state == "Pennsylvania"
+
+
+def test_r3v9_differs_from_r3v8_only_on_the_rows_a_state_fix_corrected():
+    # r3-v8 read only blank-state backfills; r3-v9 also reads d3-state-fix. 900000503 named Oregon at a California
+    # point (contradiction, point dropped); the owner corrected it to California, so it keeps the fallback point.
+    raw = _state_rows()
+    backfills = [(900000505, "AK", "d3-state-v1"), (900000504, "Oregon", "d3-state-v1")]
+    fix = [(900000503, "California", "d3-state-fix-v1")]
+    index = SummitIndex([GLIMMET])
+    v8_rows = {i: r for i, r in raw.items()}
+    for aid, state, _ in backfills:
+        if not (v8_rows[aid].state or "").strip():
+            v8_rows[aid] = replace(v8_rows[aid], state=state)
+    v8, v8_changes = _state_fixes(v8_rows, index)
+    v9, v9_changes = _state_fixes(with_reviewed_states(raw, backfills + fix), index)
+    assert _state_fixes(with_reviewed_states(raw, backfills), index) == (v8, v8_changes)
+    assert v8[900000503] == (None, "unknown", geocode.STATE_CONTRADICTION, "US")
+    assert v9[900000503] == (KEEP, "region_fallback", "fallback_state", "US")
+    assert {i: f for i, f in v9.items() if i != 900000503} == {i: f for i, f in v8.items() if i != 900000503}
+    assert [c for c in v9_changes if c.accident_id != 900000503] == [c for c in v8_changes if c.accident_id != 900000503]
+
+
+@requires_pg
+def test_r3_rerun_reads_a_d3_state_fix_over_a_stated_snapshot_state(monkeypatch):
+    async def scenario(url: str) -> None:
+        engine = create_async_engine(url)
+        try:
+            current = geocode.R3_VERSION
+            monkeypatch.setattr(geocode, "R3_VERSION", "r3-v8")
+            async with engine.begin() as conn:
+                await run_r3(conn, argparse.Namespace(apply=True))
+            monkeypatch.setattr(geocode, "R3_VERSION", current)
+            async with engine.begin() as conn:
+                # With no correction recorded, the new version writes nothing over r3-v8's output.
+                assert (await run_r3(conn, argparse.Namespace(apply=False)))["would_change_ids"] == []
+                # d3-state-fix corrected row 2's recorded state (audited); the snapshot still holds the wrong one.
+                await conn.execute(text("UPDATE accidents SET state = 'Colorado' WHERE accident_id = 2"))
+                await conn.execute(text(
+                    "INSERT INTO internal.accident_revisions (accident_id, field, old_value, new_value, method, "
+                    "rule_version, run_id) VALUES (2, 'state', 'Argentina', 'Colorado', 'agent_correction', "
+                    "'d3-state-fix-v1', gen_random_uuid())"))
+                dry = await run_r3(conn, argparse.Namespace(apply=False))
+                assert dry["would_change_ids"] == [2]
+                await run_r3(conn, argparse.Namespace(apply=True))
+            async with engine.begin() as conn:
+                again = await run_r3(conn, argparse.Namespace(apply=False))
+            async with engine.connect() as conn:
+                got = await _rows(conn, "SELECT accident_id, latitude, longitude, country FROM accidents "
+                                        "WHERE accident_id = 2")
+            assert got == [(2, 40.0, -105.0, "US")]
+            assert again["would_change_ids"] == []
+        finally:
+            await engine.dispose()
+
+    with migrated_db(seed_sql=GEO_SEED) as name:
+        asyncio.run(scenario(sa_url(name)))
+
+
+@requires_pg
+def test_d3_state_sql_returns_the_latest_revision_a_fix_after_a_backfill():
+    async def scenario(url: str) -> None:
+        engine = create_async_engine(url)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(text(
+                    "INSERT INTO internal.accident_revisions (accident_id, field, old_value, new_value, method, "
+                    "rule_version, run_id) VALUES (3, 'state', NULL, 'Alberta', 'owner_backfill', 'd3-state-v1', "
+                    "gen_random_uuid())"))
+                await conn.execute(text(
+                    "INSERT INTO internal.accident_revisions (accident_id, field, old_value, new_value, method, "
+                    "rule_version, run_id) VALUES (3, 'state', 'Alberta', 'Montana', 'agent_correction', "
+                    "'d3-state-fix-v1', gen_random_uuid())"))
+                got = (await conn.execute(text(geocode.D3_STATE_SQL))).all()
+                rows = await geocode.raw_geo_rows(conn)
+            assert [tuple(r) for r in got] == [(3, "Montana", "d3-state-fix-v1")]
+            assert rows[3].state == "Montana"
         finally:
             await engine.dispose()
 

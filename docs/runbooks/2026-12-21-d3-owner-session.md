@@ -113,6 +113,9 @@ ING d3-state-fix --review-file $P/state_corrections_2026-12-22.csv            # 
 `$P` is `~/Developer/safeascent-private/manual` (the file is private, never committed). Expected: `proposed_total 4`
 (`state=New Jersey` 2, `state=Tennessee` 2), nothing quarantined, apply `applied 4`, rerun `already_set 4`. Any
 `state_changed_since_review`: STOP (the apply refuses). Undo: the `d3-state-fix-v1` revisions hold each old value.
+Since r3-v9 (2026-12-23) r3 reads the latest `d3-state-fix` revision over the snapshot state, so restoring
+`accidents.state` alone is not an undo: also delete the `d3-state-fix-v1` revisions (or record a superseding
+`d3-state-fix` revision carrying the old state) before any r3 rerun, or r3 re-applies the correction.
 
 **5b. r3 (r3-v8): the backfilled places get their country.** r3 reads the frozen snapshot, where these 1038 states
 are blank; r3-v8 reads the `d3-state-v1` value for a blank snapshot state (never over a stated one), so a backfilled

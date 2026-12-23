@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### R3 rule r3-v9: reads the owner's state corrections - 2026-12-23
+
+- `r3` (rule `r3-v9`) now reads each accident's latest `d3-state-fix` correction over its snapshot state, stated or blank; r3-v8 read only `d3-state-v1` backfills over blank states, so the r3-v8 production run (after the four 2026-12-22 corrections) still decided 2726, 4723, 3569 and 3618 from their wrong recorded states. Nothing else changes: no threshold, weight or distance moves. Rehearsed on a Neon branch of production: the rule differs from r3-v8 on 3618 only (its corrected state, Tennessee, contradicts its point's state, so it becomes `unknown`/`fallback_state_contradiction` and its coordinates are cleared, audited); the other three decide the same either way. A dry run lists `would_change_ids` `[3618]`; a rerun after the apply writes nothing.
 ### Restore: work the #63 squash reverted - 2026-12-23
 
 - The squash of #63 (d9aebb2, "Backend B: no request blocks the event loop") replaced main's tree with its branch's tree. `perf/event-loop` had last taken `perf/map-payload` at b894c58, before that branch merged main; after #62's squash, `Merge main (squash of perf/map-payload; tree identical)` (c0a560c) was an ours-merge, so the branch never held frontend 1/7-7/7 (#55-#61), #64, #65 or #66, and the squash took them out of main.
