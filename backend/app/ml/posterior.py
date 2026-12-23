@@ -111,11 +111,12 @@ def percentile_in(x: F64, ref: F64, w: F64) -> F64:
 
 def n_eff_geo(cp: CellPost) -> F64:
     """Geographic effective incident mass behind a cell: its own incidents plus what its prior borrows
-    from area, region and state. The one definition; model.predict and summarize both call it."""
+    from area, region and state. The one definition; model.predict and summarize both call it. Mass is
+    evidence mass: a likely day counts DatePolicy.likely_evidence_weight of itself (owner 2026-12-23)."""
     ch, b, wc = cp.chain, cp.blend_geo, cp.omega_cell
     inner = ch["omega_area"] * ch["O_area"] + (1 - ch["omega_area"]) * (
         ch["omega_region"] * ch["O_region"] + (1 - ch["omega_region"]) * ch["omega_state"] * ch["O_state"])
-    return np.asarray(wc * np.maximum(cp.y_own, 0.0) + (1 - wc) * b * inner, dtype=np.float64)
+    return np.asarray(wc * np.maximum(cp.evidence_own, 0.0) + (1 - wc) * b * inner, dtype=np.float64)
 
 
 def insufficient_mask(geo_evidence: NDArray[np.bool_], n_eff_feature: F64, evidence_dist: F64,
@@ -204,7 +205,8 @@ def summarize(cells: CellData, design: Design, coef: F64, cp: CellPost, *,
         raise ValueError("non-finite or non-positive RR on a sufficient cell")
     with np.errstate(divide="ignore", over="ignore"):
         ratio = rr[2] / rr[0]
-    conf = confidence_level(ratio, insufficient, thresholds, n_geo, n_feat, cp.y_own)
+    # Owner 2026-12-23: likely days lower only the evidence cap, so ratio (the width) stays the risk interval's.
+    conf = confidence_level(ratio, insufficient, thresholds, n_geo, n_feat, cp.evidence_own)
 
     per_year = mu0 * np.vstack([lo, mean, hi]) / years
     full = (cells.tick_coverage >= TICKS_COMPLETE) & (cells.ticks_value > 0) & suff
