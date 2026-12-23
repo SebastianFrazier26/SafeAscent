@@ -111,13 +111,9 @@ def test_0019_upgrade_keeps_the_view_grants():
 
 @requires_pg
 def test_0019_refuses_to_extend_a_view_it_does_not_know():
+    m = _load()
     with migrated_db(REV_BEFORE) as name:
-        run_sql(name, "CREATE OR REPLACE VIEW accidents_clean AS SELECT *, 1 AS extra FROM ("
-                      "SELECT accident_id, source, source_id, date, year, date_precision, year_source, year_lo, year_hi, "
-                      "state, country, mountain, route, latitude, longitude, coordinates, elevation_meters, "
-                      "geocode_precision, accident_type, activity, activity_class, inclusion_flag, injury_severity, "
-                      "severity_scale, incident_group_id, mp_route_id, exp_years_climbing, exp_stated_level, "
-                      "exp_first_season, guided, source_url, false AS point_trusted FROM accidents) s")
+        run_sql(name, f"CREATE OR REPLACE VIEW accidents_clean AS SELECT c.*, 1 AS extra FROM ({m.CLEAN_SELECT_0020}) c")
         with pytest.raises(Exception, match="not the view this revision extends"):
             command.upgrade(_alembic_cfg(name), REV_0019)
 
