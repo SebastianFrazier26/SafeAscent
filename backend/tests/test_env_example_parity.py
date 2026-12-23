@@ -6,7 +6,7 @@ from pathlib import Path
 from app.config import Settings
 
 ENV_EXAMPLE = Path(__file__).resolve().parents[2] / ".env.example"
-FRONTEND_BUILD_ARGS = {"VITE_API_BASE_URL", "VITE_MAPBOX_TOKEN"}
+FRONTEND_BUILD_ARGS = {"VITE_API_BASE_URL", "VITE_MAPBOX_TOKEN", "VITE_SENTRY_DSN"}
 KEY_LINE = re.compile(r"^([A-Z][A-Z0-9_]*)=")
 
 

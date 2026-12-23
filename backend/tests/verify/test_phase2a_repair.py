@@ -375,15 +375,23 @@ def test_clean_set_has_no_unverified_or_known_non_us_rows():
     print({"clean_null_country": {r["geocode_method"]: r["n"] for r in flagged}})
 
 
+# Real dates that look like placeholders: each was checked against the article text (2026-12-22).
+# Add an id only with that check.
+AAC_DAYS_STATED_IN_TEXT = frozenset({
+    "13201217279",  # "On August 15, two teams of two climbers..." (2024-08-15)
+    "13201217642",  # "On November 15, Adam and Sarah..." (2025-11-15)
+})
+
+
 def test_cm_training_set_has_no_aac_placeholder_dates():
     # The data check behind spec R2's CI rule: AAC day-15 (month) and Jul-1 (year)
     # placeholders never reach the day-precision training set, whatever the precision
     # labels say. A labelling bug in R1/R2 fails this; restating the view's WHERE would not.
-    [row] = fetch(
-        "SELECT count(*) AS n FROM accidents_clean_daily WHERE source ILIKE 'aac%' "
+    rows = fetch(
+        "SELECT source_id FROM accidents_clean_daily WHERE source ILIKE 'aac%' "
         "AND (extract(day FROM date) = 15 OR (extract(month FROM date) = 7 AND extract(day FROM date) = 1))"
     )
-    assert row["n"] == 0
+    assert sorted(r["source_id"] for r in rows if r["source_id"] not in AAC_DAYS_STATED_IN_TEXT) == []
 
 
 def test_clean_set_points_trusted_only_where_precision_allows():
