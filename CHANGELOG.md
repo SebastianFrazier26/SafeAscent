@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Frontend: Terms, Privacy, data licensing and How scores work pages - 2026-12-23
+
+- Owner ruling 2026-12-23: ship the legal pages with the first-visit notice. `/terms`, `/privacy`, `/data-licensing` and `/how-scores-work` now render pages instead of reopening the map, so the notice's links resolve. The pages carry the reviewed 1.0 text (owner answers 2026-12-23) from `docs/legal/TERMS.md`, `docs/legal/PRIVACY.md` and `DATA_LICENSE.md`, unedited; only the `[EFFECTIVE DATE: the merge day]` token is left, filled on merge day (checklist: `docs/runbooks/2026-12-23-legal-pages-merge-day.md`). `Root.test.tsx` fails if a review marker (`[GAP]`, `[PENDING]`, `[VERSION]`, the draft banner) or the old contact address comes back. How scores work reuses the dialog's text.
+- Routing is a pathname check in `Root.tsx` (`routes.ts`, `pageForPath`); no router dependency. Any other path still shows the map. The pages render outside `App`, so the notice never covers them, and load as a lazy chunk. nginx already answers every path with `index.html`, so no hosting change.
+- `frontend/src/legal/` holds byte copies of the drafts, because Railway builds the image from `frontend/` alone; `legal.test.ts` fails if a copy drifts. A small Markdown reader (`utils/markdown.ts`) covers only the syntax the drafts use and leaves anything else as literal text. Links to `https://safeascent.us/<page>` open the page on the current host.
+
 ### Frontend: new-tab hint on external links - 2026-12-23
 
 - Links that open a new tab now say so to screen readers: a visually hidden " (opens in a new tab)" (`components/NewTabHint.tsx`, styled by the shared `utils/visuallyHidden.ts` constant) on the notice's Terms of Use and Privacy Policy links, both Open-Meteo credit links and the "View on Mountain Project" button. Visible wording is unchanged; `FirstVisitNotice.test.tsx` still pins it word for word, with the hidden hints stripped. The notice links' `rel` is now `noopener noreferrer`, matching the others.
@@ -169,6 +175,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `axios` replaced by a small `fetch` client in `services/api.ts` (same `get`/`post` shape, 30 s timeout, caller `AbortSignal` passed through, a 200 with an unparseable body is an error, never a score).
 - Roboto 300 dropped (no text uses it); `preconnect`/`dns-prefetch` to `api.mapbox.com`.
 - Local Lighthouse mobile (no Mapbox token, map canvas not drawn): performance 64 -> 69, FCP 4.8 -> 4.1 s, LCP 6.4 -> 5.7 s.
+
+### Draft Terms of Use, Privacy Policy and data licence - 2026-12-21
+
+- Drafts only, pending legal review, not wired into the frontend: `docs/legal/TERMS.md`, `docs/legal/PRIVACY.md` and a rewritten `DATA_LICENSE.md`.
 
 ### R5 rule r5-v4: same-day park-service records with no story merge automatically - 2026-12-21
 
