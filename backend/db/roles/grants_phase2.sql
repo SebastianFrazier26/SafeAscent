@@ -48,9 +48,9 @@ FROM (
     ('0010s', 'public.supplemental_areas'), ('0010s', 'public.supplemental_routes'),
     ('0015', 'internal.story_death_tags')),
   -- Chain order, not number order (owner ruling 2026-12-21, mig-order; main session 2026-12-22): 0010s,
-  -- 0014, 0015 and (re-chain 2026-12-23) 0016 run between 0010 and 0011. verify_roles_phase2.sql ranks the same way.
+  -- 0014, 0015 and (re-chain 2026-12-23) 0016 and 0017 run between 0010 and 0011. verify_roles_phase2.sql ranks the same way.
   blocks AS (
-    SELECT rev, CASE rev WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 WHEN '0016' THEN 10.4 ELSE rev::numeric END AS rank,
+    SELECT rev, CASE rev WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 WHEN '0016' THEN 10.4 WHEN '0017' THEN 10.5 ELSE rev::numeric END AS rank,
            bool_and(to_regclass(rel) IS NOT NULL) AS complete, bool_or(to_regclass(rel) IS NOT NULL) AS present
     FROM objects GROUP BY rev)
   SELECT coalesce((SELECT string_agg(p, '; ' ORDER BY b.rev, p)

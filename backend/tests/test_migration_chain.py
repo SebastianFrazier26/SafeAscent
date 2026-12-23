@@ -20,7 +20,7 @@ def test_one_head_and_the_supplemental_catalog_runs_straight_after_0010():
     tail = chain[chain.index("0010_accident_route_links"):]
     # 0014 too (2026-12-22): the owner session runs it before the weather window, and training (0012) needs it.
     assert tail == ["0010_accident_route_links", "0010s_supplemental_catalog", "0014_multi_fatal_severity",
-                    "0015_story_death_tags", "0016_search_trgm_indexes", "0011_exposure_index", "0012_model_registry",
+                    "0015_story_death_tags", "0016_search_trgm_indexes", "0017_map_hidden_routes", "0011_exposure_index", "0012_model_registry",
                     "0013_drop_legacy_weather"]
     assert all(len(r) <= 32 for r in chain)
 

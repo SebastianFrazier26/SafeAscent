@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, text, or_, and_, not_
+from sqlalchemy import select, func, text, or_, and_, not_, table, column, exists
 import logging
 import asyncio
 import calendar
@@ -50,6 +50,10 @@ from app.services.risk_bands import (
 )
 
 router = APIRouter()
+
+# Routes the map leaves out (bad coordinates), as owner-written rows (migration 0017), not names in code.
+_MAP_HIDDEN = table("map_hidden_routes", column("mp_route_id"))
+_NOT_HIDDEN = ~exists().where(_MAP_HIDDEN.c.mp_route_id == MpRoute.mp_route_id)
 logger = logging.getLogger(__name__)
 
 
@@ -343,10 +347,7 @@ async def get_mp_routes_for_map(
             MpLocation.latitude.isnot(None),
             MpLocation.longitude.isnot(None)
         )
-        .where(not_(func.lower(MpRoute.name).in_([
-            "itchy bitchy",
-            "rompin' with the rattlers",
-        ])))
+        .where(_NOT_HIDDEN)
     )
 
     # Apply season filter (server-side route type filtering)
@@ -447,13 +448,7 @@ async def _map_route_rows(db: AsyncSession, season: Optional[str]) -> list:
             )
         )
 
-    # Exclude known bad-coordinate routes
-    query = query.where(
-        not_(func.lower(MpRoute.name).in_([
-            "itchy bitchy",
-            "rompin' with the rattlers",
-        ]))
-    )
+    query = query.where(_NOT_HIDDEN)
 
     result = await db.execute(query)
     return result.fetchall()
