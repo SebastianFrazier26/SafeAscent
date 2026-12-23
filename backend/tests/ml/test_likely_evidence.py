@@ -6,9 +6,10 @@ from datetime import date, timedelta
 import numpy as np
 import pytest
 
-from app.ml.backtest import fit_full
+from app.ml.backtest import fit_full, prepare, run_fold
 from app.ml.dataset import DEFAULT_DATE_POLICY, DatePolicy, assemble_cells, count_incidents
 from app.ml.fixtures import permute_problem, synthetic_problem, synthetic_raw
+from app.ml.folds import rolling_folds
 from app.ml.incidents import LIKELY_DATE_FLAG, Placement
 from app.ml.model import ModelParams, fit_model
 from app.ml.posterior import Thresholds
@@ -26,8 +27,9 @@ def _day(aid, flags=frozenset()):
 
 def test_default_policy_counts_likely_as_evidence_at_0_8():
     assert DEFAULT_DATE_POLICY.likely_weight == 1.0 and DEFAULT_DATE_POLICY.likely_evidence_weight == 0.8
-    with pytest.raises(ValueError, match="likely_evidence_weight"):
-        DatePolicy(likely_evidence_weight=1.2)
+    for bad in (1.2, 0.0):
+        with pytest.raises(ValueError, match="likely_evidence_weight"):
+            DatePolicy(likely_evidence_weight=bad)
 
 
 def test_count_incidents_weights_likely_days_in_evidence_only():
@@ -98,10 +100,7 @@ def test_evidence_above_counts_is_refused():
 
 def test_fit_full_reads_likely_flags_through_the_default_policy():
     raw = synthetic_raw(seed=45, n_areas=60)
-    rng = np.random.default_rng(0)
-    marked = [dataclasses.replace(p, flags=p.flags | {LIKELY_DATE_FLAG})
-              if p.level == "cell" and p.month is not None and rng.random() < 0.4 else p for p in raw.placements]
-    likely = dataclasses.replace(raw, placements=marked)
+    likely = _marked(raw)
     f0, c0, k0 = fit_full(raw, ModelParams(), cutoff=None)
     f1, c1, k1 = fit_full(likely, ModelParams(), cutoff=None)
     np.testing.assert_array_equal(k1.y, k0.y)
@@ -112,3 +111,45 @@ def test_fit_full_reads_likely_flags_through_the_default_policy():
     ok = ~s0.insufficient
     assert np.all(s1.n_eff_geo[ok] <= s0.n_eff_geo[ok] + 1e-12)
     assert np.any(s1.n_eff_geo[ok] < s0.n_eff_geo[ok] - 1e-9)
+
+
+def test_own_incident_arm_alone_drops_a_single_likely_incident():
+    # n_geo out of reach (Thresholds refuses inf) and n_high = 0 leave only y_own >= n_own deciding "high".
+    cells, counts = synthetic_problem(seed=46)
+    base = fit_model(cells, counts, ModelParams())
+    ev = fit_model(cells, _scaled(counts, 0.8), ModelParams())
+    th = Thresholds(d_star=float("inf"), conf_high=1e6, conf_medium=1e6, phi=1.5, n_high=0.0,
+                    n_geo=1e12, n_own=1.0)
+    s0 = base.summarize(cells, base.y_train, th, base.evidence_train)
+    s1 = ev.summarize(cells, ev.y_train, th, ev.evidence_train)
+    one, two, none = counts.y == 1.0, counts.y >= 2.0, counts.y == 0.0
+    assert one.any() and two.any()
+    assert set(s0.conf_level[one]) == {"high"} and set(s1.conf_level[one]) == {"medium"}
+    assert set(s0.conf_level[two]) == set(s1.conf_level[two]) == {"high"}
+    assert "high" not in set(s1.conf_level[none])
+    np.testing.assert_array_equal(s1.rr_mean, s0.rr_mean)
+
+
+def test_run_fold_carries_evidence_into_the_fold_result():
+    raw = _marked(synthetic_raw(seed=47, n_areas=60))
+    fd = prepare(raw, rolling_folds()[1])
+    r = run_fold(fd, ModelParams(), TH)
+    t = np.flatnonzero(fd.test_mask)
+    np.testing.assert_allclose(r.y_own_evidence, np.where(fd.train_mask, fd.train.evidence, 0.0)[t])
+    assert np.any(r.y_own_evidence < np.where(fd.train_mask, fd.train.y, 0.0)[t] - 1e-9)
+
+
+def test_to_bundle_needs_y_own_and_its_evidence_together():
+    cells, counts = synthetic_problem(seed=48)
+    fit = fit_model(cells, counts, ModelParams())
+    with pytest.raises(ValueError, match="together"):
+        fit.to_bundle("v", TH, cells, y_own=fit.y_train)
+    with pytest.raises(ValueError, match="together"):
+        fit.to_bundle("v", TH, cells, y_own_evidence=fit.evidence_train)
+
+
+def _marked(raw):
+    rng = np.random.default_rng(0)
+    return dataclasses.replace(raw, placements=[
+        dataclasses.replace(p, flags=p.flags | {LIKELY_DATE_FLAG})
+        if p.level == "cell" and p.month is not None and rng.random() < 0.4 else p for p in raw.placements])

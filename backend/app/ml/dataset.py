@@ -85,8 +85,9 @@ class DatePolicy:
     def __post_init__(self) -> None:
         if not 0.0 <= self.likely_weight <= 1.0:
             raise ValueError("likely_weight must lie in [0, 1]")
-        if not 0.0 <= self.likely_evidence_weight <= 1.0:
-            raise ValueError("likely_evidence_weight must lie in [0, 1]")
+        # 0 would leave a likely-only cell with no geo evidence while its risk still counts the accident.
+        if not 0.0 < self.likely_evidence_weight <= 1.0:
+            raise ValueError("likely_evidence_weight must lie in (0, 1]")
 
 
 DEFAULT_DATE_POLICY = DatePolicy()

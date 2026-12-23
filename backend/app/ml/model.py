@@ -203,10 +203,13 @@ class Fitted:
         """Arrays plus a JSON manifest, no per-cell posteriors (those live in model.route_scores). Refuses
         to export unless explain() on a sample of cells reproduces each cell's log posterior mean as its
         evidence term (BundleParityError), so a bundle inconsistency cannot hide in the residual."""
+        if (y_own is None) != (y_own_evidence is None):
+            # A y_own without its evidence twin would silently count likely days at full weight in n_eff.
+            raise ValueError("pass y_own and y_own_evidence together (or neither: the training y and its evidence)")
         y = self.y_train if y_own is None else np.asarray(y_own, dtype=np.float64)
         if y.shape != (cells.n,):
             raise ValueError("y_own must have one value per cell (default: the training y, same cell order)")
-        ev = self.evidence_train if y_own is None and y_own_evidence is None else y_own_evidence
+        ev = self.evidence_train if y_own_evidence is None else np.asarray(y_own_evidence, dtype=np.float64)
         _, cp, dist, geo = self.predict(cells, y, ev)
         design = self.design_for(cells)
         coef = self.glm.coef

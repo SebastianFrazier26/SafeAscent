@@ -437,7 +437,7 @@ def toy_fold_result(shape: Any, rate: Any, scale: Any, obs: Any, dist: Any) -> A
         insufficient=np.zeros(n, dtype=np.bool_), zero_history=np.zeros(n, dtype=np.bool_),
         group=np.zeros(n, dtype=np.int64), routes=f64(10.0), evidence_dist=dist,
         geo_evidence=np.ones(n, dtype=np.bool_), percentile=f64(50.0), n_eff_geo=f64(20.0),
-        n_eff_feature=f64(1.0), y_own=f64(0.0))
+        n_eff_feature=f64(1.0), y_own_evidence=f64(0.0))
 
 
 TOY_TIERS = ((40.0, 6000), (8.0, 2000), (2.0, 600))

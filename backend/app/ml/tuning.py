@@ -1,7 +1,7 @@
 """CV selection of everything a version freezes (P3 M6 as amended by A:151; G5): archetype K and
 weights, phi, d*, confidence thresholds, plus state-group subsample stability. Only held-out fold results
-(backtest.run_fold, which scores with y_own = fit.y_train) are read, so nothing is tuned on data it
-later scores.
+(backtest.run_fold, which scores with y_own = fit.y_train and gates "high" on its evidence twin,
+fit.evidence_train) are read, so nothing is tuned on data it later scores.
 
 Coverage is always the shown interval (posterior.interval90, the nominal/widened union) on the count
 scale, via metrics.interval_coverage, never raw PIT of the widened Gamma. Because the union only ever
@@ -71,12 +71,12 @@ class _Pooled:
     geo_evidence: NDArray[np.bool_]
     n_eff_geo: F64
     n_eff_feature: F64
-    y_own: F64
+    y_own_evidence: F64
 
 
 _FIELDS = {"obs": "obs", "shape": "shape", "rate": "rate", "scale": "scale", "mu": "mu_point", "routes": "routes",
            "evidence_dist": "evidence_dist", "insufficient": "insufficient", "geo_evidence": "geo_evidence",
-           "n_eff_geo": "n_eff_geo", "n_eff_feature": "n_eff_feature", "y_own": "y_own"}
+           "n_eff_geo": "n_eff_geo", "n_eff_feature": "n_eff_feature", "y_own_evidence": "y_own_evidence"}
 
 
 def _cat(results: list[FoldResult]) -> _Pooled:
@@ -146,7 +146,7 @@ def select_conf(results: list[FoldResult], phi: float, *, d_star: float = math.i
     best: tuple[float, float, float] | None = None
     for th, tm in combinations(RATIO_GRID, 2):
         conf = confidence_level(ratio, insufficient, Thresholds(d_star, th, tm, phi), R.n_eff_geo,
-                                R.n_eff_feature, R.y_own)
+                                R.n_eff_feature, R.y_own_evidence)
         ok, errs = True, []
         for lvl in ("high", "medium", "low"):
             sel = keep & (conf == lvl)
