@@ -330,9 +330,8 @@ with no monthly row stays unavailable.
 
 ## 4. Storage
 
-Migration `0018_route_daily_scores`. The main session fixed the numbering: 0014 (#53) → 0015 story death
-tags → 0016 trigram indexes → 0017 map hidden routes → 0018 this. Its `down_revision` is 0013 until those
-merge, then `0017_map_hidden_routes`. It is applied in an owner session with `MIGRATOR_DATABASE_URL`.
+Migration `0018_route_daily_scores`. Re-chained 2026-12-23 (id unchanged): 0015 → 0016 → 0017 → 0020 → 0021
+→ 0019 → 0011 → 0012 → 0013 → 0018 this, so its `down_revision` stays `0013_drop_legacy_weather`. It is applied in an owner session with `MIGRATOR_DATABASE_URL`.
 
 - `model.daily_runs`: one row per nightly run. Columns:
   - `run_id`, `run_date`, `model_version`

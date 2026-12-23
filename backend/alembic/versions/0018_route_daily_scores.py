@@ -4,17 +4,15 @@ per-route day rows, the weekly compression of those rows (kept for years), the f
 model, and the forecast-only weather fields in a small rolling public table. RR, type group and confidence are
 not copied into the day rows: they are the run's version's model.route_scores row for the day's month.
 
-Numbering is fixed by the main session: 0014 (#53 multi-fatal) -> 0015 story_death_tags -> 0016 trigram search
-indexes -> 0017 map_hidden_routes -> 0018 this. Expected down_revision: "0017_map_hidden_routes". None of
-those is merged yet, so it points at main's head 0013 until they are; re-point it when they land. Applied
-in an owner session, like every revision."""
+Numbering is fixed by the main session. Re-chained 2026-12-23 (id unchanged): 0015 -> 0016 -> 0017 -> 0020 -> 0021
+-> 0019 -> 0011 -> 0012 -> 0013 -> this, so it follows main's 0013_drop_legacy_weather and needs model.registry
+(0012) and the ERA5 history (C3, after 0021). Applied in an owner session, like every revision."""
 
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "0018_route_daily_scores"
-# Re-point to "0017_map_hidden_routes" once 0014-0017 are merged.
 down_revision = "0013_drop_legacy_weather"
 branch_labels = None
 depends_on = None
