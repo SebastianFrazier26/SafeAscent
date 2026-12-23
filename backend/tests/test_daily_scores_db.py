@@ -38,7 +38,7 @@ SELECT {BUCKET}, d, 30, -5, 5, 20, 30, 1991, 2020, 'test' FROM generate_series(1
 CONDITIONS = """
 INSERT INTO model.condition_models (version, status, activated_at, data_hash, n_cases, n_cases_likely, likely_weight,
   alpha, min_exposed_cases, definitions, validation, cm_cap_rock_family, cm_cap_mountain)
-VALUES ('cm-test', 'active', now(), 'h', 1500, 150, 0.75, 0.05, 100, '{}', '{}', 1.5, 1);
+VALUES ('cm-test', 'active', now(), 'h', 1500, 150, 1.0, 0.05, 100, '{}', '{}', 1.5, 1);
 INSERT INTO model.condition_factors (version, factor, family, beta, se, rr, ci_lo, ci_hi, p_value, p_holm,
   beta_exact_only, n_strata, n_exposed_cases, adopted, multiplier, reason) VALUES
   ('cm-test', 'wet_rock', 'rock_family', 0.405, 0.1, 1.5, 1.2, 1.9, 0.0001, 0.001, 0.4, 1400, 220, true, 1.5,
@@ -165,7 +165,7 @@ def test_lapse_uses_the_training_elevation_reference():
     seed = (_seed() + CLIMATOLOGY + """
 INSERT INTO model.condition_models (version, status, activated_at, data_hash, n_cases, n_cases_likely, likely_weight,
   alpha, min_exposed_cases, definitions, validation, cm_cap_rock_family, cm_cap_mountain)
-VALUES ('cm-m', 'active', now(), 'h', 1500, 150, 0.75, 0.05, 100, '{}', '{}', 1, 1.4);
+VALUES ('cm-m', 'active', now(), 'h', 1500, 150, 1.0, 0.05, 100, '{}', '{}', 1, 1.4);
 INSERT INTO model.condition_factors (version, factor, family, rr, ci_lo, ci_hi, n_strata, n_exposed_cases, adopted,
   multiplier, reason) VALUES ('cm-m', 'freeze_thaw', 'mountain', 1.4, 1.2, 1.7, 900, 150, true, 1.4, 'adopted');
 UPDATE canonical_routes SET type_group = 'alpine';

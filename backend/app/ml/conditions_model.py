@@ -46,7 +46,7 @@ class ConditionsConfig:
     """Every value here is an OWNER DECISION listed in the spec (§1.6); app.config carries the settings that
     set them, and the defaults below are the values the spec states. None of them sets a multiplier."""
 
-    likely_weight: float = 0.75
+    likely_weight: float = 1.0
     referent_scheme: ReferentScheme = "same_month"
     cross_year_years: int = 8
     # The Phase 3 spec's v2.3 gate ("at least 100 exposed cases per replaced rule"); power in spec §1.3.

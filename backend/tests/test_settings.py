@@ -159,7 +159,7 @@ def test_conditions_model_defaults_and_ordered_cut_points(monkeypatch):
     s = _settings(monkeypatch, DATABASE_URL=TEST_DB_URL)
     assert (s.CM_LIKELY_WEIGHT, s.CM_REFERENT_SCHEME, s.CM_MIN_EXPOSED_CASES, s.CM_HOLDOUT_SHARE, s.CM_MISS_RATE_MAX,
             s.FORECAST_CONFIDENCE_HIGH_MAX_LEAD, s.FORECAST_CONFIDENCE_MEDIUM_MAX_LEAD) == (
-        0.75, "same_month", 100, 0.2, 0.01, 1, 3)
+        1.0, "same_month", 100, 0.2, 0.01, 1, 3)
     with pytest.raises(ValidationError, match="must not exceed"):
         _settings(monkeypatch, DATABASE_URL=TEST_DB_URL, FORECAST_CONFIDENCE_HIGH_MAX_LEAD="4",
                   FORECAST_CONFIDENCE_MEDIUM_MAX_LEAD="3")
