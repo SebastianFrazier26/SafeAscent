@@ -26,10 +26,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Diagnostic and root cause, 2026-12-22: the training report now carries `tuning.conf_borrowed_coverage` (per-level held-out coverage on borrowed-evidence-only cells, under the selected cut-points or, when none pass, under the pick pooled coverage alone would make). The under-coverage is not a fixture artefact: it is the spatially held-out cells (states with no training incidents), covered 0.61 at phi 1 and 0.73 at phi 4 against 0.91 for cells with their own evidence, and a world re-drawn from the fitted model's own rates still fails (borrowed medium 0.77). The model's prior for an area with no local evidence is too narrow; the end-to-end promotion test stays a strict xfail until that model fix lands.
 - Unseen-area calibration fix, 2026-12-22: `Fitted.predict` scored a held-out cell as if observed with no incidents over its full exposure (its `mu0` entered the posterior), which pulled spatially held-out routes toward zero and narrowed their ranges (coverage 0.61, phi forced to 4.0). An unobserved cell's exposure no longer enters, so its posterior is its prior (`observed`, default the training mask). Synthetic training world: spatial held-out coverage 0.61 -> 0.876, phi 4.0 -> 1.0, borrowed-evidence and nested coverage inside 0.85-0.97, stability churn 0.082; the end-to-end promotion test passes again, and a new test shows a model with the old scoring is rejected on both confidence gates. Production scoring is unchanged (every cell is observed); its confidence cut-points and phi had been selected on the miscounted held-out folds, so the next training run re-selects them.
 
+### Frontend test environment: jsdom 27 - 2026-12-23
+
+- `jsdom` `^26.1.0` -> `^27.4.0` (vitest test environment only), which takes `parse5` 8.1.1 (GHSA-wp8c-jm64-5g84, high). 27.0.0 still pins `parse5` ^7.3.0, so 27 is the smallest major with the fix. Node floor is now `^20.19.0 || ^22.12.0 || >=24.0.0`; CI runs Node 22. `npm audit` 2 -> 0. All 319 frontend tests (25 files) pass unchanged.
+
 ### Frontend dev-dependency advisories - 2026-12-23
 
 - `typescript-eslint` pin 8.70.1 -> 8.77.0 (its `@typescript-eslint/typescript-estree` now takes `minimatch` 11.0.22; GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4). Lockfile only: `cross-spawn` 7.0.6 -> 7.1.2 (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f), `ws` 8.21.3 -> 8.23.4 (GHSA-37g9-w4hg-h9qr), `semver` 6.3.1 -> 6.3.2 and 7.7.3/7.8.5 -> 7.8.6 (GHSA-rfgr-cjwv-66j6). `npm audit` 12 -> 2.
-- Left: `parse5` 7.3.0 under `jsdom` 26 (GHSA-wp8c-jm64-5g84, high, test environment only). The fix is parse5 8.1.1, which needs `jsdom` 27.0.1 or later (a major bump); not taken here.
+- Left: `parse5` 7.3.0 under `jsdom` 26 (GHSA-wp8c-jm64-5g84, high, test environment only). The fix is parse5 8.1.1, which needs `jsdom` 27.0.1 or later (a major bump); not taken in this entry, taken by the jsdom 27 entry above.
 
 ### R3 rule r3-v9: reads the owner's state corrections - 2026-12-23
 
