@@ -45,6 +45,13 @@ only on main and can merge any time after #74 (once C3 allows). #76 merges after
 On GitHub, retarget each PR's base so its diff shows only its own work: #68 on #67, #73 on #68,
 #75 on #73, #74 on #75, #71 on main, #76 on #71.
 
+Because 0020 is forward-only and now sits before 0011, the tests that downgraded across it were
+changed on #73: `test_0003_downgrade_refuses_while_null_scores_exist` now upgrades only to 0015, and
+`test_0011_downgrade_refuses_while_rows_exist` steps back one revision (`-1`).
+
+#75 already held `d9aebb2` (#63's squash, the commit that broke main) before tonight. #74 now holds it
+too, through #75. When main's repair PR lands, merge main into both.
+
 None of the branches merged `origin/main` tonight. Main is broken (#63's squash reverted
 other PRs) and a repair PR is in progress.
 
