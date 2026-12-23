@@ -456,7 +456,7 @@ def test_r3o_dry_run_apply_rerun_and_r3_leaves_open_points_alone(tmp_path):
                 audit = await _rows(conn, "SELECT accident_id, old_value, new_value FROM internal.accident_revisions "
                                           "WHERE field = 'latlon' AND rule_version = 'r3o-v1' ORDER BY accident_id")
                 clean = await _rows(conn, "SELECT column_name::text FROM information_schema.columns "
-                                          "WHERE table_name = 'accidents_clean' ORDER BY ordinal_position DESC LIMIT 1")
+                                          "WHERE table_name = 'accidents_clean' AND column_name = 'coord_source'")
             assert got == [
                 (1, 40.2, -105.3, "crag", "open_route_catalog", "catalog"),
                 (2, 40.5, -105.5, "area", "open_gnis_summit", "gnis"),
