@@ -6,7 +6,7 @@ The Terms of Use, Privacy Policy and data licence pages (`feat/legal-pages`) car
 
 1. Replace `[EFFECTIVE DATE: the merge day]` with the merge date (YYYY-MM-DD) in all 5 places:
    - `docs/legal/TERMS.md` lines 3 and 142
-   - `docs/legal/PRIVACY.md` lines 3 and 100
+   - `docs/legal/PRIVACY.md` lines 3 and 101
    - `DATA_LICENSE.md` line 3
 
    Then re-copy the three files into the frontend (the byte-equality test in `frontend/src/legal/legal.test.ts` fails until you do):
@@ -24,7 +24,3 @@ The Terms of Use, Privacy Policy and data licence pages (`feat/legal-pages`) car
 ## After deploy
 
 7. On the live site, open browser developer tools and check that no cookie is set by the site, its host or Mapbox (Privacy Policy section 3 says so). If one is, the policy needs changing before anything else.
-
-## Pending owner decision
-
-- Privacy Policy section 6, "Processing" (`docs/legal/PRIVACY.md` line 72), describes automated tools and Google geocoding. Whether it must also say that report text was sent to an AI service for labelling in the past is pending an owner decision. If the owner rules that it must, the wording change goes through the legal drafts (`docs/legal/`), then steps 1 and 6 again.
