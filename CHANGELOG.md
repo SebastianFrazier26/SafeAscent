@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Frontend dev-dependency advisories - 2026-12-23
+
+- `typescript-eslint` pin 8.70.1 -> 8.77.0 (its `@typescript-eslint/typescript-estree` now takes `minimatch` 11.0.22; GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4). Lockfile only: `cross-spawn` 7.0.6 -> 7.1.2 (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f), `ws` 8.21.3 -> 8.23.4 (GHSA-37g9-w4hg-h9qr), `semver` 6.3.1 -> 6.3.2 and 7.7.3/7.8.5 -> 7.8.6 (GHSA-rfgr-cjwv-66j6). `npm audit` 12 -> 2.
+- Left: `parse5` 7.3.0 under `jsdom` 26 (GHSA-wp8c-jm64-5g84, high, test environment only). The fix is parse5 8.1.1, which needs `jsdom` 27.0.1 or later (a major bump); not taken here.
+
 ### Repair step r11-fallback: the 4 Yosemite NPS rows - 2026-12-22
 
 - New repair step `r11-fallback` (rule `r11-fallback-v1`, dry run by default, audited in `internal.accident_revisions`): re-decides every `facts_csv` row with the facts loader's fallback-point rule from #77, so a trusted label at an R3 fallback point becomes `region_fallback`. On production it changes exactly 5101, 5102, 5108 and 5109 (`park_centroid` -> `region_fallback`); rehearsed on a branch from production, acceptance 29 passed after. Production run: `docs/runbooks/2026-12-22-yosemite-fallback-relabel.md` (not run).
