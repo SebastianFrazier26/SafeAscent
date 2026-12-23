@@ -34,10 +34,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `0016_search_trgm_indexes` adds GIN `gin_trgm_ops` indexes on `mp_routes.name` and `mp_locations.name`, so the search box's `ILIKE '%term%'` stops scanning every row. On 165,000 synthetic routes (emulated local PostGIS) an 8-row search went from 1,129 ms (seq scan) to 30 ms (bitmap index scan). Terms under three characters have no trigram and still scan.
 - Applied in the owner session, not by CI or an agent: first `backend/db/owner/extensions_search.sql` as the database owner (`CREATE EXTENSION IF NOT EXISTS pg_trgm`; `migrator` cannot create extensions, same as `ltree` before 0008), then `alembic upgrade` as `migrator`, rehearsed on a Neon branch first. The migration refuses with that instruction if the extension is missing. No new relations, so no grants change. Re-chained 2026-12-23 to run straight after `0015_story_death_tags`, before the weather window: 0015 → 0016 → 0017 (#68) → 0020 (#73) → 0021 (#75) → 0019 (#74) → 0011 → 0012 → 0013 → 0018 (#71); revision ids unchanged. `verify_roles_phase2.sql` ranks 0016 as 10.4. Renumbered from 0015 on 2026-12-22. Merge after #54 and #70.
 
+### Frontend test environment: jsdom 27 - 2026-12-23
+
+- `jsdom` `^26.1.0` -> `^27.4.0` (vitest test environment only), which takes `parse5` 8.1.1 (GHSA-wp8c-jm64-5g84, high). 27.0.0 still pins `parse5` ^7.3.0, so 27 is the smallest major with the fix. Node floor is now `^20.19.0 || ^22.12.0 || >=24.0.0`; CI runs Node 22. `npm audit` 2 -> 0. All 319 frontend tests (25 files) pass unchanged.
+
 ### Frontend dev-dependency advisories - 2026-12-23
 
 - `typescript-eslint` pin 8.70.1 -> 8.77.0 (its `@typescript-eslint/typescript-estree` now takes `minimatch` 11.0.22; GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4). Lockfile only: `cross-spawn` 7.0.6 -> 7.1.2 (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f), `ws` 8.21.3 -> 8.23.4 (GHSA-37g9-w4hg-h9qr), `semver` 6.3.1 -> 6.3.2 and 7.7.3/7.8.5 -> 7.8.6 (GHSA-rfgr-cjwv-66j6). `npm audit` 12 -> 2.
-- Left: `parse5` 7.3.0 under `jsdom` 26 (GHSA-wp8c-jm64-5g84, high, test environment only). The fix is parse5 8.1.1, which needs `jsdom` 27.0.1 or later (a major bump); not taken here.
+- Left: `parse5` 7.3.0 under `jsdom` 26 (GHSA-wp8c-jm64-5g84, high, test environment only). The fix is parse5 8.1.1, which needs `jsdom` 27.0.1 or later (a major bump); not taken in this entry, taken by the jsdom 27 entry above.
 
 ### R3 rule r3-v9: reads the owner's state corrections - 2026-12-23
 
