@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### R3 rule r3-v9: reads the owner's state corrections - 2026-12-23
+
+- `r3` (rule `r3-v9`) now reads each accident's latest `d3-state-fix` correction over its snapshot state, stated or blank; r3-v8 read only `d3-state-v1` backfills over blank states, so the r3-v8 production run (after the four 2026-12-22 corrections) still decided 2726, 4723, 3569 and 3618 from their wrong recorded states. Nothing else changes: no threshold, weight or distance moves. Rehearsed on a Neon branch of production: the rule differs from r3-v8 on 3618 only (its corrected state, Tennessee, contradicts its point's state, so it becomes `unknown`/`fallback_state_contradiction` and its coordinates are cleared, audited); the other three decide the same either way. A dry run lists `would_change_ids` `[3618]`; a rerun after the apply writes nothing.
+
 ### Repair step r11-fallback: the 4 Yosemite NPS rows - 2026-12-22
 
 - New repair step `r11-fallback` (rule `r11-fallback-v1`, dry run by default, audited in `internal.accident_revisions`): re-decides every `facts_csv` row with the facts loader's fallback-point rule from #77, so a trusted label at an R3 fallback point becomes `region_fallback`. On production it changes exactly 5101, 5102, 5108 and 5109 (`park_centroid` -> `region_fallback`); rehearsed on a branch from production, acceptance 29 passed after. Production run: `docs/runbooks/2026-12-22-yosemite-fallback-relabel.md` (not run).

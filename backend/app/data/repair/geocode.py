@@ -37,7 +37,9 @@ from app.pipelines.validate import ValidationReport, in_us
 # backfilled foreign place gets its country and leaves accidents_clean (owner: "record canadian
 # accidents but leave out for now"). A new version, because every field's revision is keyed by it.
 # Still r3-v8 after the 2026-12-22 "no links for left-out rows" change: r3-v8 had run on practice branches only.
-R3_VERSION = "r3-v8"
+# r3-v9 (2026-12-23): an owner-ruled d3-state-fix correction replaces the snapshot state, stated or blank. r3-v8 ran
+# on prod after the four 2026-12-22 corrections but read their wrong snapshot states.
+R3_VERSION = "r3-v9"
 # Owner decisions. Every r3-review-* revision freezes the row against later R3 runs.
 R3_REVIEW_VERSION = "r3-review-v1"
 R3_PICK_VERSION = "r3-review-pick-v1"
@@ -720,9 +722,24 @@ async def _mp_index(conn: AsyncConnection) -> MpAreaIndex:
 
 
 D3_STATE_SQL = (
-    "SELECT DISTINCT ON (accident_id) accident_id, new_value FROM internal.accident_revisions "
+    "SELECT DISTINCT ON (accident_id) accident_id, new_value, rule_version FROM internal.accident_revisions "
     "WHERE field = 'state' AND rule_version LIKE 'd3-state-%' ORDER BY accident_id, id DESC"
 )
+D3_STATE_FIX_PREFIX = "d3-state-fix-"
+
+
+def with_reviewed_states(rows: Mapping[int, GeoRow], revisions: Iterable[Sequence[object]]) -> dict[int, GeoRow]:
+    """Each accident's latest D3 state revision over its snapshot state. A d3-state-v1 backfill only fills a
+    blank (it never replaced a state); a d3-state-fix correction is the owner replacing a wrong one, so it wins
+    over a stated snapshot too."""
+    out = dict(rows)
+    for accident_id, state, version in revisions:
+        row = out.get(int(str(accident_id)))
+        if row is None or not state:
+            continue
+        if str(version).startswith(D3_STATE_FIX_PREFIX) or not (row.state or "").strip():
+            out[row.accident_id] = replace(row, state=str(state))
+    return out
 
 
 async def raw_geo_rows(conn: AsyncConnection) -> dict[int, GeoRow]:
@@ -733,11 +750,7 @@ async def raw_geo_rows(conn: AsyncConnection) -> dict[int, GeoRow]:
         )
     )
     rows = {int(r.accident_id): _geo_row(dict(r._mapping)) for r in result}
-    backfilled = await conn.execute(text(D3_STATE_SQL))
-    for accident_id, state in backfilled.all():
-        row = rows.get(int(accident_id))
-        if row is not None and not (row.state or "").strip() and state:
-            rows[int(accident_id)] = replace(row, state=str(state))
+    rows = with_reviewed_states(rows, (await conn.execute(text(D3_STATE_SQL))).all())
     if not rows:
         raise SystemExit("internal.accidents_raw is empty: 0004 snapshots accidents before any repair")
     return rows
