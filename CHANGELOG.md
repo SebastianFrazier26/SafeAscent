@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Observability tests: path-proof personal-data marker - 2026-12-23
+
+- `test_a_captured_error_carries_no_personal_data` and `test_a_traced_request_carries_no_personal_data` planted the word `private` as personal data, then failed in any checkout under a path containing it (macOS `/private/tmp` worktrees): Sentry frame `abs_path` and `sys.argv`/`process.command_args` carry the checkout path. They now plant a unique token (`MARKER`) that can't occur in a path; the assertions are unchanged. Test-only, `app/observability.py` untouched.
+
 ### Frontend test environment: jsdom 27 - 2026-12-23
 
 - `jsdom` `^26.1.0` -> `^27.4.0` (vitest test environment only), which takes `parse5` 8.1.1 (GHSA-wp8c-jm64-5g84, high). 27.0.0 still pins `parse5` ^7.3.0, so 27 is the smallest major with the fix. Node floor is now `^20.19.0 || ^22.12.0 || >=24.0.0`; CI runs Node 22. `npm audit` 2 -> 0. All 319 frontend tests (25 files) pass unchanged.
