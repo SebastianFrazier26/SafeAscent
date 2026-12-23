@@ -236,7 +236,7 @@ def stability(raw: RawData, params: ModelParams, thresholds: Thresholds, *, cuto
     route-weighted share changing 25/50/75 band. A subsample whose fit fails or leaves no comparable
     cells counts as unstable (Spearman -1, churn 1) in n_failed, never dropped."""
     fit, cells, _ = fit_full(raw, params, cutoff=cutoff)
-    base = fit.summarize(cells, fit.y_train, thresholds)
+    base = fit.summarize(cells, fit.y_train, thresholds, fit.evidence_train)
     groups = list(STATE_GROUPS)
     cell_state = np.asarray(cells.states)[cells.state_idx[cells.area_idx]]
     rng = np.random.default_rng(seed)
@@ -256,7 +256,7 @@ def stability(raw: RawData, params: ModelParams, thresholds: Thresholds, *, cuto
             rhos.append(-1.0)
             churn.append(1.0)
             continue
-        s = f.summarize(c, f.y_train, thresholds)
+        s = f.summarize(c, f.y_train, thresholds, f.evidence_train)
         ok = drawn & ~base.insufficient & ~s.insufficient
         pb, ps = _rerank(base.rr_mean, cells, ok), _rerank(s.rr_mean, cells, ok)
         rho = spearman(pb[ok], ps[ok])

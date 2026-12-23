@@ -25,7 +25,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.ml.cells import G_INDEX, TYPE_GROUPS, region_key
-from app.ml.incidents import AreaInfo, IncidentRow, Placement, severity_weight, window_fraction
+from app.ml.incidents import LIKELY_DATE_FLAG, AreaInfo, IncidentRow, Placement, severity_weight, window_fraction
 
 STATIC_FEATURES = ("elevation_m", "lat", "tmax_mean", "tmin_mean", "precip_mm", "snowfall_cm", "freeze_thaw_days")
 MAX_SNAPSHOT_AGE_DAYS = 35
@@ -73,14 +73,20 @@ class DatePolicy:
     lookup day (1.0 counts it in full, 0.0 drops it). mid_month_daily is for daily-weather
     estimation only: an 'assumed_mid_month' row is a month row, so month-level counting always
     has it, and accidents_clean_daily (what localday registers and accident_conditions joins)
-    never does; turning this on needs those series registered first."""
+    never does; turning this on needs those series registered first.
+    likely_evidence_weight (owner 2026-12-23) is the share of a likely day's counted mass that
+    counts as evidence behind the confidence word (n_eff_geo, n_eff_feature and the y_own arm of
+    the "high" gate); risk numbers and intervals always use the full likely_weight mass."""
 
     likely_weight: float = 1.0
     mid_month_daily: bool = False
+    likely_evidence_weight: float = 0.8
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.likely_weight <= 1.0:
             raise ValueError("likely_weight must lie in [0, 1]")
+        if not 0.0 <= self.likely_evidence_weight <= 1.0:
+            raise ValueError("likely_evidence_weight must lie in [0, 1]")
 
 
 DEFAULT_DATE_POLICY = DatePolicy()
@@ -196,6 +202,12 @@ class Counts:
     # the snapshot does not hold. placed holds only mass that landed in y or state_mass.
     dropped: Mapping[str, float]
     placed: Mapping[str, float]
+    # y with each likely day at DatePolicy.likely_evidence_weight of its mass; None means equal to y.
+    y_evidence: NDArray[np.float64] | None = None
+
+    @property
+    def evidence(self) -> NDArray[np.float64]:
+        return self.y if self.y_evidence is None else self.y_evidence
 
 
 def _num(v: Any) -> float | None:
@@ -344,13 +356,15 @@ def seasonal_profile(placements: Sequence[Placement], *, start: date, end: date,
 
 def count_incidents(placements: Sequence[Placement], cells: CellData, *, start: date, end: date,
                     exclude_flags: frozenset[str] = frozenset(),
-                    profile: NDArray[np.float64] | None = None) -> Counts:
+                    profile: NDArray[np.float64] | None = None,
+                    policy: DatePolicy = DEFAULT_DATE_POLICY) -> Counts:
     prof = (seasonal_profile(placements, start=start, end=end, exclude_flags=exclude_flags)
             if profile is None else profile)
     # pre-flight F23: the January-only state split relies on every (area, g) carrying all 12 months
     if len(cells.index) != 12 * len({(a, g) for a, g, _ in cells.index}):
         raise ValueError("partial exposure snapshot: some (area, type group) lacks one of the 12 months")
     y = np.zeros(cells.n)
+    y_ev = np.zeros(cells.n)
     state_mass = np.zeros((len(cells.states), len(TYPE_GROUPS)))
     dropped: defaultdict[str, float] = defaultdict(float)
     placed: defaultdict[str, float] = defaultdict(float)
@@ -373,6 +387,7 @@ def count_incidents(placements: Sequence[Placement], cells: CellData, *, start: 
             continue
         if p.area_id is None:
             raise ValueError(f"cell placement {p.accident_id} carries no area")
+        ev = policy.likely_evidence_weight if LIKELY_DATE_FLAG in p.flags else 1.0
         for g, share in p.group_weights:
             gi = G_INDEX[g]
             months = [(p.month, w)] if p.month is not None else _month_mass(p, prof[gi], start, end)
@@ -380,11 +395,12 @@ def count_incidents(placements: Sequence[Placement], cells: CellData, *, start: 
                 key = (p.area_id, gi, m)
                 if key in cells.index:
                     y[cells.index[key]] += share * mw
+                    y_ev[cells.index[key]] += share * mw * ev
                     placed["cell"] += share * mw
                 else:
                     dropped["cell_without_exposure"] += share * mw
     return Counts(y=y, state_mass=state_mass, years=(end - start).days / 365.25, dropped=dict(dropped),
-                  placed=dict(placed))
+                  placed=dict(placed), y_evidence=y_ev)
 
 
 def _month_mass(p: Placement, prof: NDArray[np.float64], start: date, end: date) -> list[tuple[int, float]]:

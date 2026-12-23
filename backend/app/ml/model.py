@@ -59,6 +59,9 @@ MODEL_CARD_NOTES = (
     "posterior mean the evidence term is measured against (about 0 when the EB is centred).",
     "Rolling-origin folds are point-in-time for ticks only (F22): season_share and route_density use "
     "today's climate window and catalog, so backtests are not fully point-in-time.",
+    "Likely-dated accidents (owner 2026-12-23) count in full in the fit, rates and intervals, but at "
+    "DatePolicy.likely_evidence_weight (0.8) in n_eff_geo, n_eff_feature and the own-incident arm of the "
+    "'high' gate; diagnostics.training_evidence_share is training evidence mass over training counts.",
 )
 
 
@@ -144,6 +147,12 @@ class Fitted:
     states: tuple[str, ...]
     regions: tuple[str, ...]
     diagnostics: Mapping[str, Any] = field(default_factory=dict)
+    # y_train with likely days at their evidence weight (Counts.evidence); None means y_train.
+    y_train_evidence: F64 | None = None
+
+    @property
+    def evidence_train(self) -> F64:
+        return self.y_train if self.y_train_evidence is None else self.y_train_evidence
 
     def _check_cells(self, cells: CellData) -> None:
         # EB levels are keyed by area/region/state index, so only the same area table can be scored.
@@ -159,11 +168,14 @@ class Fitted:
     def _z(self, cells: CellData) -> F64:
         return self.std.apply(area_feature_matrix(cells))
 
-    def predict(self, cells: CellData, y_own: F64) -> tuple[F64, CellPost, F64, BoolArr]:
+    def predict(self, cells: CellData, y_own: F64,
+                y_own_evidence: F64 | None = None) -> tuple[F64, CellPost, F64, BoolArr]:
+        """y_own_evidence: y_own with likely days at their evidence weight (None: y_own itself)."""
         self._check_cells(cells)
         design = self.design_for(cells)
         mu0 = np.exp(np.clip(linear_predictor(design.X, self.glm.coef), -ETA_CLIP, ETA_CLIP))
-        cp = self.eb.cell_posterior(eb_cells(cells), np.asarray(y_own, dtype=np.float64), mu0, self.arch_of_area)
+        ev = None if y_own_evidence is None else np.asarray(y_own_evidence, dtype=np.float64)
+        cp = self.eb.cell_posterior(eb_cells(cells), np.asarray(y_own, dtype=np.float64), mu0, self.arch_of_area, ev)
         Z = self._z(cells)
         w = np.array(self.params.arch_weights, dtype=np.float64)
         dist = np.full(cells.n, np.inf)
@@ -180,20 +192,22 @@ class Fitted:
         out: NDArray[np.bool_] = self.state_evidence[cells.state_idx[cells.area_idx], cells.g.astype(np.int64)]
         return out
 
-    def summarize(self, cells: CellData, y_own: F64, thresholds: Thresholds) -> CellSummary:
-        _, cp, dist, geo = self.predict(cells, y_own)
+    def summarize(self, cells: CellData, y_own: F64, thresholds: Thresholds,
+                  y_own_evidence: F64 | None = None) -> CellSummary:
+        _, cp, dist, geo = self.predict(cells, y_own, y_own_evidence)
         return summarize(cells, self.design_for(cells), self.glm.coef, cp, thresholds=thresholds,
                          evidence_dist=dist, years=self.years, geo_evidence=geo)
 
     def to_bundle(self, version: str, thresholds: Thresholds, cells: CellData,
-                  y_own: F64 | None = None) -> ModelBundle:
+                  y_own: F64 | None = None, y_own_evidence: F64 | None = None) -> ModelBundle:
         """Arrays plus a JSON manifest, no per-cell posteriors (those live in model.route_scores). Refuses
         to export unless explain() on a sample of cells reproduces each cell's log posterior mean as its
         evidence term (BundleParityError), so a bundle inconsistency cannot hide in the residual."""
         y = self.y_train if y_own is None else np.asarray(y_own, dtype=np.float64)
         if y.shape != (cells.n,):
             raise ValueError("y_own must have one value per cell (default: the training y, same cell order)")
-        _, cp, dist, geo = self.predict(cells, y)
+        ev = self.evidence_train if y_own is None and y_own_evidence is None else y_own_evidence
+        _, cp, dist, geo = self.predict(cells, y, ev)
         design = self.design_for(cells)
         coef = self.glm.coef
         s = summarize(cells, design, coef, cp, thresholds=thresholds, evidence_dist=dist, years=self.years,
@@ -353,8 +367,12 @@ def fit_model(cells: CellData, counts: Counts, params: ModelParams, *,
     arch_of_area = _assign(Z, centers, w)
 
     y_tr = np.where(m, y, 0.0)
+    ev_in = np.asarray(counts.evidence, dtype=np.float64)
+    if ev_in.shape != (n,):
+        raise ValueError("counts.y_evidence must have one value per cell")
     ecc = eb_cells(cc)
-    eb = fit_eb(ecc, y_tr, np.where(m, mu0, 0.0), arch_of_area, blend=params.blend)
+    eb = fit_eb(ecc, y_tr, np.where(m, mu0, 0.0), arch_of_area, blend=params.blend,
+                y_evidence=np.where(m, ev_in[canon], 0.0))
 
     ev_points: list[F64] = []
     for gi in range(len(TYPE_GROUPS)):
@@ -377,6 +395,8 @@ def fit_model(cells: CellData, counts: Counts, params: ModelParams, *,
         "glm_iterations": int(glm.iterations),
         "glm_fixed_zero": [design.names[j] for j in glm.fixed_zero],
         "n_train_cells": int(m.sum()), "n_train_areas": int(train_areas.size),
+        "training_evidence_share": (float(np.where(mask, ev_in, 0.0).sum() / y_train.sum())
+                                    if y_train.sum() > 0 else None),
         "areas_per_region": _quantiles(np.bincount(region_of_train)[np.unique(region_of_train)]),
         "kappa": {k: float(getattr(eb, f"kappa_{k}")) for k in ("state", "region", "area", "arch", "cell")},
         "arch_sizes": [int(v) for v in np.bincount(labels[labels >= 0], minlength=centers.shape[0])],
@@ -396,4 +416,4 @@ def fit_model(cells: CellData, counts: Counts, params: ModelParams, *,
                   area_ids=np.asarray(cells.area_id, dtype=np.int64), y_train=y_train, train_mask=mask.copy(),
                   state_evidence=state_evidence, state_idx=cells.state_idx.copy(),
                   region_idx=cells.region_idx.copy(), states=cells.states, regions=cells.regions,
-                  diagnostics=diagnostics)
+                  diagnostics=diagnostics, y_train_evidence=np.where(mask, ev_in, 0.0))

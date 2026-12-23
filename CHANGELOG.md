@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Likely dates count 0.8 toward the confidence word's evidence - 2026-12-23
+
+- Owner ruling 2026-12-23: a likely-dated accident still counts 1.0 in the risk numbers, but 0.8 toward the evidence behind the confidence word. New `DatePolicy.likely_evidence_weight` (default 0.8); `count_incidents` returns `Counts.y_evidence` alongside `y`; `fit_eb` sums it per level into the chain that `n_eff_geo`/`n_eff_feature` read, and `CellPost.y_own_evidence` feeds the own-incident arm of the "high" gate. The GLM, EB posteriors, RR, intervals, percentiles and per-10K numbers are unchanged; only the evidence counts (stored and shown as `evidence {geo, similar}`) and the evidence cap on "high" move. The width ratio that sets the level stays the risk interval's. Model card note and `diagnostics.training_evidence_share` added. Spec §3.3 (2026-09-28 amendment) updated.
+
 ### R2l/R2m: accident days from the reviewed date lookups, then the mid-month stand-in - 2026-12-22
 
 - Owner rulings 2026-12-22: lookup days are applied, `likely` ones counted and tagged; after the lookups a month-only AAC record keeps its stored 15th, tagged. New repair steps `r2l --review-file <lookups> [--apply]` (rule `r2-lookup-v1`), `r2l-export` (owner review list) and `r2m [--apply]` (rule `r2-midmonth-v1`, refuses until an `r2l` apply is logged), in `app/data/repair/date_lookups.py`. A found day is written only when it agrees with the stored month and year (a year row: R1's range, else its year; an unknown row: R1's range); `year_check`/`shared_event`/`candidate_in_note` rows, contradictions and owner-decided rows go to the export. The lookup URL is never stored. `r2r1` and `r1v2` reruns skip rows R2l dated.

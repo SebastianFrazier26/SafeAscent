@@ -338,7 +338,8 @@ def permute_problem(cells: CellData, counts: Any, perm: NDArray[np.int64]) -> tu
     perm = np.asarray(perm, dtype=np.int64)
     if np.sort(perm).tolist() != list(range(cells.n)):
         raise ValueError("perm must be a permutation of the cells")
-    return cells.take(perm), dataclasses.replace(counts, y=counts.y[perm])
+    ev = None if counts.y_evidence is None else counts.y_evidence[perm]
+    return cells.take(perm), dataclasses.replace(counts, y=counts.y[perm], y_evidence=ev)
 
 
 # Two states per state group (Colorado's group holds only CO), so every spatial fold holds out real areas.

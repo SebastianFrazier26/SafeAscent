@@ -192,7 +192,8 @@ def prepare(raw: RawData, fold: Fold, *, exclude_flags: frozenset[str] = frozens
 class FoldResult:
     """Test cells of one fold. percentile is the shown within-type-group percentile (NaN when
     insufficient), which the G7 band tables need. n_eff_geo, n_eff_feature (NaN when insufficient) and
-    y_own carry the evidence gate on "high", so tuning can re-level cells as summarize would."""
+    y_own (evidence mass: likely days at their evidence weight) carry the evidence gate on "high", so
+    tuning can re-level cells as summarize would."""
 
     fold: Fold
     shape: F64
@@ -228,7 +229,7 @@ def run_fold(fd: FoldData, params: ModelParams, thresholds: Thresholds, *,
         stage1_cache[key] = fit
     cells = fd.cells
     y_own = fit.y_train
-    mu0, cp, dist, geo = fit.predict(cells, y_own)
+    mu0, cp, dist, geo = fit.predict(cells, y_own, fit.evidence_train)
     s = summarize(cells, fit.design_for(cells), fit.glm.coef, cp, thresholds=thresholds, evidence_dist=dist,
                   years=fit.years, geo_evidence=geo)
     area_train = np.bincount(cells.area_idx, weights=y_own, minlength=cells.area_id.size)
@@ -241,7 +242,7 @@ def run_fold(fd: FoldData, params: ModelParams, thresholds: Thresholds, *,
         mu_point=np.asarray(shape / rate * scale, dtype=np.float64), conf=s.conf_level[t], insufficient=s.insufficient[t],
         zero_history=zero_history[t], group=cells.g[t].astype(np.int64), routes=cells.n_routes[t],
         evidence_dist=dist[t], geo_evidence=geo[t], percentile=s.percentile[t],
-        n_eff_geo=s.n_eff_geo[t], n_eff_feature=s.n_eff_feature[t], y_own=np.asarray(y_own[t], dtype=np.float64),
+        n_eff_geo=s.n_eff_geo[t], n_eff_feature=s.n_eff_feature[t], y_own=np.asarray(cp.evidence_own[t], dtype=np.float64),
     )
 
 
