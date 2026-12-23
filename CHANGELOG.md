@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Migration 0016: trigram indexes for the typeahead search - 2026-12-21
+
+- `0016_search_trgm_indexes` adds GIN `gin_trgm_ops` indexes on `mp_routes.name` and `mp_locations.name`, so the search box's `ILIKE '%term%'` stops scanning every row. On 165,000 synthetic routes (emulated local PostGIS) an 8-row search went from 1,129 ms (seq scan) to 30 ms (bitmap index scan). Terms under three characters have no trigram and still scan.
+- Applied in the owner session, not by CI or an agent: first `backend/db/owner/extensions_search.sql` as the database owner (`CREATE EXTENSION IF NOT EXISTS pg_trgm`; `migrator` cannot create extensions, same as `ltree` before 0008), then `alembic upgrade` as `migrator`, rehearsed on a Neon branch first. The migration refuses with that instruction if the extension is missing. No new relations, so no grants change. Re-chained 2026-12-23 to run straight after `0015_story_death_tags`, before the weather window: 0015 → 0016 → 0017 (#68) → 0020 (#73) → 0021 (#75) → 0019 (#74) → 0011 → 0012 → 0013 → 0018 (#71); revision ids unchanged. `verify_roles_phase2.sql` ranks 0016 as 10.4. Renumbered from 0015 on 2026-12-22. Merge after #54 and #70.
+
 ### Frontend test environment: jsdom 27 - 2026-12-23
 
 - `jsdom` `^26.1.0` -> `^27.4.0` (vitest test environment only), which takes `parse5` 8.1.1 (GHSA-wp8c-jm64-5g84, high). 27.0.0 still pins `parse5` ^7.3.0, so 27 is the smallest major with the fix. Node floor is now `^20.19.0 || ^22.12.0 || >=24.0.0`; CI runs Node 22. `npm audit` 2 -> 0. All 319 frontend tests (25 files) pass unchanged.
