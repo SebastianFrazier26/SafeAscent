@@ -2,8 +2,8 @@
 export const NOTICE_VERSION = '2026-12-22';
 export const NOTICE_STORAGE_KEY = 'safeascent.notice.accepted';
 
-// Draft wording (2026-12-22), flagged for the owner's review. /terms and /privacy are
-// placeholders until the legal pages land.
+// Owner-approved wording (2026-12-23); change it only with a new owner approval and a
+// NOTICE_VERSION bump. /terms and /privacy are placeholders until the legal pages land.
 export const NOTICE_PARAGRAPHS = [
   'SafeAscent’s risk scores are statistical estimates that compare a climbing route with similar routes. They are not safety advice and do not tell you whether a route is safe to climb.',
   'Climbing is dangerous. The scores know nothing about current conditions on the route, your party or your experience. Check the route page, current conditions and local sources, and use your own judgement.',

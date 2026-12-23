@@ -25,6 +25,21 @@ describe('FirstVisitNotice', () => {
     expect(screen.getByRole('button', { name: 'I understand' })).toHaveFocus();
   });
 
+  it('shows the owner-approved wording (2026-12-23) word for word', () => {
+    render(<FirstVisitNotice />);
+    expect(dialog()).toHaveTextContent(
+      'Before you use SafeAscent' +
+        'SafeAscent’s risk scores are statistical estimates that compare a climbing route with similar routes. ' +
+        'They are not safety advice and do not tell you whether a route is safe to climb.' +
+        'Climbing is dangerous. The scores know nothing about current conditions on the route, your party or your experience. ' +
+        'Check the route page, current conditions and local sources, and use your own judgement.' +
+        'By continuing you agree to the Terms of Use and Privacy Policy.' +
+        'How scores work' +
+        'I understand',
+      { normalizeWhitespace: true },
+    );
+  });
+
   it('does not close on Escape', async () => {
     render(<FirstVisitNotice />);
     await userEvent.keyboard('{Escape}');

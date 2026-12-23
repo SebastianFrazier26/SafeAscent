@@ -6,9 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Frontend: one-time "I understand" notice - 2026-12-22
+### Frontend: one-time "I understand" notice - 2026-12-22, wording approved 2026-12-23
 
-- Owner ruling 2026-12-22 (reverses "no agree screen"): a first-visit dialog says the risk scores are statistical estimates comparing routes, not safety advice; climbing is dangerous; check current conditions and use your own judgement. Links to Terms of Use (`/terms`) and Privacy Policy (`/privacy`), both placeholders until the legal pages land, and to "How scores work". Draft wording, pending owner review.
+- Owner ruling 2026-12-22 (reverses "no agree screen"): a first-visit dialog says the risk scores are statistical estimates comparing routes, not safety advice; climbing is dangerous; check current conditions and use your own judgement. Links to Terms of Use (`/terms`) and Privacy Policy (`/privacy`), both placeholders until the legal pages land, and to "How scores work". Wording approved by the owner 2026-12-23; `FirstVisitNotice.test.tsx` pins it word for word.
 - One way out: "I understand". Escape and backdrop clicks do nothing; MUI's dialog traps focus. Full screen on phones, above the bottom sheet.
 - Acceptance is stored in localStorage under a version key (`utils/notice.ts`, `NOTICE_VERSION`; bump it to ask again after a terms change), falling back to sessionStorage, then to the page load, when storage is blocked. Read on first render, so returning visitors never see it flash.
 
