@@ -482,12 +482,20 @@ def test_phase2_roles_least_privilege(role_cleanup, fresh_db, tmp_path, monkeypa
     _view_write_refused(fresh_db, ingest, "DELETE FROM accidents_clean WHERE false",
                         role="ingest", view="accidents_clean", priv="DELETE")
 
-    # Plan 3 (0007): ingest writes conditions (DELETE only for the 3-year prune) and upserts the
-    # series registry and normals, which it never deletes; app and analyst only read.
+    # Plan 3 (0007): ingest writes conditions and upserts the series registry and normals, which it never
+    # deletes; app and analyst only read. At head (0021) the prune deletes only through 0021's functions: no
+    # table DELETE, and an ERA5 year not verified in the archive is refused.
     _as(ingest, "INSERT INTO cell_daily_conditions (grid_bucket, tz, date, record_kind, source) "
         "VALUES (1, 'UTC', '2020-01-01', 'era5', 'open_meteo_archive') "
         "ON CONFLICT (grid_bucket, tz, date) DO UPDATE SET tmax = EXCLUDED.tmax")
-    _as(ingest, "DELETE FROM cell_daily_conditions WHERE grid_bucket = 1")
+    _denied(ingest, "DELETE FROM cell_daily_conditions WHERE grid_bucket = 1")
+    _as(ingest, "SELECT internal.prune_stale_conditions('2000-01-01')")
+    refused = subprocess.run([_require_psql(), ingest, "-X", "-q", "-c",
+                              "SELECT internal.prune_archived_year(1, 'UTC', 2020)"], capture_output=True, text=True)
+    assert refused.returncode != 0 and "holds 1 of 366 ERA5 days" in refused.stderr, refused.stderr
+    for role in (app, analyst):
+        _denied(role, "SELECT internal.prune_stale_conditions('2000-01-01')")
+    _as(owner_url, "DELETE FROM cell_daily_conditions WHERE grid_bucket = 1")
     _as(ingest, "INSERT INTO grid_bucket_series (grid_bucket, tz) VALUES (1, 'UTC') "
         "ON CONFLICT (grid_bucket, tz) DO UPDATE SET first_era5_date = NULL")
     _as(ingest, "INSERT INTO cell_normals_status (grid_bucket, status) VALUES (1, 'pending') "
@@ -622,6 +630,14 @@ def test_phase2_roles_least_privilege(role_cleanup, fresh_db, tmp_path, monkeypa
     _as(analyst, "SELECT count(*) FROM internal.exposure_index")
     _denied(app, "SELECT count(*) FROM internal.exposure_index")
     _denied(analyst, "BEGIN READ WRITE; DELETE FROM internal.exposure_index WHERE false; COMMIT")
+
+    # Weather archive (0021): ingest inserts and updates, never deletes (owner ruling 2026-12-22); app holds nothing.
+    _as(ingest, "SELECT count(*) FROM internal.weather_archive; "
+        "UPDATE internal.weather_archive SET run_id = NULL WHERE false")
+    _denied(ingest, "DELETE FROM internal.weather_archive WHERE false")
+    _denied(ingest, "TRUNCATE internal.weather_archive")
+    _as(analyst, "SELECT count(*) FROM internal.weather_archive")
+    _denied(app, "SELECT count(*) FROM internal.weather_archive")
 
     _denied(app, "SELECT count(*) FROM internal.mp_tick_aggregates")
     _denied(app, "SELECT count(*) FROM internal.accidents_raw")
@@ -870,6 +886,19 @@ STAGED_MUTATIONS: dict[str, list[tuple[str, str, str | None]]] = {
          "ingest DELETE on public.supplemental_areas matches the expected set",
          "REVOKE DELETE ON public.supplemental_areas FROM ingest"),
     ],
+    # 0021 runs after 0020 and before 0011 (re-chain 2026-12-23): verify ranks it 10.7, so at 0021 an absent 0011
+    # is expected. Nothing bought is deleted; rerunning the grants revokes a stray DELETE.
+    "0021_weather_archive": [
+        ("GRANT DELETE ON internal.weather_archive TO ingest",
+         "ingest DELETE on internal.weather_archive matches the expected set", None),
+        # From 0021 the prune deletes conditions only through the verified-delete functions.
+        ("GRANT DELETE ON public.cell_daily_conditions TO ingest",
+         "ingest DELETE on public.cell_daily_conditions matches the expected set", None),
+        ("GRANT EXECUTE ON FUNCTION internal.prune_archived_year(integer, text, integer) TO app",
+         "prune function prune_archived_year(p_bucket integer, p_tz text, p_year integer) is SECURITY DEFINER, "
+         "owned by migrator, executable by ingest only",
+         "REVOKE EXECUTE ON FUNCTION internal.prune_archived_year(integer, text, integer) FROM app"),
+    ],
     "0011_exposure_index": [
         ("GRANT UPDATE ON internal.exposure_index TO ingest",
          "ingest UPDATE on internal.exposure_index matches the expected set", None),
@@ -997,4 +1026,4 @@ def test_grants_and_verify_share_one_block_list():
 
     grants, verify = blocks(GRANTS_PHASE2), blocks(VERIFY_PHASE2)
     assert grants == verify
-    assert sorted({rev for rev, _ in grants}) == [*(f"{n:04d}" for n in range(4, 12)), "0015"]
+    assert sorted({rev for rev, _ in grants}) == [*(f"{n:04d}" for n in range(4, 12)), "0015", "0021"]

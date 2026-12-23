@@ -11,11 +11,16 @@ is NULL. Temperatures and freeze-thaw count only days with both tmax and tmin. D
 row pools its calendar day +-7 days in every year; a year is usable for a variable when >= 90%
 of its in-period window days are observed, and a statistic needs >= 8 usable years, else NULL.
 
-OQ6: a bucket whose stored series already holds every day of a year as era5 rows (stopgap and
-forecast rows never count) derives that year from cell_daily_conditions; only the remaining years
-are bought, as one contiguous range per bucket, and the bought days are used for the normals
-only, never written as conditions rows. A normal built from stored rows alone is
-'derived_cell_daily_conditions'; one that needed any bought year is 'open_meteo_era5_seamless'.
+OQ6 and the weather archive (owner ruling 2026-12-22): every year a bucket's normals use is kept in
+internal.weather_archive (app.pipelines.weather_archive). A year the stored series holds whole as era5 rows
+(stopgap and forecast rows never count) is copied there from cell_daily_conditions for free; only the years
+neither holds are bought, one request per run of consecutive missing years, and written to the archive, never
+as conditions rows. The normals are then computed from the archive alone, so a January top-up buys at most the
+one year that entered the window. A normal whose years were all stored as conditions rows is
+'derived_cell_daily_conditions'; one that needed any archived-only (bought) year is 'open_meteo_era5_seamless'.
+
+The window length is YEARS, the one setting (owner-decided 2026-12-22: 10 years); min_years() follows it at 80%.
+Changing it moves period_start_year, which makes every bucket due again.
 """
 
 from __future__ import annotations
@@ -33,6 +38,7 @@ from numpy.typing import NDArray
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from app.pipelines import weather_archive
 from app.pipelines.cell_conditions import day_rows
 from app.pipelines.era5_fill import MAX_QUARANTINE_SHARE
 from app.pipelines.grid import bucket_center
@@ -57,7 +63,6 @@ SOURCE = "era5_normals"
 BOUGHT_SOURCE = "open_meteo_era5_seamless"
 DERIVED_SOURCE = "derived_cell_daily_conditions"
 YEARS = 10
-MIN_YEARS = 8
 MIN_DAY_SHARE = 0.9
 ERA5_LAG_DAYS = 5
 DOY_HALF_WINDOW = 7
@@ -74,6 +79,11 @@ class MonthNormal:
     snowfall_cm: float | None
     freeze_thaw_days: float | None
     n_years: int
+
+
+def min_years() -> int:
+    # Integer ceil of 80%: 8 of 10 years, as before the window length became a setting.
+    return -(-YEARS * 4 // 5)
 
 
 def window(today: date) -> tuple[int, int]:
@@ -114,7 +124,7 @@ def _scaled_total(values: list[float | None], days_in_month: int) -> float | Non
 
 
 def _normal(per_year: list[float]) -> float | None:
-    return statistics.fmean(per_year) if len(per_year) >= MIN_YEARS else None
+    return statistics.fmean(per_year) if len(per_year) >= min_years() else None
 
 
 def monthly_normals(response: LocationResponse) -> list[MonthNormal]:
@@ -215,7 +225,7 @@ def doy_climatology(response: LocationResponse) -> list[dict[str, float | int | 
             usable = (expected > 0) & (present >= MIN_DAY_SHARE * expected)
             if key == "tmax":
                 row["n_years"] = int(usable.sum())
-            if usable.sum() < MIN_YEARS:
+            if usable.sum() < min_years():
                 continue
             sample = values[observed & usable[safe_slot]]
             for kind in kinds:
@@ -224,24 +234,36 @@ def doy_climatology(response: LocationResponse) -> list[dict[str, float | int | 
     return rows
 
 
+
+
 @dataclass(frozen=True)
 class BucketPlan:
     grid_bucket: int
     tz: str
-    buy: tuple[int, int] | None
+    buy: tuple[tuple[int, int], ...]
+    stored_only: bool
 
 
 def plan_buckets(
-    due: Sequence[tuple[int, str]], complete_years: dict[int, set[int]], start_year: int, end_year: int
+    due: Sequence[tuple[int, str]], complete_years: dict[int, set[int]], archived: dict[int, set[int]],
+    start_year: int, end_year: int,
 ) -> list[BucketPlan]:
-    """One contiguous bought range per bucket, covering every year not fully stored. A stored
-    year inside that range is bought again: era5 spans are contiguous, so this is rare, and one
-    request per bucket keeps the batching simple."""
+    """Per bucket, the runs of consecutive years neither stored whole as era5 rows nor archived. Each run is
+    bought exactly; a year held either way is never bought again."""
     plans: list[BucketPlan] = []
     for b, tz in due:
-        missing = [y for y in range(start_year, end_year + 1) if y not in complete_years.get(b, set())]
-        plans.append(BucketPlan(b, tz, (missing[0], missing[-1]) if missing else None))
+        stored = complete_years.get(b, set())
+        held = stored | archived.get(b, set())
+        missing = [y for y in range(start_year, end_year + 1) if y not in held]
+        plans.append(BucketPlan(b, tz, weather_archive.year_ranges(missing),
+                                all(y in stored for y in range(start_year, end_year + 1))))
     return plans
+
+
+def purchase_units(plans: Sequence[BucketPlan]) -> int:
+    # cost_units is linear in locations, so batching does not change the total.
+    return sum(cost_units(1, len(DAILY_VARS), (date(y1, 12, 31) - date(y0, 1, 1)).days + 1)
+               for p in plans for y0, y1 in p.buy)
 
 
 async def stored_complete_years(
@@ -257,17 +279,12 @@ async def stored_complete_years(
         "s": date(start_year, 1, 1), "e": date(end_year, 12, 31)})).all()
     out: dict[int, set[int]] = defaultdict(set)
     for b, y, n in rows:
-        if n == (366 if calendar.isleap(y) else 365):
+        if n == weather_archive.days_in_year(int(y)):
             out[int(b)].add(int(y))
     return out
 
 
-_STORED_SQL = text(
-    "SELECT date, tmax, tmin, precip_mm, snowfall_cm, wind_max_ms, gust_max_ms FROM cell_daily_conditions "
-    "WHERE grid_bucket = :b AND tz = :tz AND record_kind = 'era5' AND date BETWEEN :s AND :e"
-)
-
-DayValues = tuple[float | None, float | None, float | None, float | None, float | None, float | None]
+DayValues = weather_archive.DayValues
 
 
 def _series(b: int, tz: str, start: date, end: date, by_day: dict[date, DayValues], elevation: float | None) -> LocationResponse:
@@ -294,8 +311,8 @@ CLIM_UPSERT = text(
 )
 # lightning_day_freq is deliberately absent from the upsert: plan 7 owns that column.
 
-# ref_elevation_m is Open-Meteo's DEM height at the bucket centre, the height its series is
-# downscaled to; a derived normal has no response to read it from, so it keeps the last one known.
+# ref_elevation_m is Open-Meteo's DEM height at the bucket centre, the height its series is downscaled to; it
+# comes from the newest bought archive year, and a bucket with none keeps the last one known.
 UPSERT = text(
     "INSERT INTO cell_climate_normals (grid_bucket, month, tmax_mean, tmin_mean, precip_mm, snowfall_cm, "
     "freeze_thaw_days, n_years, period_start_year, period_end_year, ref_elevation_m, source, normals_version, run_id) "
@@ -316,116 +333,120 @@ STATUS_UPSERT = text(
 
 
 async def normals_due(conn: AsyncConnection, *, today: date) -> list[tuple[int, str]]:
-    """Buckets that are pending, or whose normals or climatology predate this period or their
-    version (either version bump alone recomputes both). A bucket on a timezone line takes its
-    alphabetically first zone (owner rule 5): a stable choice that never flips between runs as
-    first_era5_date moves; month-scale values barely move with a one-hour day boundary."""
-    _, end_year = window(today)
+    """Buckets that are pending, or whose normals or climatology predate this period (either end: a new
+    YEARS moves the start) or their version (either version bump alone recomputes both). A bucket on a
+    timezone line takes its alphabetically first zone (owner rule 5): a stable choice that never flips
+    between runs as first_era5_date moves; month-scale values barely move with a one-hour day boundary."""
+    start_year, end_year = window(today)
     rows = (await conn.execute(text(
         "SELECT st.grid_bucket, min(s.tz) "
         "FROM cell_normals_status st JOIN grid_bucket_series s ON s.grid_bucket = st.grid_bucket "
         "WHERE st.status = 'pending' OR NOT EXISTS (SELECT 1 FROM cell_climate_normals n "
-        "WHERE n.grid_bucket = st.grid_bucket AND n.period_end_year = :pe AND n.normals_version = :v) "
-        "OR NOT EXISTS (SELECT 1 FROM cell_climatology c "
-        "WHERE c.grid_bucket = st.grid_bucket AND c.period_end_year = :pe AND c.climatology_version = :cv) "
+        "WHERE n.grid_bucket = st.grid_bucket AND n.period_start_year = :ps AND n.period_end_year = :pe "
+        "AND n.normals_version = :v) "
+        "OR NOT EXISTS (SELECT 1 FROM cell_climatology c WHERE c.grid_bucket = st.grid_bucket "
+        "AND c.period_start_year = :ps AND c.period_end_year = :pe AND c.climatology_version = :cv) "
         "GROUP BY st.grid_bucket ORDER BY st.grid_bucket"
-    ), {"pe": end_year, "v": NORMALS_VERSION, "cv": CLIMATOLOGY_VERSION})).all()
+    ), {"ps": start_year, "pe": end_year, "v": NORMALS_VERSION, "cv": CLIMATOLOGY_VERSION})).all()
     return [(int(b), str(tz)) for b, tz in rows]
 
 
-async def _write_batch(
+async def _archive_batch(
     engine: AsyncEngine,
-    plans: Sequence[BucketPlan],
+    group: Sequence[BucketPlan],
     *,
-    run_id: uuid.UUID | None,
-    fetched: PaidFetch | None,
-    buy: tuple[date, date] | None,
-    period: tuple[int, int],
+    run_id: uuid.UUID,
+    fetched: PaidFetch,
+    years: tuple[int, int],
     today: date,
-    units: float,
 ) -> RunStatus:
-    """Validate, compute and write one batch, its quarantine rows and its final log status in one
-    transaction. A derived batch (run_id None) also opens its log row here; a paid batch's row
-    was committed with its spend before the request went out."""
-    start_year, end_year = period
-    p_start, p_end = date(start_year, 1, 1), date(end_year, 12, 31)
+    """Validate one paid response and archive its years, its quarantine rows and its final log status in
+    one transaction. A failed or rejected batch archives nothing, so its years stay missing."""
+    start, end = date(years[0], 1, 1), date(years[1], 12, 31)
     report = ValidationReport(SOURCE)
     problems: list[str] = []
     failed = False
     bought: dict[int, tuple[dict[date, DayValues], float | None]] = {}
-    if fetched is not None and buy is not None:
-        if fetched.problem is not None:
-            failed, problems = True, [fetched.problem]
-        else:
-            want = (buy[1] - buy[0]).days + 1
-            for plan, response in zip(plans, fetched.responses):
-                if len(response.daily.time) != want:
-                    failed = True
-                    problems.append(f"bucket {plan.grid_bucket}: response does not cover every day of {buy[0]}..{buy[1]}")
-                    continue
-                location = ValidationReport(SOURCE)
-                rows = day_rows(plan.grid_bucket, plan.tz, response, today=today, origin="archive",
-                                model=ARCHIVE_MODEL, source="open_meteo_archive", report=location)
-                if location.quarantined.get("timezone_mismatch"):
-                    failed = True
-                    problems.append(f"bucket {plan.grid_bucket}: response timezone differs from the series timezone")
-                else:
-                    problems.extend(f"bucket {plan.grid_bucket}: {p}" for p in batch_gate(
-                        location, previous_rows_in=None, count_tolerance=0.0, max_quarantine_share=MAX_QUARANTINE_SHARE))
-                report.rows_in += location.rows_in
-                report.accepted += location.accepted
-                report.quarantined.update(location.quarantined)
-                report.issues.extend(location.issues)
-                bought[plan.grid_bucket] = ({r.date: (r.tmax, r.tmin, r.precip_mm, r.snowfall_cm, r.wind_max_ms,
-                                                      r.gust_max_ms) for r in rows}, response.elevation)
+    if fetched.problem is not None:
+        failed, problems = True, [fetched.problem]
+    else:
+        want = (end - start).days + 1
+        for plan, response in zip(group, fetched.responses):
+            if len(response.daily.time) != want:
+                failed = True
+                problems.append(f"bucket {plan.grid_bucket}: response does not cover every day of {start}..{end}")
+                continue
+            location = ValidationReport(SOURCE)
+            rows = day_rows(plan.grid_bucket, plan.tz, response, today=today, origin="archive",
+                            model=ARCHIVE_MODEL, source="open_meteo_archive", report=location)
+            if location.quarantined.get("timezone_mismatch"):
+                failed = True
+                problems.append(f"bucket {plan.grid_bucket}: response timezone differs from the series timezone")
+            else:
+                problems.extend(f"bucket {plan.grid_bucket}: {p}" for p in batch_gate(
+                    location, previous_rows_in=None, count_tolerance=0.0, max_quarantine_share=MAX_QUARANTINE_SHARE))
+            report.rows_in += location.rows_in
+            report.accepted += location.accepted
+            report.quarantined.update(location.quarantined)
+            report.issues.extend(location.issues)
+            bought[plan.grid_bucket] = ({r.date: (r.tmax, r.tmin, r.precip_mm, r.snowfall_cm, r.wind_max_ms,
+                                                  r.gust_max_ms) for r in rows}, response.elevation)
     status: RunStatus = "failed" if failed else "rejected" if problems else "ok"
     async with engine.begin() as conn:
-        if run_id is None:
-            run_id = await start_run(conn, source=SOURCE, window_start=p_start, window_end=p_end,
-                                     content_sha256=sha256_rows([(p.grid_bucket, p.tz) for p in plans]
-                                                                + [("v", NORMALS_VERSION, start_year, end_year)]))
         n = 0
         if status == "ok":
-            normal_rows: list[dict[str, object]] = []
-            clim_rows: list[dict[str, object]] = []
-            statuses: list[dict[str, object]] = []
-            for plan in plans:
-                stored = (await conn.execute(_STORED_SQL, {"b": plan.grid_bucket, "tz": plan.tz, "s": p_start,
-                                                            "e": p_end})).all()
-                by_day: dict[date, DayValues] = {r[0]: (r[1], r[2], r[3], r[4], r[5], r[6]) for r in stored}
-                elevation: float | None = None
-                if plan.grid_bucket in bought:
-                    days, elevation = bought[plan.grid_bucket]
-                    assert buy is not None
-                    by_day = {d: x for d, x in by_day.items() if not buy[0] <= d <= buy[1]} | days
-                series = _series(plan.grid_bucket, plan.tz, p_start, p_end, by_day, elevation)
-                normals = monthly_normals(series)
-                source = BOUGHT_SOURCE if plan.buy is not None else DERIVED_SOURCE
-                for m in normals:
-                    missing = [f for f in _VALUE_FIELDS if getattr(m, f) is None]
-                    if missing:
-                        report.quarantine(f"{plan.grid_bucket}:{m.month}", "too_few_years", missing=missing,
-                                          n_years=m.n_years)
-                    else:
-                        report.accept()
-                    normal_rows.append({"b": plan.grid_bucket, "month": m.month, "tmax_mean": m.tmax_mean,
-                                        "tmin_mean": m.tmin_mean, "precip_mm": m.precip_mm,
-                                        "snowfall_cm": m.snowfall_cm, "freeze_thaw_days": m.freeze_thaw_days,
-                                        "n_years": m.n_years, "ps": start_year, "pe": end_year, "elev": elevation,
-                                        "source": source, "v": NORMALS_VERSION, "run": run_id})
-                clim_rows += [{k: c[k] for k in c if k != "lightning_day_freq"}
-                              | {"b": plan.grid_bucket, "ps": start_year, "pe": end_year, "cv": CLIMATOLOGY_VERSION,
-                                 "run": run_id} for c in doy_climatology(series)]
-                statuses.append({"b": plan.grid_bucket, "status": bucket_status(normals),
-                                 "n": min(m.n_years for m in normals), "run": run_id})
-            await conn.execute(UPSERT, normal_rows)
-            await conn.execute(CLIM_UPSERT, clim_rows)
-            await conn.execute(STATUS_UPSERT, statuses)
-            n = len(normal_rows)
+            for plan in group:
+                days, elevation = bought[plan.grid_bucket]
+                n += await weather_archive.write_bought(conn, (plan.grid_bucket, plan.tz), days,
+                                                        range(years[0], years[1] + 1), elevation, run_id)
         await write_quarantine(conn, run_id, report)
         await finish_run(conn, run_id, status=status, report=report, rows_upserted=n,
-                         problems=problems or None, cost_units=units)
+                         problems=problems or None, cost_units=fetched.billed)
     return status
+
+
+async def _compute_batch(engine: AsyncEngine, plans: Sequence[BucketPlan], *, period: tuple[int, int]) -> RunStatus:
+    """Copy the stored years into the archive, then compute and write the normals from the archive alone,
+    in one free, logged transaction. Every plan here has every period year stored or archived."""
+    start_year, end_year = period
+    p_start, p_end = date(start_year, 1, 1), date(end_year, 12, 31)
+    report = ValidationReport(SOURCE)
+    keys = [(p.grid_bucket, p.tz) for p in plans]
+    async with engine.begin() as conn:
+        run_id = await start_run(conn, source=SOURCE, window_start=p_start, window_end=p_end,
+                                 content_sha256=sha256_rows([*keys, ("v", NORMALS_VERSION, start_year, end_year)]))
+        await weather_archive.derive_from_conditions(conn, keys, start_year, end_year, run_id)
+        normal_rows: list[dict[str, object]] = []
+        clim_rows: list[dict[str, object]] = []
+        statuses: list[dict[str, object]] = []
+        for plan in plans:
+            by_day, elevation = await weather_archive.load(conn, (plan.grid_bucket, plan.tz), start_year, end_year)
+            series = _series(plan.grid_bucket, plan.tz, p_start, p_end, by_day, elevation)
+            normals = monthly_normals(series)
+            source = DERIVED_SOURCE if plan.stored_only else BOUGHT_SOURCE
+            for m in normals:
+                missing = [f for f in _VALUE_FIELDS if getattr(m, f) is None]
+                if missing:
+                    report.quarantine(f"{plan.grid_bucket}:{m.month}", "too_few_years", missing=missing,
+                                      n_years=m.n_years)
+                else:
+                    report.accept()
+                normal_rows.append({"b": plan.grid_bucket, "month": m.month, "tmax_mean": m.tmax_mean,
+                                    "tmin_mean": m.tmin_mean, "precip_mm": m.precip_mm,
+                                    "snowfall_cm": m.snowfall_cm, "freeze_thaw_days": m.freeze_thaw_days,
+                                    "n_years": m.n_years, "ps": start_year, "pe": end_year, "elev": elevation,
+                                    "source": source, "v": NORMALS_VERSION, "run": run_id})
+            clim_rows += [{k: c[k] for k in c if k != "lightning_day_freq"}
+                          | {"b": plan.grid_bucket, "ps": start_year, "pe": end_year, "cv": CLIMATOLOGY_VERSION,
+                             "run": run_id} for c in doy_climatology(series)]
+            statuses.append({"b": plan.grid_bucket, "status": bucket_status(normals),
+                             "n": min(m.n_years for m in normals), "run": run_id})
+        await conn.execute(UPSERT, normal_rows)
+        await conn.execute(CLIM_UPSERT, clim_rows)
+        await conn.execute(STATUS_UPSERT, statuses)
+        await write_quarantine(conn, run_id, report)
+        await finish_run(conn, run_id, status="ok", report=report, rows_upserted=len(normal_rows), cost_units=0)
+    return "ok"
 
 
 async def run(
@@ -440,12 +461,13 @@ async def run(
     clock: Clock | None = None,
     breaker: int | None = None,
 ) -> dict[str, object]:
-    """Recompute the due buckets under the window lock: stored-row buckets first (free), then
-    the paid batches in order until the cap would be passed. Each paid request's units are
-    recorded before it is sent and re-read from the log before every batch, exactly as
-    era5_fill does; batches run one after another, never gathered. A failed or rejected batch
-    writes no normals, so its buckets stay due for the next run. `breaker` stops the run after
-    that many consecutive failed or rejected paid batches, as in era5_fill."""
+    """Under the window lock: buy the missing year runs into the archive, batch by batch in order until the
+    cap would be passed, then compute every due bucket whose period is now whole (stored or archived) for
+    free. Each paid request's units are recorded before it is sent and re-read from the log before every
+    batch, exactly as era5_fill does; batches run one after another, never gathered. A failed or rejected
+    batch archives nothing, so its buckets stay due for the next run. `breaker` stops the buying after that
+    many consecutive failed or rejected paid batches, as in era5_fill; buckets already whole are still
+    computed."""
     if batch < 1:
         raise ValueError(f"batch must be at least 1, got {batch}")
     buckets = [b for b, _ in due]
@@ -453,26 +475,21 @@ async def run(
         raise ValueError("due repeats a bucket; normals take exactly one series per bucket")
     period = window(today)
     engine = engine_factory()
-    derived = bought = failed = rejected = batches = consecutive = 0
+    derived = bought = failed = rejected = batches = consecutive = years_bought = 0
     billed_total = 0.0
-    stopped = tripped = closed = False
+    stopped = tripped = closed = key_refused = False
     try:
         async with window_lock(engine):
             async with engine.connect() as conn:
                 budget.spent = max(budget.spent, await units_spent(conn, pro_window))
                 complete = await stored_complete_years(conn, due, *period)
-            plans = plan_buckets(due, complete, *period)
-            free = [p for p in plans if p.buy is None]
-            for i in range(0, len(free), batch):
-                group = free[i : i + batch]
-                batches += 1
-                if await _write_batch(engine, group, run_id=None, fetched=None, buy=None, period=period,
-                                      today=today, units=0) == "ok":
-                    derived += len(group)
+                archived = await weather_archive.archived_years(conn, due, *period)
+            plans = plan_buckets(due, complete, archived, *period)
+            unbought: dict[int, set[tuple[int, int]]] = {p.grid_bucket: set(p.buy) for p in plans}
             paid: dict[tuple[str, tuple[int, int]], list[BucketPlan]] = defaultdict(list)
             for p in plans:
-                if p.buy is not None:
-                    paid[(p.tz, p.buy)].append(p)
+                for run_years in p.buy:
+                    paid[(p.tz, run_years)].append(p)
             for (tz, (y0, y1)), members in sorted(paid.items()):
                 members.sort(key=lambda p: p.grid_bucket)
                 for i in range(0, len(members), batch):
@@ -502,28 +519,41 @@ async def run(
                                                                 for p in group],
                                                start, end, run_id=run_id, units=units, budget=budget, at=at)
                     billed_total += fetched.billed
-                    status = await _write_batch(engine, group, run_id=run_id, fetched=fetched, buy=(start, end),
-                                                period=period, today=today, units=fetched.billed)
+                    status = await _archive_batch(engine, group, run_id=run_id, fetched=fetched, years=(y0, y1),
+                                                  today=today)
                     if status == "ok":
-                        bought += len(group)
                         consecutive = 0
+                        years_bought += len(group) * (y1 - y0 + 1)
+                        for p in group:
+                            unbought[p.grid_bucket].discard((y0, y1))
                     else:
                         consecutive += 1
                         if status == "failed":
                             failed += 1
                         else:
                             rejected += 1
+                    if fetched.key_refused:
+                        key_refused = True
+                        break
                     if breaker is not None and consecutive >= breaker:
                         tripped = True
                         break
                     if fetched.budget_exhausted:
                         stopped = True
                         break
-                if stopped or tripped or closed:
+                if stopped or tripped or closed or key_refused:
                     break
+            ready = [p for p in plans if not unbought[p.grid_bucket]]
+            for i in range(0, len(ready), batch):
+                group = ready[i : i + batch]
+                batches += 1
+                await _compute_batch(engine, group, period=period)
+                derived += sum(1 for p in group if not p.buy)
+                bought += sum(1 for p in group if p.buy)
     finally:
         await engine.dispose()
     return {"period": list(period), "due": len(due), "batches": batches, "derived_buckets": derived,
-            "bought_buckets": bought, "done": derived + bought, "failed": failed, "rejected": rejected,
-            "units_billed": billed_total, "stopped_for_budget": stopped, "stopped_after_failures": tripped,
-            "stopped_window_closed": closed}
+            "bought_buckets": bought, "done": derived + bought, "years_bought": years_bought, "failed": failed,
+            "rejected": rejected, "units_billed": billed_total, "stopped_for_budget": stopped,
+            "stopped_after_failures": tripped, "stopped_window_closed": closed,
+            "stopped_key_refused": key_refused}

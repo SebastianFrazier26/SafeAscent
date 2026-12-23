@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Open-Meteo key refusal stops the paid run - 2026-12-22
+
+- An archive answer of HTTP 400/401/403 whose reason names the API key or the plan (Open-Meteo's 403 "requires the API Professional or Enterprise plan", 400 "The supplied API key is invalid.") is now `OpenMeteoKeyRefused`. `era5_window run`/`topup` stops fill and normals after that first request (`stopped_key_refused`, exit 1, normals skipped) instead of spending the breaker's three requests; the message names `OPEN_METEO_API_KEY`, never its value.
+- Found on the C3 practice slice: the key the C3-1 line reads from Railway `backend` is the runtime key, which Open-Meteo accepts for forecasts but refuses for the archive. Per the 2026-10-11 ruling the Professional key is on no Railway service, so C3-1's key source needs to change (owner decision pending).
+
+### Weather archive and yearly top-up - 2026-12-22
+
+- Owner ruling 2026-12-22: the weather history is a full archive bought once, then topped up one year a year, and nothing bought is deleted. Migration `0021_weather_archive` adds `internal.weather_archive` (one row per bucket, series zone and year, one `REAL[]` per daily variable). Normals buy only the runs of years neither the archive nor the stored ERA5 series hold, archive them, copy stored years in for free, and compute from the archive alone; the January top-up buys at most the year that entered the window.
+- `era5_window topup` (= `run`) with a read-only `--dry-run` that prices fill and normals; `plan` adds `normals_units_expected`. Full first run on a production copy: 1,360,678 units (was 1,732,990).
+- The prune moves each non-incident series' complete ERA5 years older than the 3-year window into the archive and deletes them only once the archive row matches every day exactly (owner-approved 2026-12-22), one transaction per series-year; a partial or unverified year is kept. The year's rows are locked FOR UPDATE between the check and the delete, the stopgap/forecast cutoff is clamped to three years back, an unexpected error marks the run `failed`, and `plan`/`topup --dry-run` price the fill after the prune's span changes (review of #75). `ingest` loses table DELETE on `cell_daily_conditions`: two SECURITY DEFINER functions in `0021` are its only delete path.
+- `0021` runs before `0011` (re-chained 2026-12-23: `0015 -> 0016 -> 0017 -> 0020 -> 0021 -> 0019 -> 0011`; `verify_roles_phase2.sql` ranks it 10.7), stacked on #73, so the weather run does not wait for Stages E2-G.
+- The normals window is one setting, `normals.YEARS` (owner-decided 2026-12-22: 10 years); changing it makes every bucket due.
+- Grants: `ingest` SELECT/INSERT/UPDATE on the archive (never DELETE), `trainer` SELECT, `scorer` nothing (verified where it exists). Spec: `docs/superpowers/specs/2026-12-22-weather-archive-design.md`.
+
 ### R3o: open points replace the AAC points Google geocoded - 2026-12-22
 
 - Owner ruling 2026-12-22: "If open source options EXIST then yes we should replace them. If they dont we'll fallback to using googles." New rule `r3o` (`python -m app.data.repair r3o [--apply]`, rule `r3o-v1`; not `r3-…`, which R3 reads as its own): an AAC snapshot point with 5+ decimals that is not exactly its linked MP location's point takes, in order, its route link's catalog point, a confident GNIS-summit then MP-area name match in its own state (exact folded name key, one place within 2 km, within 25 km of the Google point), the cached Nominatim answer, else keeps the Google point labelled `google_fallback`. Ambiguous and far matches go to `r3o-review-export`/`r3o-review-import` (`r3o-review-v1`; picks a listed candidate or `google_fallback`; never narrative or person names). Never over an owner decision (`r3-review-*`, `r3o-review-*`) or a point another rule or a hand edit moved. Every change audited; dry run by default; idempotent.
