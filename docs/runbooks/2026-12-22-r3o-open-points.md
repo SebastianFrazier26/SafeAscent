@@ -58,7 +58,7 @@ An owner import may overrule an agent-reviewed row: pass the row in an owner fil
 
 ## Steps (owner session)
 
-**1. Migrate, then grants.** Rehearse on a branch first. `0020_accident_coord_source` adds `accidents.coord_source` (checked against the five sources) and appends it to `accidents_clean`/`accidents_clean_daily`. Forward-only (rollback is a pre-0020 snapshot branch). Then `grants_phase2.sql` (grants `UPDATE (coord_source)` to `ingest` once the column exists) and `verify_roles_phase2.sql`. Re-chained 2026-12-23: it runs after `0017_map_hidden_routes` and before `0019_accident_date_confidence` (0015 → 0016 → 0017 → 0020 → 0019 → 0021 → 0011; see `docs/runbooks/2026-12-23-migration-rechain.md`); it rebuilds the views on 0006's or 0014/0015's column list and refuses any other (see its docstring).
+**1. Migrate, then grants.** Rehearse on a branch first. `0020_accident_coord_source` adds `accidents.coord_source` (checked against the five sources) and appends it to `accidents_clean`/`accidents_clean_daily`. Forward-only (rollback is a pre-0020 snapshot branch). Then `grants_phase2.sql` (grants `UPDATE (coord_source)` to `ingest` once the column exists) and `verify_roles_phase2.sql`. Re-chained 2026-12-23: it runs after `0017_map_hidden_routes` and before `0021_weather_archive` and `0019_accident_date_confidence` (0015 → 0016 → 0017 → 0020 → 0021 → 0019 → 0011; see `docs/runbooks/2026-12-23-migration-rechain.md`); it rebuilds the views on 0006's or 0014/0015's column list and refuses any other (see its docstring).
 
 **2. Dry run.** `ING r3o` reports `outcomes`, `coord_source`, `skipped`, `distance_from_google` and `nominatim_pending_queries`. Save it (`save_once`).
 
