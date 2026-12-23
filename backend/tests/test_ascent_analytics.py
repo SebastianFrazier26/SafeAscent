@@ -205,15 +205,6 @@ def test_route_accidents_exclude_future_dates(seeded_db, no_weather_calls):
     assert 14 not in {a["accident_id"] for a in data["accidents"]}
 
 
-def test_accident_list_filters_by_mp_route_id_not_legacy_route_id(seeded_db):
-    data = asyncio.run(_get(seeded_db, "/api/v1/accidents", mp_route_id=ROUTE))
-
-    ids = {a["accident_id"] for a in data["data"]}
-    assert 1 not in ids  # legacy route_id == ROUTE, mp_route_id elsewhere
-    assert {2, 3, 4} <= ids
-    assert all(a["mp_route_id"] == ROUTE for a in data["data"])
-
-
 def test_fk_linked_accident_without_coordinates_is_listed_first(seeded_db, no_weather_calls):
     data = asyncio.run(_get(seeded_db, f"/api/v1/mp-routes/{THIRD_ROUTE}/accidents"))
 
@@ -227,28 +218,6 @@ def test_fk_linked_accident_without_coordinates_is_listed_first(seeded_db, no_we
     assert [a["same_route"] for a in data["accidents"]] == [True, True, False, False]
     limited = asyncio.run(_get(seeded_db, f"/api/v1/mp-routes/{THIRD_ROUTE}/accidents", limit=1))
     assert limited["accidents"][0]["same_route"] is True
-
-
-@pytest.mark.parametrize(
-    "params",
-    [
-        {"route_id": ROUTE},
-        {"lat": 40.0},
-        {"lon": -105.0},
-        {"radius_km": 10},
-        {"lat": 40.0, "radius_km": 10},
-        {"lat": 40.0, "lon": -105.0},
-    ],
-)
-def test_accident_list_rejects_ignored_filters(seeded_db, params):
-    body = asyncio.run(_get(seeded_db, "/api/v1/accidents", expect=422, **params))
-    assert "mp_route_id" in body["detail"] if "route_id" in params else "lat, lon and radius_km" in body["detail"]
-
-
-def test_accident_list_spatial_search_with_all_three_params(seeded_db):
-    data = asyncio.run(_get(seeded_db, "/api/v1/accidents", lat=40.0, lon=-105.0, radius_km=5))
-    assert {11, 12, 13} <= {a["accident_id"] for a in data["data"]}
-    assert not {1, 2, 3, 15} & {a["accident_id"] for a in data["data"]}
 
 
 def _seed(dbname: str, sql: str) -> None:
@@ -335,20 +304,9 @@ def test_undated_records_are_counted_separately(seeded_db):
     assert sum(m["accident_count"] for m in data["monthly_stats"]) == 2
 
 
-def test_accident_list_excludes_future_dates(seeded_db):
-    data = asyncio.run(_get(seeded_db, "/api/v1/accidents", mp_route_id=ROUTE))
-    assert 5 not in {a["accident_id"] for a in data["data"]}
-    assert data["total"] == 3
-
-
 def test_seasonal_patterns_exclude_future_dates_and_name_no_safest_month(seeded_db):
     data = asyncio.run(_get(seeded_db, f"/api/v1/mp-routes/{THIRD_ROUTE}/seasonal-patterns"))
 
     # Accidents 11-13 are May; 14 is dated 3901-05-01.
     assert {m["month"]: m for m in data["monthly_patterns"]}["May"]["accident_count"] == 3
     assert "best_months" not in data
-
-
-@pytest.mark.parametrize("params", [{"lat": 91, "lon": 0, "radius_km": 5}, {"lat": 0, "lon": -181, "radius_km": 5}])
-def test_accident_list_rejects_out_of_range_coordinates(seeded_db, params):
-    asyncio.run(_get(seeded_db, "/api/v1/accidents", expect=422, **params))

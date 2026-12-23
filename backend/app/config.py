@@ -49,9 +49,20 @@ class Settings(BaseSettings):
     # before validators run, which raises SettingsError on comma-separated input.
     CORS_ORIGINS: Annotated[list[str], NoDecode] = DEFAULT_CORS_ORIGINS
 
+    # Per-IP limits on /api/v1 (app.ratelimit). Hops: how many proxies in front of the API append
+    # to X-Forwarded-For; 0 reads the socket peer. Set it to the real count (Railway's edge: 1,
+    # to confirm), or every client shares the proxy's budget.
+    RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_TRUSTED_PROXY_HOPS: int = 0
+
     OPEN_METEO_API_KEY: str | None = None
     USE_VECTORIZED_ALGORITHM: bool = True
     SKIP_WEATHER_STATISTICS: bool = False
+
+    # Unset: no error tracking (local, CI). The DSN is not a secret in Sentry's model, but it stays
+    # out of the repo like any other per-deploy value.
+    SENTRY_DSN: str | None = None
+    SENTRY_TRACES_SAMPLE_RATE: float = Field(default=0.05, ge=0.0, le=1.0)
 
     HEALTHCHECKS_NIGHTLY_URL: str | None = None
     HEALTHCHECKS_BEAT_URL: str | None = None
