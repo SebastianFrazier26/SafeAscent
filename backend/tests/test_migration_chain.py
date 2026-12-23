@@ -28,5 +28,5 @@ def test_one_head_and_the_supplemental_catalog_runs_straight_after_0010():
 def test_grant_and_verify_scripts_order_the_supplemental_block_between_0010_and_0011():
     for name in ("grants_phase2.sql", "verify_roles_phase2.sql"):
         sql = (BACKEND / "db" / "roles" / name).read_text()
-        assert "'0010', '0010s', '0011', '0015']" in sql
+        assert "'0010', '0010s', '0011', '0015', '0021']" in sql
         assert "WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3" in sql
