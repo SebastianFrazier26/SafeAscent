@@ -15,6 +15,7 @@ import {
   Typography,
 } from '@mui/material';
 import { Terrain as TerrainIcon } from '@mui/icons-material';
+import NewTabHint from '../components/NewTabHint';
 import type { Block, Inline } from '../utils/markdown';
 import { pageBlocks, pageTitle } from '../legal/pages';
 import { PAGE_PATHS, localHref, safeHref, type PageKey } from '../routes';
@@ -25,18 +26,6 @@ const NAV: { page: PageKey; label: string }[] = [
   { page: 'data-licensing', label: 'Data licensing' },
   { page: 'how-scores-work', label: 'How scores work' },
 ];
-
-const VISUALLY_HIDDEN = {
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  p: 0,
-  m: '-1px',
-  overflow: 'hidden',
-  clip: 'rect(0 0 0 0)',
-  whiteSpace: 'nowrap',
-  border: 0,
-} as const;
 
 function renderInline(nodes: Inline[]): ReactNode {
   return nodes.map((node, i) => {
@@ -67,9 +56,7 @@ function renderInline(nodes: Inline[]): ReactNode {
         return (
           <Link key={i} href={href} target="_blank" rel="noopener noreferrer">
             {renderInline(node.children)}
-            <Box component="span" sx={VISUALLY_HIDDEN}>
-              {' (opens in a new tab)'}
-            </Box>
+            <NewTabHint />
           </Link>
         );
       }

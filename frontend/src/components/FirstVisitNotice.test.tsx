@@ -12,6 +12,13 @@ beforeEach(() => {
 
 const dialog = () => screen.queryByRole('dialog', { name: 'Before you use SafeAscent' });
 
+// The screen-reader-only new-tab hints are not part of the visible wording the owner approved.
+const visibleOnly = (el: HTMLElement) => {
+  const clone = el.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll('[data-new-tab-hint]').forEach((n) => n.remove());
+  return clone;
+};
+
 describe('FirstVisitNotice', () => {
   it('shows on a first visit with the notice, the legal links and How scores work', () => {
     render(<FirstVisitNotice />);
@@ -19,15 +26,22 @@ describe('FirstVisitNotice', () => {
     expect(d).toBeInTheDocument();
     expect(d).toHaveAccessibleDescription(/not safety advice/);
     expect(d).toHaveTextContent(/Climbing is dangerous/);
-    expect(screen.getByRole('link', { name: 'Terms of Use' })).toHaveAttribute('href', '/terms');
-    expect(screen.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', '/privacy');
+    const terms = screen.getByRole('link', { name: 'Terms of Use (opens in a new tab)' });
+    expect(terms).toHaveAttribute('href', '/terms');
+    expect(terms).toHaveAttribute('target', '_blank');
+    expect(terms).toHaveAttribute('rel', 'noopener noreferrer');
+    const privacy = screen.getByRole('link', { name: 'Privacy Policy (opens in a new tab)' });
+    expect(privacy).toHaveAttribute('href', '/privacy');
+    expect(privacy).toHaveAttribute('target', '_blank');
+    expect(privacy).toHaveAttribute('rel', 'noopener noreferrer');
     expect(screen.getByRole('button', { name: 'How scores work' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'I understand' })).toHaveFocus();
   });
 
   it('shows the owner-approved wording (2026-12-23) word for word', () => {
     render(<FirstVisitNotice />);
-    expect(dialog()).toHaveTextContent(
+    expect(dialog()?.querySelectorAll('[data-new-tab-hint]')).toHaveLength(2);
+    expect(visibleOnly(dialog()!)).toHaveTextContent(
       'Before you use SafeAscent' +
         'SafeAscent’s risk scores are statistical estimates that compare a climbing route with similar routes. ' +
         'They are not safety advice and do not tell you whether a route is safe to climb.' +

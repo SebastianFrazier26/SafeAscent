@@ -290,6 +290,7 @@ import RiskScoreSummary from './RiskScoreSummary';
 import AscentsHeadline from './AscentsHeadline';
 import RiskSwatch from './RiskSwatch';
 import WeatherCredit from './WeatherCredit';
+import NewTabHint from './NewTabHint';
 import { readableTextOn } from '../utils/color';
 import {
   LOGGED_ASCENTS_NOTE,
@@ -1294,6 +1295,7 @@ function RouteDetailsTab({ data, loading, routeData }) {
               }}
             >
               🏔️ View on Mountain Project ↗
+              <NewTabHint />
             </Button>
           </Box>
         )}

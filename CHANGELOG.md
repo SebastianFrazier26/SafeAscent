@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Routing is a pathname check in `Root.tsx` (`routes.ts`, `pageForPath`); no router dependency. Any other path still shows the map. The pages render outside `App`, so the notice never covers them, and load as a lazy chunk. nginx already answers every path with `index.html`, so no hosting change.
 - `frontend/src/legal/` holds byte copies of the drafts, because Railway builds the image from `frontend/` alone; `legal.test.ts` fails if a copy drifts. A small Markdown reader (`utils/markdown.ts`) covers only the syntax the drafts use and leaves anything else as literal text. Links to `https://safeascent.us/<page>` open the page on the current host.
 
+### Frontend: new-tab hint on external links - 2026-12-23
+
+- Links that open a new tab now say so to screen readers: a visually hidden " (opens in a new tab)" (`components/NewTabHint.tsx`, styled by the shared `utils/visuallyHidden.ts` constant) on the notice's Terms of Use and Privacy Policy links, both Open-Meteo credit links and the "View on Mountain Project" button. Visible wording is unchanged; `FirstVisitNotice.test.tsx` still pins it word for word, with the hidden hints stripped. The notice links' `rel` is now `noopener noreferrer`, matching the others.
+
 ### Frontend: one-time "I understand" notice - 2026-12-22, wording approved 2026-12-23
 
 - Owner ruling 2026-12-22 (reverses "no agree screen"): a first-visit dialog says the risk scores are statistical estimates comparing routes, not safety advice; climbing is dangerous; check current conditions and use your own judgement. Links to Terms of Use (`/terms`) and Privacy Policy (`/privacy`), both placeholders until the legal pages land, and to "How scores work". Wording approved by the owner 2026-12-23; `FirstVisitNotice.test.tsx` pins it word for word.

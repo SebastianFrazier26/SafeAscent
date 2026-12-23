@@ -58,7 +58,7 @@ describe('Root routing', () => {
   it('resolves every link in the first-visit notice to a page', async () => {
     localStorage.clear();
     const { unmount } = render(<FirstVisitNotice />);
-    const hrefs = ['Terms of Use', 'Privacy Policy'].map((name) => screen.getByRole('link', { name }).getAttribute('href')!);
+    const hrefs = ['Terms of Use (opens in a new tab)', 'Privacy Policy (opens in a new tab)'].map((name) => screen.getByRole('link', { name }).getAttribute('href')!);
     unmount();
     expect(hrefs).toEqual(['/terms', '/privacy']);
     for (const href of hrefs) {
