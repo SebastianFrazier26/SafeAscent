@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Sentry: no server file paths or command line - 2026-12-23
+
+- Owner ruling 2026-12-23. `app.observability.scrub` now cuts every stack frame's `abs_path` (and `filename` when the SDK fell back to an absolute path, as for `__main__` scripts) to the import-relative filename, falling back to the basename; the frame's `module` keeps the dotted path. It also drops the argv integration's `extra["sys.argv"]`. `scrub_span` drops a segment span's `process.command_args` and cuts absolute `code.file.path`/`code.filepath` the same way. `server_name` (the container hostname on Railway) and `modules` (package versions) are kept.
+- Tests: a synthetic event and span with Linux/Windows absolute paths and an argv, plus the two end-to-end capture tests now asserting this checkout's directory and `sys.prefix` (derived at runtime, so path-independent) and the argv keys are absent.
+- Frontend unchanged: the browser SDK sends bundle URLs, not file-system paths, and has no argv.
+
 ### Observability tests: path-proof personal-data marker - 2026-12-23
 
 - `test_a_captured_error_carries_no_personal_data` and `test_a_traced_request_carries_no_personal_data` planted the word `private` as personal data, then failed in any checkout under a path containing it (macOS `/private/tmp` worktrees): Sentry frame `abs_path` and `sys.argv`/`process.command_args` carry the checkout path. They now plant a unique token (`MARKER`) that can't occur in a path; the assertions are unchanged. Test-only, `app/observability.py` untouched.
