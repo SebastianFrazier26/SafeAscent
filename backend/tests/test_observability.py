@@ -7,6 +7,10 @@ from sentry_sdk.transport import Transport
 
 from app import observability
 
+# A bare word like "private" also matches checkout paths (macOS /private/tmp) that Sentry
+# legitimately sends in frame abs_path and sys.argv; a token can't occur in any path.
+MARKER = "pd-7f3c9a1e5b"
+
 
 class _Capture(Transport):
     def __init__(self, options=None):
@@ -49,7 +53,7 @@ def test_a_captured_error_carries_no_personal_data(monkeypatch):
             raise RuntimeError("boom")
 
         client = TestClient(app, raise_server_exceptions=False)
-        r = client.post("/boom?search=private", json={"email": "a@b.c"},
+        r = client.post(f"/boom?search={MARKER}", json={"email": "a@b.c"},
                         headers={"Authorization": "Bearer t", "X-Forwarded-For": "203.0.113.7"},
                         cookies={"session": "s"})
         assert r.status_code == 500
@@ -63,7 +67,7 @@ def test_a_captured_error_carries_no_personal_data(monkeypatch):
             for key in ("pre_context", "context_line", "post_context"):
                 frame.pop(key, None)
     text = str(transport.events)
-    for leaked in ("private", "a@b.c", "Bearer", "203.0.113.7", "session", "do-not-send"):
+    for leaked in (MARKER, "a@b.c", "Bearer", "203.0.113.7", "session", "do-not-send"):
         assert leaked not in text, leaked
     event = transport.events[0]
     assert set(event.get("request", {})) <= {"method", "url"} and "user" not in event
@@ -92,7 +96,7 @@ def test_a_traced_request_carries_no_personal_data(monkeypatch):
         async def ok():
             return {"ok": True}
 
-        TestClient(app).get("/ok?search=private", headers={"Authorization": "Bearer t",
+        TestClient(app).get(f"/ok?search={MARKER}", headers={"Authorization": "Bearer t",
                                                           "X-Forwarded-For": "203.0.113.7", "User-Agent": "Agent/9"},
                             cookies={"session": "s"})
         sentry_sdk.flush()
@@ -100,7 +104,7 @@ def test_a_traced_request_carries_no_personal_data(monkeypatch):
         sentry_sdk.get_client().close()
     assert spans, "the request was not traced"
     text = str(spans)
-    for leaked in ("private", "Bearer", "203.0.113.7", "session", "Agent/9"):
+    for leaked in (MARKER, "Bearer", "203.0.113.7", "session", "Agent/9"):
         assert leaked not in text, leaked
 
 
