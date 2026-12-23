@@ -1,8 +1,8 @@
 # Data licensing and attribution
 
-> **Draft — not legal advice; pending review.** Updated 2026-12-23. Items marked **Unconfirmed** have not been verified.
+Updated [EFFECTIVE DATE: the merge day].
 
-**Correction or takedown:** rights holders, and people described in accident records, can write to **sebastianfrazier26@gmail.com** with the page, the content and the reason.
+**Correction or takedown:** rights holders, and people described in accident records, can write to **safeascent@gmail.com** with the page, the content and the reason.
 
 ## What SafeAscent licenses
 
