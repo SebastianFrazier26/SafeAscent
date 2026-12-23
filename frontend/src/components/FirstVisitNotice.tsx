@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Link, Typography, useMediaQuery } from '@mui/material';
 import type { Theme } from '@mui/material/styles';
 import HowScoresWork from './HowScoresWork';
+import NewTabHint from './NewTabHint';
 import { NOTICE_PARAGRAPHS, acceptNotice, hasAcceptedNotice } from '../utils/notice';
 
 export default function FirstVisitNotice() {
@@ -36,12 +37,14 @@ export default function FirstVisitNotice() {
           ))}
           <Typography variant="body2">
             By continuing you agree to the{' '}
-            <Link href="/terms" target="_blank" rel="noopener">
+            <Link href="/terms" target="_blank" rel="noopener noreferrer">
               Terms of Use
+              <NewTabHint />
             </Link>{' '}
             and{' '}
-            <Link href="/privacy" target="_blank" rel="noopener">
+            <Link href="/privacy" target="_blank" rel="noopener noreferrer">
               Privacy Policy
+              <NewTabHint />
             </Link>
             .
           </Typography>
