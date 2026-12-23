@@ -6,7 +6,7 @@ The Terms of Use, Privacy Policy and data licence pages (`feat/legal-pages`) car
 
 1. Replace `[EFFECTIVE DATE: the merge day]` with the merge date (YYYY-MM-DD) in all 5 places:
    - `docs/legal/TERMS.md` lines 3 and 142
-   - `docs/legal/PRIVACY.md` lines 3 and 101
+   - `docs/legal/PRIVACY.md` lines 3 and 102
    - `DATA_LICENSE.md` line 3
 
    Then re-copy the three files into the frontend (the byte-equality test in `frontend/src/legal/legal.test.ts` fails until you do):
