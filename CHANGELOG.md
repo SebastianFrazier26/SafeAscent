@@ -8,13 +8,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Frontend: new-tab hint on external links - 2026-12-23
 
-- Links that open a new tab now say so to screen readers: a visually hidden " (opens in a new tab)" (`components/NewTabHint.tsx`, styled by the shared `utils/visuallyHidden.ts` constant) on the notice's Terms of Use and Privacy Policy links, both Open-Meteo credit links and the "View on Mountain Project" button. Visible wording is unchanged; `FirstVisitNotice.test.tsx` still pins it word for word, with the hidden hints stripped. The notice links' `rel` is now `noopener noreferrer`, matching the others.
+- Links that open a new tab now say so to screen readers: a visually hidden " (opens in a new tab)" (`components/NewTabHint.tsx`, styled by the shared `utils/visuallyHidden.ts` constant) on the notice's Terms of Use and Privacy Policy links, both Open-Meteo credit links and the "View on Mountain Project" button. Visible wording is unchanged; `FirstVisitNotice.test.tsx` still pins it word for word, with the hidden hints stripped. The notice links' `rel` is now `noopener noreferrer`, matching the others. The hint span states `display: block` (what browsers compute for an absolutely positioned span): under jsdom 27, which reports `inline`, the accessible name otherwise lost the space before "(opens in a new tab)".
 
 ### Frontend: one-time "I understand" notice - 2026-12-22, wording approved 2026-12-23
 
 - Owner ruling 2026-12-22 (reverses "no agree screen"): a first-visit dialog says the risk scores are statistical estimates comparing routes, not safety advice; climbing is dangerous; check current conditions and use your own judgement. Links to Terms of Use (`/terms`) and Privacy Policy (`/privacy`), both placeholders until the legal pages land, and to "How scores work". Wording approved by the owner 2026-12-23; `FirstVisitNotice.test.tsx` pins it word for word.
 - One way out: "I understand". Escape and backdrop clicks do nothing; MUI's dialog traps focus. Full screen on phones, above the bottom sheet.
 - Acceptance is stored in localStorage under a version key (`utils/notice.ts`, `NOTICE_VERSION`; bump it to ask again after a terms change), falling back to sessionStorage, then to the page load, when storage is blocked. Read on first render, so returning visitors never see it flash.
+
+### Sentry: no server file paths or command line - 2026-12-23
+
+- Owner ruling 2026-12-23. `app.observability.scrub` now cuts every stack frame's `abs_path` (and `filename` when the SDK fell back to an absolute path, as for `__main__` scripts) to the import-relative filename, falling back to the basename; the frame's `module` keeps the dotted path. It also drops the argv integration's `extra["sys.argv"]`. `scrub_span` drops a segment span's `process.command_args` and cuts absolute `code.file.path`/`code.filepath` the same way. `server_name` (the container hostname on Railway) and `modules` (package versions) are kept.
+- Tests: a synthetic event and span with Linux/Windows absolute paths and an argv, plus the two end-to-end capture tests now asserting this checkout's directory and `sys.prefix` (derived at runtime, so path-independent) and the argv keys are absent.
+- Frontend unchanged: the browser SDK sends bundle URLs, not file-system paths, and has no argv.
+
+### Observability tests: path-proof personal-data marker - 2026-12-23
+
+- `test_a_captured_error_carries_no_personal_data` and `test_a_traced_request_carries_no_personal_data` planted the word `private` as personal data, then failed in any checkout under a path containing it (macOS `/private/tmp` worktrees): Sentry frame `abs_path` and `sys.argv`/`process.command_args` carry the checkout path. They now plant a unique token (`MARKER`) that can't occur in a path; the assertions are unchanged. Test-only, `app/observability.py` untouched.
+
+### Frontend test environment: jsdom 27 - 2026-12-23
+
+- `jsdom` `^26.1.0` -> `^27.4.0` (vitest test environment only), which takes `parse5` 8.1.1 (GHSA-wp8c-jm64-5g84, high). 27.0.0 still pins `parse5` ^7.3.0, so 27 is the smallest major with the fix. Node floor is now `^20.19.0 || ^22.12.0 || >=24.0.0`; CI runs Node 22. `npm audit` 2 -> 0. All 319 frontend tests (25 files) pass unchanged.
+
+### Frontend dev-dependency advisories - 2026-12-23
+
+- `typescript-eslint` pin 8.70.1 -> 8.77.0 (its `@typescript-eslint/typescript-estree` now takes `minimatch` 11.0.22; GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4). Lockfile only: `cross-spawn` 7.0.6 -> 7.1.2 (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f), `ws` 8.21.3 -> 8.23.4 (GHSA-37g9-w4hg-h9qr), `semver` 6.3.1 -> 6.3.2 and 7.7.3/7.8.5 -> 7.8.6 (GHSA-rfgr-cjwv-66j6). `npm audit` 12 -> 2.
+- Left: `parse5` 7.3.0 under `jsdom` 26 (GHSA-wp8c-jm64-5g84, high, test environment only). The fix is parse5 8.1.1, which needs `jsdom` 27.0.1 or later (a major bump); not taken in this entry, taken by the jsdom 27 entry above.
+
+### R3 rule r3-v9: reads the owner's state corrections - 2026-12-23
+
+- `r3` (rule `r3-v9`) now reads each accident's latest `d3-state-fix` correction over its snapshot state, stated or blank; r3-v8 read only `d3-state-v1` backfills over blank states, so the r3-v8 production run (after the four 2026-12-22 corrections) still decided 2726, 4723, 3569 and 3618 from their wrong recorded states. Nothing else changes: no threshold, weight or distance moves. Rehearsed on a Neon branch of production: the rule differs from r3-v8 on 3618 only (its corrected state, Tennessee, contradicts its point's state, so it becomes `unknown`/`fallback_state_contradiction` and its coordinates are cleared, audited); the other three decide the same either way. A dry run lists `would_change_ids` `[3618]`; a rerun after the apply writes nothing.
 
 ### Restore: work the #63 squash reverted - 2026-12-23
 
