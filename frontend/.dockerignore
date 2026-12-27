@@ -21,6 +21,9 @@ Dockerfile
 
 # Documentation
 *.md
+# The legal pages import these at build time. *.md only matches the context root today;
+# this keeps them in if the pattern ever widens.
+!src/legal/*.md
 
 # Local config
 .env

@@ -1,5 +1,6 @@
 /// <reference types="vitest" />
 import { defineConfig } from 'vite'
+import process from 'node:process'
 import react from '@vitejs/plugin-react'
 
 // https://vite.dev/config/
@@ -14,6 +15,9 @@ export default defineConfig({
   build: {
     target: 'es2020'
   },
+  // Tests only: legal.test.ts reads the drafts in ../docs/legal and ../DATA_LICENSE.md to check the
+  // copies in src/legal. The dev server keeps Vite's default, which serves nothing above frontend/.
+  ...(process.env.VITEST ? { server: { fs: { allow: ['..'] } } } : {}),
   test: {
     globals: true,
     environment: 'jsdom',
