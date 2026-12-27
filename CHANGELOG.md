@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Frontend: new-tab hint on external links - 2026-12-23
+
+- Links that open a new tab now say so to screen readers: a visually hidden " (opens in a new tab)" (`components/NewTabHint.tsx`, styled by the shared `utils/visuallyHidden.ts` constant) on the notice's Terms of Use and Privacy Policy links, both Open-Meteo credit links and the "View on Mountain Project" button. Visible wording is unchanged; `FirstVisitNotice.test.tsx` still pins it word for word, with the hidden hints stripped. The notice links' `rel` is now `noopener noreferrer`, matching the others. The hint span states `display: block` (what browsers compute for an absolutely positioned span): under jsdom 27, which reports `inline`, the accessible name otherwise lost the space before "(opens in a new tab)".
+
+### Frontend: one-time "I understand" notice - 2026-12-22, wording approved 2026-12-23
+
+- Owner ruling 2026-12-22 (reverses "no agree screen"): a first-visit dialog says the risk scores are statistical estimates comparing routes, not safety advice; climbing is dangerous; check current conditions and use your own judgement. Links to Terms of Use (`/terms`) and Privacy Policy (`/privacy`), both placeholders until the legal pages land, and to "How scores work". Wording approved by the owner 2026-12-23; `FirstVisitNotice.test.tsx` pins it word for word.
+- One way out: "I understand". Escape and backdrop clicks do nothing; MUI's dialog traps focus. Full screen on phones, above the bottom sheet.
+- Acceptance is stored in localStorage under a version key (`utils/notice.ts`, `NOTICE_VERSION`; bump it to ask again after a terms change), falling back to sessionStorage, then to the page load, when storage is blocked. Read on first render, so returning visitors never see it flash.
+
 ### Sentry: no server file paths or command line - 2026-12-23
 
 - Owner ruling 2026-12-23. `app.observability.scrub` now cuts every stack frame's `abs_path` (and `filename` when the SDK fell back to an absolute path, as for `__main__` scripts) to the import-relative filename, falling back to the basename; the frame's `module` keeps the dotted path. It also drops the argv integration's `extra["sys.argv"]`. `scrub_span` drops a segment span's `process.command_args` and cuts absolute `code.file.path`/`code.filepath` the same way. `server_name` (the container hostname on Railway) and `modules` (package versions) are kept.
@@ -28,6 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### R3 rule r3-v9: reads the owner's state corrections - 2026-12-23
 
 - `r3` (rule `r3-v9`) now reads each accident's latest `d3-state-fix` correction over its snapshot state, stated or blank; r3-v8 read only `d3-state-v1` backfills over blank states, so the r3-v8 production run (after the four 2026-12-22 corrections) still decided 2726, 4723, 3569 and 3618 from their wrong recorded states. Nothing else changes: no threshold, weight or distance moves. Rehearsed on a Neon branch of production: the rule differs from r3-v8 on 3618 only (its corrected state, Tennessee, contradicts its point's state, so it becomes `unknown`/`fallback_state_contradiction` and its coordinates are cleared, audited); the other three decide the same either way. A dry run lists `would_change_ids` `[3618]`; a rerun after the apply writes nothing.
+
 ### Restore: work the #63 squash reverted - 2026-12-23
 
 - The squash of #63 (d9aebb2, "Backend B: no request blocks the event loop") replaced main's tree with its branch's tree. `perf/event-loop` had last taken `perf/map-payload` at b894c58, before that branch merged main; after #62's squash, `Merge main (squash of perf/map-payload; tree identical)` (c0a560c) was an ours-merge, so the branch never held frontend 1/7-7/7 (#55-#61), #64, #65 or #66, and the squash took them out of main.

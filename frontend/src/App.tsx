@@ -22,6 +22,7 @@ import MapView from './components/MapView';
 import PredictionForm from './components/PredictionForm';
 import BottomSheet, { type SheetSnap } from './components/BottomSheet';
 import HowScoresWork from './components/HowScoresWork';
+import FirstVisitNotice from './components/FirstVisitNotice';
 import { useApiHealth, type ApiHealth } from './hooks/useApiHealth';
 
 const HEALTH_DISPLAY: Record<ApiHealth, { label: string; color: string; pulse: boolean }> = {
@@ -200,6 +201,7 @@ function App() {
           <Typography variant="caption">SafeAscent © 2026 • {DISCLAIMER}</Typography>
         </Box>
       )}
+      <FirstVisitNotice />
     </Box>
   );
 }

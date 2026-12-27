@@ -9,8 +9,8 @@ const modal = import.meta.glob('./RouteAnalyticsModal.jsx', { query: '?raw', imp
 describe('data credits', () => {
   it('links Open-Meteo, says the data were adapted, and carries the Copernicus notice', () => {
     render(<WeatherCredit />);
-    expect(screen.getByRole('link', { name: 'Weather data by Open-Meteo.com' })).toHaveAttribute('href', 'https://open-meteo.com/');
-    expect(screen.getByRole('link', { name: 'CC BY 4.0' })).toHaveAttribute('href', 'https://open-meteo.com/en/licence');
+    expect(screen.getByRole('link', { name: 'Weather data by Open-Meteo.com (opens in a new tab)' })).toHaveAttribute('href', 'https://open-meteo.com/');
+    expect(screen.getByRole('link', { name: 'CC BY 4.0 (opens in a new tab)' })).toHaveAttribute('href', 'https://open-meteo.com/en/licence');
     const text = screen.getByTestId('weather-credit').textContent ?? '';
     expect(text).toMatch(/adapted/);
     expect(text).toMatch(/Contains modified Copernicus Climate Change Service information \d{4}/);
