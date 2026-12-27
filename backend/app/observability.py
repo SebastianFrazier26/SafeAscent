@@ -5,10 +5,15 @@ replacement for send_default_pii) is told to collect none of it, and a scrubber 
 integration attaches anyway. before_send sees error events only; traced requests are streamed spans
 in 3.x (there is no transaction event and no before_send_transaction option in 3.1), so they pass
 through before_send_span, which gets its own scrubber. Request IP addresses are also refused at
-the Sentry project ("Prevent Storing of IP Addresses", DEPLOYMENT.md)."""
+the Sentry project ("Prevent Storing of IP Addresses", DEPLOYMENT.md).
+
+Owner ruling 2026-12-23: events also carry no server file paths and no command line, so frame
+and span code paths are cut to the import-relative filename (the module keeps the dotted path), and
+sys.argv is dropped from both (the argv integration's extra, a segment span's process.command_args)."""
 
 from __future__ import annotations
 
+import ntpath
 from typing import Any
 
 # Everything a request event may carry beyond method and path.
@@ -33,15 +38,34 @@ def scrub(event: dict[str, Any], _hint: Any = None) -> dict[str, Any]:
             kept["url"] = url.split("?", 1)[0]
         event["request"] = kept
     event.pop("user", None)
-    for frame_holder in _frames(event):
-        frame_holder.pop("vars", None)
+    for frame in _frames(event):
+        frame.pop("vars", None)
+        _strip_frame_paths(frame)
+    extra = event.get("extra")
+    if isinstance(extra, dict):
+        extra.pop("sys.argv", None)
     return event
 
 
-# Span attributes that can carry who made the request or what they sent (OpenTelemetry names).
+def _strip_frame_paths(frame: dict[str, Any]) -> None:
+    # The SDK falls back to the absolute path for filename when it can't place a file under its
+    # module's package (scripts, __main__); ntpath handles both / and \ separators.
+    filename = frame.get("filename")
+    path = filename if isinstance(filename, str) else frame.get("abs_path")
+    if not isinstance(path, str):
+        frame.pop("abs_path", None)
+        return
+    path = _relative(path)
+    if "filename" in frame:
+        frame["filename"] = path
+    frame["abs_path"] = path
+
+
+# Span attributes that can carry who made the request, what they sent, or how the server was started.
 _SPAN_ATTRIBUTE_PREFIXES = ("url.query", "http.request.header", "http.response.header", "http.request.body",
                             "user.", "user_agent.", "client.", "network.peer.", "db.query.parameter",
-                            "db.operation.parameter")
+                            "db.operation.parameter", "process.command_args")
+_SPAN_PATH_ATTRIBUTES = ("code.file.path", "code.filepath")
 
 
 def scrub_span(span: dict[str, Any], _hint: Any = None) -> dict[str, Any]:
@@ -52,7 +76,15 @@ def scrub_span(span: dict[str, Any], _hint: Any = None) -> dict[str, Any]:
         url = attributes.get("url.full")
         if isinstance(url, str):
             attributes["url.full"] = url.split("?", 1)[0]
+        for key in _SPAN_PATH_ATTRIBUTES:
+            path = attributes.get(key)
+            if isinstance(path, str):
+                attributes[key] = _relative(path)
     return span
+
+
+def _relative(path: str) -> str:
+    return ntpath.basename(path) if ntpath.isabs(path) else path
 
 
 def _frames(event: dict[str, Any]) -> list[dict[str, Any]]:
