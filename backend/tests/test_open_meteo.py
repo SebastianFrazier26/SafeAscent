@@ -11,6 +11,7 @@ from app.pipelines.open_meteo import (
     ArchiveClient,
     Location,
     OpenMeteoError,
+    OpenMeteoKeyRefused,
     cost_units,
 )
 
@@ -198,6 +199,33 @@ def test_a_reason_echoing_the_key_is_scrubbed():
     with pytest.raises(OpenMeteoError) as err:
         ArchiveClient("secret-key", transport=httpx.MockTransport(bad)).fetch(LOC[:1], D1, D1)
     assert "secret-key" not in str(err.value) and "HTTP 401" in str(err.value)
+
+
+@pytest.mark.parametrize("status, reason", [
+    (403, "This API endpoint requires the API Professional or Enterprise plan"),
+    (400, "The supplied API key is invalid."),
+])
+def test_a_refused_key_is_its_own_error_sent_once_and_names_the_variable(status, reason):
+    sent: list[str] = []
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.host)
+        return httpx.Response(status, json={"error": True, "reason": reason})
+
+    with pytest.raises(OpenMeteoKeyRefused) as err:
+        ArchiveClient("secret-key", transport=httpx.MockTransport(refuse), sleep=lambda s: None).fetch(LOC[:1], D1, D1)
+    assert sent == ["customer-archive-api.open-meteo.com"]
+    assert f"HTTP {status}: {reason}" in str(err.value) and "OPEN_METEO_API_KEY" in str(err.value)
+    assert "secret-key" not in str(err.value)
+
+
+def test_a_bad_request_that_is_not_about_the_key_stays_a_plain_error():
+    def bad(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": True, "reason": "Cannot initialize WeatherVariable from invalid String value"})
+
+    with pytest.raises(OpenMeteoError) as err:
+        ArchiveClient("secret-key", transport=httpx.MockTransport(bad)).fetch(LOC[:1], D1, D1)
+    assert not isinstance(err.value, OpenMeteoKeyRefused)
 
 
 @pytest.mark.parametrize("key", [None, "", "   "])

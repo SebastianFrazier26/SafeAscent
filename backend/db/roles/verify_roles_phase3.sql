@@ -26,6 +26,19 @@ FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname IN ('public', 'internal', 'model') AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
   AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e');
 
+-- The weather archive (0021) joins the allowlist once it exists, as grants_phase3.sql grants it.
+INSERT INTO trainer_privs
+SELECT tbl, 'SELECT' FROM rels WHERE tbl = 'internal.weather_archive';
+
+-- Owner ruling 2026-12-22: the nightly scorer can never write weather history. It is created only with daily
+-- scores; where it exists it must hold nothing on the archive (verify_roles_daily.sql checks the rest).
+INSERT INTO role_checks
+SELECT 'scorer holds nothing on internal.weather_archive',
+       NOT (has_table_privilege(to_regrole('scorer'), r.oid, 'SELECT') OR has_table_privilege(to_regrole('scorer'), r.oid, 'INSERT')
+            OR has_table_privilege(to_regrole('scorer'), r.oid, 'UPDATE') OR has_table_privilege(to_regrole('scorer'), r.oid, 'DELETE')
+            OR has_table_privilege(to_regrole('scorer'), r.oid, 'TRUNCATE'))
+FROM rels r WHERE r.tbl = 'internal.weather_archive' AND to_regrole('scorer') IS NOT NULL;
+
 INSERT INTO role_checks VALUES
   ('trainer can log in', (SELECT rolcanlogin FROM pg_roles WHERE rolname = 'trainer')),
   ('trainer connection limit is 4', (SELECT rolconnlimit = 4 FROM pg_roles WHERE rolname = 'trainer')),

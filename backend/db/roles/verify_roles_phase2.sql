@@ -38,12 +38,13 @@ INSERT INTO block_objects VALUES
   ('0010', 'internal.r10_llm_gates', 'r'),
   ('0011', 'internal.exposure_index', 'r'),
   ('0010s', 'public.supplemental_areas', 'r'), ('0010s', 'public.supplemental_routes', 'r'),
-  ('0015', 'internal.story_death_tags', 'r');
+  ('0015', 'internal.story_death_tags', 'r'),
+  ('0021', 'internal.weather_archive', 'r');
 
 -- active: every relation of the block exists, so all of its expectations below apply.
--- rank: chain order, as grants_phase2.sql (0010s, 0014, 0015, 0016, 0017 and 0020 run between 0010 and 0011).
+-- rank: chain order, as grants_phase2.sql (0010s, 0014, 0015, 0016, 0017, 0020 and 0021 run between 0010 and 0011).
 CREATE TEMP TABLE blocks AS
-SELECT o.rev, CASE o.rev WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 WHEN '0016' THEN 10.4 WHEN '0017' THEN 10.5 WHEN '0020' THEN 10.6 ELSE o.rev::numeric END AS rank,
+SELECT o.rev, CASE o.rev WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 WHEN '0016' THEN 10.4 WHEN '0017' THEN 10.5 WHEN '0020' THEN 10.6 WHEN '0021' THEN 10.7 ELSE o.rev::numeric END AS rank,
        bool_and(r.tbl IS NOT NULL) AS active, bool_or(r.tbl IS NOT NULL) AS present
 FROM block_objects o LEFT JOIN rels r ON r.tbl = o.tbl
 GROUP BY o.rev;
@@ -64,9 +65,9 @@ SELECT 'block ' || o.rev || ' relation exists with its expected kind: ' || o.tbl
 FROM block_objects o JOIN blocks b ON b.rev = o.rev
 WHERE b.present
 UNION ALL
-SELECT 'block list holds exactly 0004-0010, 0010s, 0011 and 0015',
+SELECT 'block list holds exactly 0004-0010, 0010s, 0011, 0015 and 0021',
        (SELECT array_agg(rev ORDER BY rev) FROM blocks)
-         = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0010s', '0011', '0015'];
+         = ARRAY['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0010s', '0011', '0015', '0021'];
 
 -- An absent trailing block looks like an earlier revision, so the schema alone cannot tell "at 0010"
 -- from "0011 recorded but its table missing" (a bad stamp, a hand drop). alembic_version settles it:
@@ -87,7 +88,7 @@ SELECT 'alembic_version holds exactly one NNNN_ (or NNNNs_) revision',
        :recorded_count = 1 AND :'recorded_version' ~ '^[0-9]{4}s?_'
 UNION ALL
 SELECT 'migration block ' || b.rev || ' presence matches alembic_version',
-       coalesce(b.present = (b.rank <= CASE (substring(:'recorded_version' from '^[0-9]{4}s?(?=_)')) WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 WHEN '0016' THEN 10.4 WHEN '0017' THEN 10.5 WHEN '0020' THEN 10.6 ELSE (substring(:'recorded_version' from '^[0-9]{4}s?(?=_)'))::numeric END), false)
+       coalesce(b.present = (b.rank <= CASE (substring(:'recorded_version' from '^[0-9]{4}s?(?=_)')) WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 WHEN '0016' THEN 10.4 WHEN '0017' THEN 10.5 WHEN '0020' THEN 10.6 WHEN '0021' THEN 10.7 ELSE (substring(:'recorded_version' from '^[0-9]{4}s?(?=_)'))::numeric END), false)
 FROM blocks b;
 
 INSERT INTO role_checks
@@ -157,9 +158,9 @@ INSERT INTO ingest_privs VALUES
   ('public.gnis_summits', 'DELETE'),
   ('internal.duplicate_decisions', 'SELECT'), ('internal.duplicate_decisions', 'INSERT'),
   ('internal.duplicate_decisions', 'UPDATE'),
-  -- Plan 3 (0007): conditions (DELETE for the prune), series registry, normals, read views.
+  -- Plan 3 (0007): conditions (DELETE for the stopgap/forecast prune), series registry, normals, read views.
   ('public.cell_daily_conditions', 'SELECT'), ('public.cell_daily_conditions', 'INSERT'),
-  ('public.cell_daily_conditions', 'UPDATE'), ('public.cell_daily_conditions', 'DELETE'),
+  ('public.cell_daily_conditions', 'UPDATE'),
   ('public.grid_bucket_series', 'SELECT'), ('public.grid_bucket_series', 'INSERT'),
   ('public.grid_bucket_series', 'UPDATE'),
   ('public.cell_normals_status', 'SELECT'), ('public.cell_normals_status', 'INSERT'),
@@ -200,11 +201,17 @@ INSERT INTO ingest_privs VALUES
   -- Story death tags (0015): owner tags in, changed or withdrawn.
   ('internal.story_death_tags', 'SELECT'), ('internal.story_death_tags', 'INSERT'),
   ('internal.story_death_tags', 'UPDATE'), ('internal.story_death_tags', 'DELETE'),
+  -- Weather archive (0021): inserted and updated, never deleted (owner ruling 2026-12-22).
+  ('internal.weather_archive', 'SELECT'), ('internal.weather_archive', 'INSERT'),
+  ('internal.weather_archive', 'UPDATE'),
   -- Supplemental catalog (0010s): upserted, withdrawn by status, never deleted.
   ('public.supplemental_areas', 'SELECT'), ('public.supplemental_areas', 'INSERT'),
   ('public.supplemental_areas', 'UPDATE'),
   ('public.supplemental_routes', 'SELECT'), ('public.supplemental_routes', 'INSERT'),
   ('public.supplemental_routes', 'UPDATE');
+-- Until 0021 the 3-year prune deletes directly; from 0021 only through 0021's functions (owner ruling 2026-12-22).
+INSERT INTO ingest_privs
+SELECT 'public.cell_daily_conditions', 'DELETE' WHERE NOT (SELECT active FROM blocks WHERE rev = '0021');
 -- Plan 3 reads the 0006 clean views. R7: area_weekly_weather SELECT is table-level; UPDATE is
 -- column-level (longitude only), checked below.
 INSERT INTO ingest_privs
@@ -255,7 +262,7 @@ SELECT 'trainer holds no privilege on ' || tbl,
 -- Phase 3 grants these (verify_roles_phase3.sql owns trainer from here).
 FROM rels WHERE relkind <> 'S' AND tbl NOT IN ('public.accidents_clean', 'public.accident_route_links',
   'public.canonical_areas', 'public.canonical_routes', 'public.scorable_routes', 'public.scoring_unit_features',
-  'public.historical_predictions', 'internal.exposure_index');
+  'public.historical_predictions', 'internal.exposure_index', 'internal.weather_archive');
 
 -- ingest's column grants on mp_ticks: SELECT exactly what R8 reads (never climber_name),
 -- UPDATE exactly the two quarantine columns.
@@ -422,6 +429,24 @@ SELECT 'r10_unresolved keep-decisions trigger exists and is enabled',
                WHERE n.nspname = 'internal' AND c.relname = 'r10_unresolved'
                AND t.tgname = 'r10_unresolved_keep_decisions' AND t.tgenabled = 'O' AND NOT t.tgisinternal)
 FROM blocks WHERE rev = '0010' AND present;
+
+-- 0021's prune functions: ingest alone may run them, never PUBLIC (a default EXECUTE grant would let any role
+-- delete through them); they run as their owner, migrator. Looked up in the catalog by name, not to_regprocedure,
+-- which needs USAGE on internal.
+CREATE TEMP TABLE prune_fns AS
+SELECT p.oid, p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS sig, p.prosecdef, p.proowner,
+       p.proacl
+FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'internal' AND p.proname IN ('prune_archived_year', 'prune_stale_conditions');
+INSERT INTO role_checks
+SELECT 'prune function ' || sig || ' is SECURITY DEFINER, owned by migrator, executable by ingest only',
+       prosecdef AND pg_get_userbyid(proowner) = 'migrator' AND has_function_privilege('ingest', oid, 'EXECUTE')
+       AND NOT EXISTS (SELECT 1 FROM aclexplode(coalesce(proacl, acldefault('f', proowner))) a
+                       WHERE a.privilege_type = 'EXECUTE' AND a.grantee NOT IN (proowner, to_regrole('ingest')))
+FROM prune_fns WHERE (SELECT active FROM blocks WHERE rev = '0021');
+INSERT INTO role_checks
+SELECT 'block 0021 prune functions exist', (SELECT count(*) FROM prune_fns) = 2
+WHERE (SELECT active FROM blocks WHERE rev = '0021');
 
 SELECT check_name, ok FROM role_checks ORDER BY ok, check_name;
 

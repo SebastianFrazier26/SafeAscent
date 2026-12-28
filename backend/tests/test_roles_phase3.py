@@ -31,7 +31,8 @@ VERIFY_PHASE3 = ROLES_DIR / "verify_roles_phase3.sql"
 TRAINER_PASSWORD = "t" * 40
 ALLOW_SELECT = ("public.accidents_clean", "public.accident_route_links", "public.canonical_areas",
                 "public.canonical_routes", "public.scorable_routes", "public.scoring_unit_features",
-                "public.historical_predictions", "internal.exposure_index", "model.registry", "model.route_scores")
+                "public.historical_predictions", "internal.exposure_index", "internal.weather_archive", "model.registry",
+                "model.route_scores")
 
 
 def _phase3(fresh_db: str) -> tuple[str, str]:  # noqa: F811
@@ -69,6 +70,7 @@ def test_trainer_reads_allowlist_and_writes_only_model(role_cleanup, fresh_db): 
     _denied(trainer, "CREATE TABLE public.nope (x int)")
     _denied(trainer, "UPDATE historical_predictions SET risk_score = 1 WHERE false")
     _denied(trainer, "INSERT INTO internal.exposure_index SELECT * FROM internal.exposure_index WHERE false")
+    _denied(trainer, "UPDATE internal.weather_archive SET run_id = NULL WHERE false")
     app = _role_url(fresh_db, "app", PASSWORDS["app"])
     _as(app, "SELECT count(*) FROM model.registry; SELECT count(*) FROM model.route_scores")
     _denied(app, "DELETE FROM model.route_scores WHERE false")
@@ -198,3 +200,18 @@ def test_verify_phase3_catches_stray_grants(role_cleanup, fresh_db):  # noqa: F8
                   "trainer connection limit is 4",
                   "trainer privileges match the allowlist on public.mp_ticks"):
         assert check in out.stderr, check
+
+
+def test_the_nightly_scorer_can_never_hold_anything_on_the_weather_archive(role_cleanup, fresh_db):  # noqa: F811
+    # Owner ruling 2026-12-22: the nightly job must not write weather history. scorer arrives with daily scores;
+    # where it exists, grants_phase3.sql strips it of the archive and verify_roles_phase3.sql fails on a stray grant.
+    _require_psql()
+    owner, _ = _phase3(fresh_db)
+    _as(owner, "CREATE ROLE scorer NOLOGIN; SET ROLE migrator; "
+        "GRANT USAGE ON SCHEMA internal TO scorer; GRANT INSERT, UPDATE ON internal.weather_archive TO scorer; RESET ROLE")
+    stray = _psql(owner, VERIFY_PHASE3, {})
+    assert stray.returncode != 0
+    assert "scorer holds nothing on internal.weather_archive" in stray.stderr
+    assert _psql(owner, GRANTS_PHASE3, {}).returncode == 0
+    verify = _psql(owner, VERIFY_PHASE3, {})
+    assert verify.returncode == 0, verify.stdout + verify.stderr

@@ -33,6 +33,10 @@ ARCHIVE_MODEL = "era5_seamless"
 PUBLIC_URL = "https://archive-api.open-meteo.com/v1/archive"
 CUSTOMER_URL = "https://customer-archive-api.open-meteo.com/v1/archive"
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+KEY_REFUSAL_STATUSES = frozenset({400, 401, 403})
+# Open-Meteo answers a valid Standard key with 403 "...requires the API Professional or Enterprise
+# plan" and a bad key with 400 "The supplied API key is invalid." (both seen 2026-12-22).
+_KEY_REFUSAL_REASON = re.compile(r"(?i)api ?key|\bplan\b")
 AttemptOutcome = Literal["rate_limited", "server_error", "transport_error"]
 
 _APIKEY_IN_TEXT = re.compile(r"(apikey=)[^&\s\"']+")
@@ -56,6 +60,11 @@ if not any(isinstance(f, _RedactApiKey) for f in _httpx_logger.filters):
 
 class OpenMeteoError(Exception):
     pass
+
+
+class OpenMeteoKeyRefused(OpenMeteoError):
+    """The key itself was refused: invalid, or on a plan without the archive. Every later request
+    with the same key gets the same answer, so a paid run stops here instead of at its breaker."""
 
 
 @dataclass(frozen=True)
@@ -187,7 +196,12 @@ class ArchiveClient:
                 self._sleep(5.0 * 2**attempt)
                 continue
             if response.status_code != 200:
-                raise OpenMeteoError(self._scrub(f"HTTP {response.status_code}: {self._reason(response)}"))
+                reason = self._reason(response)
+                message = self._scrub(f"HTTP {response.status_code}: {reason}")
+                if response.status_code in KEY_REFUSAL_STATUSES and _KEY_REFUSAL_REASON.search(reason):
+                    raise OpenMeteoKeyRefused(f"{message} (OPEN_METEO_API_KEY cannot call the archive: "
+                                              "export the Professional subscription's key)")
+                raise OpenMeteoError(message)
             return self._parse(response, len(locations), start, end)
         raise AssertionError("unreachable: the last attempt always returns or raises")
 

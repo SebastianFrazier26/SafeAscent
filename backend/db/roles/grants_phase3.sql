@@ -35,6 +35,17 @@ GRANT SELECT ON public.accidents_clean, public.accident_route_links, public.cano
   public.canonical_routes, public.scorable_routes, public.scoring_unit_features,
   public.historical_predictions TO trainer;
 GRANT SELECT ON internal.exposure_index TO trainer;
+-- Weather tables (owner ruling 2026-12-22, "Allow"): the archive once 0021 exists. Read only; ingest alone
+-- writes it. The nightly scorer, where it exists, is stripped of anything on it.
+DO $$
+BEGIN
+  IF to_regclass('internal.weather_archive') IS NOT NULL THEN
+    GRANT SELECT ON internal.weather_archive TO trainer;
+    IF to_regrole('scorer') IS NOT NULL THEN
+      REVOKE ALL ON internal.weather_archive FROM scorer;
+    END IF;
+  END IF;
+END $$;
 
 RESET ROLE;
 COMMIT;

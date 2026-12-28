@@ -135,7 +135,10 @@ def test_a_key_only_in_the_env_file_is_refused(monkeypatch):
     ("normals", {"failed": 1, "rejected": 0}),
     ("normals", {"failed": 0, "rejected": 1}),
     ("fill", {"failed": 0, "rejected": 0, "stopped_after_failures": True}),
+    ("fill", {"failed": 1, "rejected": 0, "stopped_key_refused": True}),
+    ("normals", {"failed": 0, "rejected": 0, "stopped_key_refused": True}),
     ("prune", {"refused": "no incident series found"}),
+    ("prune", {"deleted_rows": 0, "archive": {"years_refused": 1}}),
 ])
 def test_exit_status_is_1_for_any_failed_or_rejected_part(part, value):
     ok: dict[str, object] = {"fill": {"failed": 0, "rejected": 0}, "normals": {"failed": 0, "rejected": 0},
@@ -262,8 +265,9 @@ def test_consecutive_failures_stop_the_window_before_it_spends_the_budget(respon
 
 
 @requires_pg
-def test_a_stale_non_incident_span_is_pruned_before_planning():
-    # A route series last filled in 2020 (before the 2024 cutoff) must buy a fresh 3 years, not 2021 onward.
+def test_a_stale_non_incident_span_is_kept_and_continued_forward():
+    # Nothing bought is deleted (owner ruling 2026-12-22): a route series last filled in 2020 keeps 2015-2020 and
+    # continues from 2021, buying years the normals window would otherwise buy, never a gap inside its span.
     stale = grid_bucket(40.15, -105.25)
     seed = _routes_seed([40.15]) + (
         "INSERT INTO grid_bucket_series (grid_bucket, tz, first_era5_date, last_era5_date) "
@@ -275,10 +279,12 @@ def test_a_stale_non_incident_span_is_pruned_before_planning():
         result = asyncio.run(run_window(lambda: create_async_engine(url), rec.client(), **_kwargs()))  # type: ignore[arg-type]
         span = asyncio.run(_one(url, f"SELECT first_era5_date, last_era5_date FROM grid_bucket_series "
                                      f"WHERE grid_bucket = {stale}"))
+    # The forward gap from 2021 starts with the once-per-window 90-day re-fetch behind the span's end.
     starts = {start for _, start, _ in rec.requests}
-    assert "2021-01-01" not in starts and "2024-01-01" in starts
-    assert result["fill"]["chunks"] == 1  # type: ignore[index]
-    assert tuple(span) == (date(2024, 1, 1), date(2027, 1, 10))  # type: ignore[arg-type]
+    assert "2020-10-03" in starts
+    assert result["prune"] == {"incident_series_kept": 1, "deleted_rows": 0, "archive": {
+        "years_moved": 0, "rows_deleted": 0, "years_refused": 0, "partial_years_kept": 0}}
+    assert tuple(span) == (date(2015, 1, 1), date(2027, 1, 10))  # type: ignore[arg-type]
 
 
 @requires_pg
