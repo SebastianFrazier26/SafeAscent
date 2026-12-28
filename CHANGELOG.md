@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Sentry: no server file paths or command line - 2026-12-23
+
+- Owner ruling 2026-12-23. `app.observability.scrub` now cuts every stack frame's `abs_path` (and `filename` when the SDK fell back to an absolute path, as for `__main__` scripts) to the import-relative filename, falling back to the basename; the frame's `module` keeps the dotted path. It also drops the argv integration's `extra["sys.argv"]`. `scrub_span` drops a segment span's `process.command_args` and cuts absolute `code.file.path`/`code.filepath` the same way. `server_name` (the container hostname on Railway) and `modules` (package versions) are kept.
+- Tests: a synthetic event and span with Linux/Windows absolute paths and an argv, plus the two end-to-end capture tests now asserting this checkout's directory and `sys.prefix` (derived at runtime, so path-independent) and the argv keys are absent.
+- Frontend unchanged: the browser SDK sends bundle URLs, not file-system paths, and has no argv.
+
+### Observability tests: path-proof personal-data marker - 2026-12-23
+
+- `test_a_captured_error_carries_no_personal_data` and `test_a_traced_request_carries_no_personal_data` planted the word `private` as personal data, then failed in any checkout under a path containing it (macOS `/private/tmp` worktrees): Sentry frame `abs_path` and `sys.argv`/`process.command_args` carry the checkout path. They now plant a unique token (`MARKER`) that can't occur in a path; the assertions are unchanged. Test-only, `app/observability.py` untouched.
+
 ### R3o: open points replace the AAC points Google geocoded - 2026-12-22
 
 - Owner ruling 2026-12-22: "If open source options EXIST then yes we should replace them. If they dont we'll fallback to using googles." New rule `r3o` (`python -m app.data.repair r3o [--apply]`, rule `r3o-v1`; not `r3-…`, which R3 reads as its own): an AAC snapshot point with 5+ decimals that is not exactly its linked MP location's point takes, in order, its route link's catalog point, a confident GNIS-summit then MP-area name match in its own state (exact folded name key, one place within 2 km, within 25 km of the Google point), the cached Nominatim answer, else keeps the Google point labelled `google_fallback`. Ambiguous and far matches go to `r3o-review-export`/`r3o-review-import` (`r3o-review-v1`; picks a listed candidate or `google_fallback`; never narrative or person names). Never over an owner decision (`r3-review-*`, `r3o-review-*`) or a point another rule or a hand edit moved. Every change audited; dry run by default; idempotent.
