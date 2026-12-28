@@ -8,7 +8,8 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "0011_exposure_index"
-down_revision = "0015_story_death_tags"
+# Chain order (re-chain 2026-12-23): 0015 -> 0016 -> 0011, so the trigram indexes reach production before the weather window.
+down_revision = "0016_search_trgm_indexes"
 branch_labels = None
 depends_on = None
 
