@@ -72,6 +72,8 @@ class Accident(Base):
     year_hi = Column(SmallInteger, nullable=True)
     geocode_precision = Column(Text, nullable=True)
     geocode_method = Column(Text, nullable=True)
+    # Migration 0020 (rule r3o): open source of a once-Google AAC point, or google_fallback.
+    coord_source = Column(Text, nullable=True)
     country = Column(Text, nullable=True)
     activity_class = Column(Text, nullable=True)
     activity_rule_version = Column(Text, nullable=True)
@@ -89,6 +91,9 @@ class Accident(Base):
     exp_rule_version = Column(Text, nullable=True)
     # Migration 0007: IANA zone of the point; NULL = not yet resolved or unresolvable.
     tz = Column(Text, nullable=True)
+    # Migration 0019: exact/likely (r2l lookup day), assumed_mid_month (r2m), else NULL. Mapping it
+    # means this code deploys only after 0019 is on prod.
+    date_confidence = Column(Text, nullable=True)
 
     # PostGIS geography column (automatically populated by database trigger)
     coordinates = Column(Geography(geometry_type="POINT", srid=4326, spatial_index=False), nullable=True)

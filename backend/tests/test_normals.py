@@ -170,10 +170,11 @@ def test_a_doy_variable_needs_eight_usable_years():
 def test_plan_derives_complete_buckets_and_buys_only_the_missing_years():
     due = [(1, "A"), (2, "A"), (3, "A")]
     complete = {1: set(range(2016, 2026)), 2: set(range(2023, 2026)), 3: set(range(2016, 2025))}
-    assert plan_buckets(due, complete, 2016, 2025) == [
-        BucketPlan(1, "A", None), BucketPlan(2, "A", (2016, 2022)), BucketPlan(3, "A", (2025, 2025)),
+    assert plan_buckets(due, complete, {}, 2016, 2025) == [
+        BucketPlan(1, "A", (), True), BucketPlan(2, "A", ((2016, 2022),), False),
+        BucketPlan(3, "A", ((2025, 2025),), False),
     ]
-    assert plan_buckets([(4, "A")], {}, 2016, 2025) == [BucketPlan(4, "A", (2016, 2025))]
+    assert plan_buckets([(4, "A")], {}, {}, 2016, 2025) == [BucketPlan(4, "A", ((2016, 2025),), False)]
 
 
 TODAY = date(2026, 9, 28)
@@ -372,7 +373,8 @@ def test_stopgap_rows_never_count_as_coverage_and_only_the_missing_year_is_bough
     assert jan[0][1:] == ("open_meteo_era5_seamless", 2400.0)
     # 365 days -> ceil(365 / 14) = 27 units.
     assert (result["bought_buckets"], result["units_billed"]) == (1, 27)
-    assert log == [("ok", 27, 12, 0)]
+    # The paid batch archives its one year; the free compute batch writes the 12 normals.
+    assert log == [("ok", 27, 1, 0), ("ok", 0, 12, 0)]
     # Bought normals years are not written into the conditions table.
     assert stored_after == [(0,)]
 
@@ -440,7 +442,7 @@ def test_each_billable_normals_attempt_is_recorded_and_rate_limits_are_not(statu
         result = asyncio.run(_run(url, handler, sleep=lambda s: None))
         log = asyncio.run(_fetch(url, LOG_SQL))
     assert result["bought_buckets"] == 1
-    assert log == [("ok", cost, 12, 0)]
+    assert log == [("ok", cost, 1, 0), ("ok", 0, 12, 0)]
 
 
 class _Killed(BaseException):

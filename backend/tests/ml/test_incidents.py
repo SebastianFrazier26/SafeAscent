@@ -182,6 +182,15 @@ def test_flags_carry_ski_approach_and_llm_link():
     assert p.flags == frozenset({"ski_approach", "llm_link"})
 
 
+def test_flags_carry_the_date_confidence_tags_and_the_weight_rides_along():
+    likely = place(row(date_confidence="likely", weight=0.5), AREAS)
+    assert likely.flags == frozenset({"likely_date"}) and likely.weight == 0.5
+    mid = place(row(date=date(1998, 3, 15), date_precision="month", date_confidence="assumed_mid_month"), AREAS)
+    # Still a month placement: the 15th is never read as the day.
+    assert mid.flags == frozenset({"assumed_mid_month"}) and (mid.lo, mid.hi) == (date(1998, 3, 1), date(1998, 4, 1))
+    assert place(row(date_confidence="exact"), AREAS).flags == frozenset()
+
+
 def test_a_multi_fatal_accident_counts_the_owners_one_and_a_half():
     from app.ml import incidents
 

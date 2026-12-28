@@ -23,7 +23,14 @@ from datetime import date, datetime, time, timedelta, timezone
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from app.pipelines.open_meteo import ArchiveClient, AttemptOutcome, Location, LocationResponse, OpenMeteoError
+from app.pipelines.open_meteo import (
+    ArchiveClient,
+    AttemptOutcome,
+    Location,
+    LocationResponse,
+    OpenMeteoError,
+    OpenMeteoKeyRefused,
+)
 
 PRO_WINDOW_DAYS = 30
 JANUARY_EARLIEST_DAY = 10
@@ -194,6 +201,7 @@ class PaidFetch:
     billed: float
     problem: str | None
     budget_exhausted: bool
+    key_refused: bool = False
 
 
 async def paid_fetch(
@@ -242,6 +250,8 @@ async def paid_fetch(
     try:
         # In a thread: the client is synchronous, and on_attempt's DB write needs the loop free.
         responses = await asyncio.to_thread(client.fetch, list(locations), start, end, on_attempt=on_attempt)
+    except OpenMeteoKeyRefused as exc:
+        return PaidFetch([], billed, str(exc), False, key_refused=True)
     except OpenMeteoError as exc:
         return PaidFetch([], billed, str(exc), False)
     except _BudgetExhausted:

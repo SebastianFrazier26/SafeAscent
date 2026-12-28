@@ -221,10 +221,11 @@ def test_stability_scores_with_training_counts_only(monkeypatch):
     real = Fitted.summarize
     checked = []
 
-    def strict(self, cells, y_own, thresholds):
+    def strict(self, cells, y_own, thresholds, y_own_evidence=None):
         assert np.array_equal(y_own, self.y_train)
+        assert y_own_evidence is not None and np.array_equal(y_own_evidence, self.evidence_train)
         checked.append(bool((~self.train_mask).any()))
-        return real(self, cells, y_own, thresholds)
+        return real(self, cells, y_own, thresholds, y_own_evidence)
 
     monkeypatch.setattr(Fitted, "summarize", strict)
     stability(synthetic_raw(seed=33, n_areas=60), ModelParams(), NEUTRAL, cutoff=None, n_subsamples=2)
@@ -299,20 +300,20 @@ def test_levels_must_also_cover_on_borrowed_evidence_only_cells(monkeypatch):
     good = fold_results_toy(calibrated=True)[0]
     R = tuning_mod._cat(good)
     # The toy has no own incidents anywhere; give half the cells some so there is a borrowed-only subgroup.
-    R = dataclasses.replace(R, y_own=np.where(np.arange(len(R.y_own)) % 2 == 0, 1.0, 0.0))
+    R = dataclasses.replace(R, y_own_evidence=np.where(np.arange(len(R.y_own_evidence)) % 2 == 0, 1.0, 0.0))
     keep = ~R.insufficient
     conf = np.where(keep, "high", "insufficient").astype(object)
 
-    # Pooled coverage is fine; the borrowed-only subgroup (y_own == 0) is badly under-covered.
+    # Pooled coverage is fine; the borrowed-only subgroup (y_own_evidence == 0) is badly under-covered.
     def fake_cov(obs, shape, rate, scale, phi):
-        return 0.30 if len(obs) == int((keep & (R.y_own <= 0)).sum()) else 0.90
+        return 0.30 if len(obs) == int((keep & (R.y_own_evidence <= 0)).sum()) else 0.90
 
     monkeypatch.setattr(tuning_mod, "interval_coverage", fake_cov)
     monkeypatch.setattr(tuning_mod, "calibration", lambda mu, obs: type("C", (), {"passed": True})())
-    assert (R.y_own <= 0).any() and (R.y_own > 0).any()
+    assert (R.y_own_evidence <= 0).any() and (R.y_own_evidence > 0).any()
     assert tuning_mod._levels_pass(R, conf, keep, 1.0) is False
     # With every cell carrying own-incident mass there is no borrowed subgroup to fail.
-    R2 = dataclasses.replace(R, y_own=np.ones_like(R.y_own))
+    R2 = dataclasses.replace(R, y_own_evidence=np.ones_like(R.y_own_evidence))
     assert tuning_mod._levels_pass(R2, conf, keep, 1.0) is True
 
 
