@@ -49,9 +49,9 @@ FROM (
     ('0015', 'internal.story_death_tags'),
     ('0021', 'internal.weather_archive')),
   -- Chain order, not number order (owner ruling 2026-12-21, mig-order; main session 2026-12-22): 0010s,
-  -- 0014, 0015 and (re-chain 2026-12-23) 0016, 0017, 0020 and 0021 run between 0010 and 0011. verify_roles_phase2.sql ranks the same way.
+  -- 0014, 0015 and (re-chain 2026-12-23) 0016, 0017, 0020, 0021 and 0019 run between 0010 and 0011. verify_roles_phase2.sql ranks the same way.
   blocks AS (
-    SELECT rev, CASE rev WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 WHEN '0016' THEN 10.4 WHEN '0017' THEN 10.5 WHEN '0020' THEN 10.6 WHEN '0021' THEN 10.7 ELSE rev::numeric END AS rank,
+    SELECT rev, CASE rev WHEN '0010s' THEN 10.1 WHEN '0014' THEN 10.2 WHEN '0015' THEN 10.3 WHEN '0016' THEN 10.4 WHEN '0017' THEN 10.5 WHEN '0020' THEN 10.6 WHEN '0021' THEN 10.7 WHEN '0019' THEN 10.8 ELSE rev::numeric END AS rank,
            bool_and(to_regclass(rel) IS NOT NULL) AS complete, bool_or(to_regclass(rel) IS NOT NULL) AS present
     FROM objects GROUP BY rev)
   SELECT coalesce((SELECT string_agg(p, '; ' ORDER BY b.rev, p)
@@ -282,6 +282,14 @@ BEGIN
     GRANT UPDATE (coord_source) ON public.accidents TO ingest;
   END IF;
 END $$;
+
+-- Date confidence (0019). A column, not a relation, so it is gated on the column itself, not on
+-- the block list. r2l/r2m write it through the repair framework like every repair column.
+SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.accidents'::regclass
+               AND attname = 'date_confidence' AND NOT attisdropped) AS at_0019 \gset
+\if :at_0019
+GRANT UPDATE (date_confidence) ON public.accidents TO ingest;
+\endif
 
 RESET ROLE;
 COMMIT;

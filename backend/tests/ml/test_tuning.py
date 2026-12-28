@@ -220,10 +220,11 @@ def test_stability_scores_with_training_counts_only(monkeypatch):
     real = Fitted.summarize
     checked = []
 
-    def strict(self, cells, y_own, thresholds):
+    def strict(self, cells, y_own, thresholds, y_own_evidence=None):
         assert np.array_equal(y_own, self.y_train)
+        assert y_own_evidence is not None and np.array_equal(y_own_evidence, self.evidence_train)
         checked.append(bool((~self.train_mask).any()))
-        return real(self, cells, y_own, thresholds)
+        return real(self, cells, y_own, thresholds, y_own_evidence)
 
     monkeypatch.setattr(Fitted, "summarize", strict)
     stability(synthetic_raw(seed=33, n_areas=60), ModelParams(), NEUTRAL, cutoff=None, n_subsamples=2)

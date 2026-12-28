@@ -127,6 +127,7 @@ module = [
     "app.data.repair.sources",
     "app.data.repair.review",
     "app.data.repair.dates",
+    "app.data.repair.date_lookups",
     "app.data.repair.__main__",
     "app.data.repair.checks",
     "app.data.repair.severity",

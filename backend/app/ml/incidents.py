@@ -19,6 +19,11 @@ from app.ml.cells import NEAREST_AREA_KM, TRUSTED_FOR_CELLS, TYPE_GROUPS
 from app.pipelines.geo import haversine_km
 from app.pipelines.gnis import state_code
 
+# Owner 2026-12-22: lookup days a source only probably gives are counted, tagged so a run can
+# drop them (exclude_flags) or weight them (DatePolicy in dataset).
+LIKELY_DATE_FLAG = "likely_date"
+MID_MONTH_FLAG = "assumed_mid_month"
+
 MULTI_FATAL_LEVEL = "multi_fatal"
 MULTI_FATAL_MIN_DEATHS = 2
 # Owner rulings 2026-12-21: an accident with several deaths is one accident with a top severity,
@@ -84,6 +89,8 @@ class IncidentRow:
     weight: float = 1.0
     # accidents.year: the only year a non-AAC year-precision row with no date carries.
     year: int | None = None
+    # 0019: 'exact'/'likely' (a day found by the reviewed lookups), 'assumed_mid_month', or None.
+    date_confidence: str | None = None
 
 
 @dataclass(frozen=True)
@@ -170,7 +177,12 @@ def place(row: IncidentRow, areas: AreaLookup) -> Placement:
     span = interval(row)
     flags = frozenset(
         f
-        for f, on in (("ski_approach", row.inclusion_flag == APPROACH_FLAG), ("llm_link", row.link_method == "llm"))
+        for f, on in (
+            ("ski_approach", row.inclusion_flag == APPROACH_FLAG),
+            ("llm_link", row.link_method == "llm"),
+            (LIKELY_DATE_FLAG, row.date_confidence == "likely"),
+            (MID_MONTH_FLAG, row.date_confidence == "assumed_mid_month"),
+        )
         if on
     )
     month = (

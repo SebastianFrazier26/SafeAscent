@@ -53,6 +53,13 @@ class CellPost:
     blend_geo: F64
     y_own: F64  # pre-flight F32: carried, never reconstructed from shape - kappa*pi
     chain: dict[str, F64] = field(default_factory=dict)
+    # Evidence mass (likely days at DatePolicy.likely_evidence_weight); None means y_own. Only the
+    # confidence word's evidence counts read it; shape and rate use y_own.
+    y_own_evidence: F64 | None = None
+
+    @property
+    def evidence_own(self) -> F64:
+        return self.y_own if self.y_own_evidence is None else self.y_own_evidence
 
 
 def nb_loglik(kappa: float, O: F64, E: F64, parent: F64) -> float:  # noqa: E741 (O is the interface name)
@@ -173,6 +180,23 @@ class _Table:
         return found, rows
 
 
+def _group_sums(keys: I64, y: F64) -> tuple[I64, F64]:
+    """(sorted keys, sum of y per key) over keys >= 0, grouped as _level groups O."""
+    ok = keys >= 0
+    uniq, inv = np.unique(keys[ok], return_inverse=True)
+    sums: F64 = np.bincount(inv, weights=y[ok], minlength=uniq.size).astype(np.float64)
+    return uniq.astype(np.int64), sums
+
+
+def _sums_at(table: tuple[I64, F64], q: I64) -> F64:
+    keys, sums = table
+    if keys.size == 0:
+        return np.zeros(q.size)
+    pos = np.clip(np.searchsorted(keys, q), 0, keys.size - 1)
+    out: F64 = np.where(keys[pos] == q, sums[pos], 0.0)
+    return out
+
+
 def _ratio(num: F64, den: F64) -> F64:
     return np.asarray(num / den, dtype=np.float64)
 
@@ -209,6 +233,13 @@ class EbFit:
     kappa_arch: float
     kappa_cell: float
     blend: bool
+    # Per level ("state", "region", "area", "arch"): each group's evidence mass, summed like O but
+    # from y_evidence. Empty means evidence equals O. Only the chain (n_eff) reads it.
+    evidence_obs: dict[str, tuple[I64, F64]] = field(default_factory=dict)
+
+    def _ev(self, level: str, q: I64, obs: F64) -> F64:
+        table = self.evidence_obs.get(level)
+        return obs if table is None else _sums_at(table, q)
 
     def prior(self, cells: CellData, arch_of_area: I64) -> tuple[F64, F64, F64, dict[str, F64]]:
         """Cell prior mean and variance (blend_moments), the geo blend weight and the per-level chain,
@@ -225,22 +256,34 @@ class EbFit:
         k_sh, k_rt, k_O, k_E = _theta(_Table.of(self.arch), ak, nat, nat_v, self.kappa_arch)
         use_arch = (ak >= 0) & self.blend
         prior, prior_var, bgeo = blend_moments(a_sh, a_rt, k_sh, k_rt, use_arch)
+        # The chain's O are evidence mass (n_eff only); the shapes above already used the fit's O.
         chain = {
-            "omega_area": a_E / a_rt, "O_area": a_O,
-            "omega_region": r_E / r_rt, "O_region": r_O,
-            "omega_state": s_E / s_rt, "O_state": s_O,
-            "omega_arch": np.where(use_arch, k_E / k_rt, 0.0), "O_arch": np.where(use_arch, k_O, 0.0),
+            "omega_area": a_E / a_rt, "O_area": self._ev("area", a, a_O),
+            "omega_region": r_E / r_rt, "O_region": self._ev("region", rg, r_O),
+            "omega_state": s_E / s_rt, "O_state": self._ev("state", st, s_O),
+            "omega_arch": np.where(use_arch, k_E / k_rt, 0.0),
+            "O_arch": np.where(use_arch, self._ev("arch", ak, k_O), 0.0),
         }
         return prior, prior_var, bgeo, chain
 
-    def cell_posterior(self, cells: CellData, y_own: F64, mu0: F64, arch_of_area: I64) -> CellPost:
+    def cell_posterior(self, cells: CellData, y_own: F64, mu0: F64, arch_of_area: I64,
+                       y_own_evidence: F64 | None = None) -> CellPost:
         _check_counts("y_own", y_own, cells.n)
         _check_counts("mu0", mu0, cells.n)
+        if y_own_evidence is not None:
+            _check_evidence("y_own_evidence", y_own_evidence, y_own)
         prior, prior_var, bgeo, chain = self.prior(cells, arch_of_area)
         kp = _floored_kappa(self.kappa_cell, prior, prior_var)
         shape = np.asarray(y_own + kp * prior, dtype=np.float64)
         rate = np.asarray(mu0 + kp, dtype=np.float64)
-        return CellPost(GammaPost(shape, rate), prior, _ratio(mu0, rate), bgeo, y_own, chain)
+        return CellPost(GammaPost(shape, rate), prior, _ratio(mu0, rate), bgeo, y_own, chain, y_own_evidence)
+
+
+def _check_evidence(name: str, ev: F64, y: F64) -> None:
+    _check_counts(name, ev, y.size)
+    # Evidence is a down-weighted copy of the counts, never more than them.
+    if np.any(ev > y * (1 + 1e-12) + 1e-12):
+        raise ValueError(f"{name} exceeds the counts it down-weights")
 
 
 def _moments_of(level: Level, keys: I64, fallback: F64, fallback_var: F64) -> tuple[F64, F64]:
@@ -251,9 +294,13 @@ def _moments_of(level: Level, keys: I64, fallback: F64, fallback_var: F64) -> tu
     return mean, var
 
 
-def fit_eb(cells: CellData, y: F64, mu0: F64, arch_of_area: I64, *, blend: bool = True) -> EbFit:
+def fit_eb(cells: CellData, y: F64, mu0: F64, arch_of_area: I64, *, blend: bool = True,
+           y_evidence: F64 | None = None) -> EbFit:
+    """y_evidence (likely days down-weighted) feeds only the chain's evidence mass; the fit uses y."""
     _check_counts("y", y, cells.n)
     _check_counts("mu0", mu0, cells.n)
+    if y_evidence is not None:
+        _check_evidence("y_evidence", y_evidence, y)
     if not mu0.sum() > 0 or not y.sum() > 0:
         # A zero national ratio would make every prior 0, i.e. "safe" with no evidence; refuse.
         raise ValueError("fit_eb needs positive total exposure and at least one event")
@@ -270,4 +317,8 @@ def fit_eb(cells: CellData, y: F64, mu0: F64, arch_of_area: I64, *, blend: bool 
     partial = EbFit(national, national_var, state, region, area, arch, k_s, k_r, k_a, k_k, 1.0, blend)
     prior, _, _, _ = partial.prior(cells, arch_of_area)
     k_c = ml_kappa(y, mu0, prior)
-    return EbFit(national, national_var, state, region, area, arch, k_s, k_r, k_a, k_k, k_c, blend)
+    ev: dict[str, tuple[I64, F64]] = {}
+    if y_evidence is not None:
+        ev = {"state": _group_sums(st, y_evidence), "region": _group_sums(rg, y_evidence),
+              "area": _group_sums(a, y_evidence), "arch": _group_sums(_arch_keys(cells, arch_of_area), y_evidence)}
+    return EbFit(national, national_var, state, region, area, arch, k_s, k_r, k_a, k_k, k_c, blend, ev)

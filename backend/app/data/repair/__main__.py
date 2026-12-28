@@ -10,8 +10,8 @@ from collections.abc import Awaitable, Callable
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.data.repair import (
-    activity, area_weekly, d3_apply, dates, death_tags, dedupe, experience, facts_fallback, geocode, legacy_links,
-    open_points, severity,
+    activity, area_weekly, d3_apply, date_lookups, dates, death_tags, dedupe, experience, facts_fallback, geocode,
+    legacy_links, open_points, severity,
 )
 
 Step = Callable[[AsyncConnection, argparse.Namespace], Awaitable[dict[str, object]]]
@@ -22,6 +22,9 @@ STEPS: dict[str, Step] = {
     "r9-import": severity.run_r9_import,
     "r1-export": severity.run_r1_export,
     "r1-import": severity.run_r1_import,
+    "r2l": date_lookups.run_r2l,
+    "r2l-export": date_lookups.run_r2l_export,
+    "r2m": date_lookups.run_r2m,
     "r1v2": dates.run_r1v2,
     "r1v2-backtest": dates.run_r1v2_backtest,
     "r1v2-export": severity.run_r1v2_export,
@@ -67,7 +70,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--apply", action="store_true", help="write changes (default: dry run)")
     parser.add_argument(
         "--review-file",
-        help="decisions CSV for *-import steps (mf-tags-import: accidents absent from the file keep any tag they hold)",
+        help="decisions CSV for *-import steps (mf-tags-import: accidents absent from the file keep any tag they hold); "
+        "r2l/r2l-export/r2m: the reviewed date-lookup CSV",
     )
     parser.add_argument("--out", help="output path for *-export steps")
     parser.add_argument("--kept-file", help="d3-links: the kept-link proposals CSV (held_links_v2 --kept-out)")

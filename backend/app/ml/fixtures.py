@@ -338,7 +338,8 @@ def permute_problem(cells: CellData, counts: Any, perm: NDArray[np.int64]) -> tu
     perm = np.asarray(perm, dtype=np.int64)
     if np.sort(perm).tolist() != list(range(cells.n)):
         raise ValueError("perm must be a permutation of the cells")
-    return cells.take(perm), dataclasses.replace(counts, y=counts.y[perm])
+    ev = None if counts.y_evidence is None else counts.y_evidence[perm]
+    return cells.take(perm), dataclasses.replace(counts, y=counts.y[perm], y_evidence=ev)
 
 
 # Two states per state group (Colorado's group holds only CO), so every spatial fold holds out real areas.
@@ -436,7 +437,7 @@ def toy_fold_result(shape: Any, rate: Any, scale: Any, obs: Any, dist: Any) -> A
         insufficient=np.zeros(n, dtype=np.bool_), zero_history=np.zeros(n, dtype=np.bool_),
         group=np.zeros(n, dtype=np.int64), routes=f64(10.0), evidence_dist=dist,
         geo_evidence=np.ones(n, dtype=np.bool_), percentile=f64(50.0), n_eff_geo=f64(20.0),
-        n_eff_feature=f64(1.0), y_own=f64(0.0))
+        n_eff_feature=f64(1.0), y_own_evidence=f64(0.0))
 
 
 TOY_TIERS = ((40.0, 6000), (8.0, 2000), (2.0, 600))
