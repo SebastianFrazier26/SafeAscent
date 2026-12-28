@@ -74,6 +74,6 @@ def test_0011_downgrade_refuses_while_rows_exist():
     with migrated_db(revision=PIN, seed_sql=SEED) as name:
         run_sql(name, _row())
         with pytest.raises(RuntimeError, match="refusing to downgrade 0011"):
-            command.downgrade(_alembic_cfg(name), "0010_accident_route_links")
+            command.downgrade(_alembic_cfg(name), "-1")
         run_sql(name, "DELETE FROM internal.exposure_index")
-        command.downgrade(_alembic_cfg(name), "0010_accident_route_links")
+        command.downgrade(_alembic_cfg(name), "-1")

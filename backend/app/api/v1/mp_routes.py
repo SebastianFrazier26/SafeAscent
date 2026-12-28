@@ -910,6 +910,7 @@ async def get_route_accidents(
             source, state, mountain, activity, age_range, tags, elevation_meters,
             mp_route_id,
             distance_km,
+            coord_source,
             COUNT(*) OVER () AS total_count
         FROM (
             SELECT
@@ -958,7 +959,7 @@ async def get_route_accidents(
     for accident in accidents:
         (accident_id, acc_date, acc_lat, acc_lon, description, acc_type, severity,
          location, route_name, source, state, mountain, activity, age_range,
-         tags, elevation_m, acc_mp_route_id, distance_km, _total) = accident
+         tags, elevation_m, acc_mp_route_id, distance_km, coord_source, _total) = accident
 
         # Calculate impact score based on proximity (closer = higher score)
         # Using exponential decay: 100 * e^(-distance/10)
@@ -994,7 +995,12 @@ async def get_route_accidents(
             "age_range": age_range,
             "tags": tags,
             "elevation_meters": round(elevation_m) if elevation_m else None,
-            "coordinates": {"lat": acc_lat, "lon": acc_lon} if acc_lat is not None and acc_lon is not None else None,
+            # A google_fallback point is Google Geocoding content, which Google's terms bar showing
+            # on a non-Google map (r3o, 2026-12-22); the distance derived from it stays.
+            "coordinates": (
+                {"lat": acc_lat, "lon": acc_lon}
+                if acc_lat is not None and acc_lon is not None and coord_source != "google_fallback" else None
+            ),
         })
 
     # Get location name if available
