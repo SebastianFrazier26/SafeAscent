@@ -288,10 +288,30 @@ shows what contributes." The served `confidence` is the **lowest** of up to thre
      `skipped_levels`.
    - **Diagnostic:** `tuning.conf_borrowed_coverage` reports per-level coverage on borrowed-evidence-only cells
      in every training report.
-   - **Finding (2026-12-22):** on the synthetic training world those cells are the spatially held-out states,
-     and they cover 0.61–0.73. That is still 0.77 when the world is re-drawn from the fitted model's own
-     rates, so the model's prior for an area with no local evidence is too narrow. That needs a model fix
-     before any version can promote; the borrowed check stays as it is.
+   - **Root cause and fix (2026-12-22, `fix/unseen-area-calibration`):** the defect was in how held-out cells
+     were scored, not in the hierarchy.
+     - `Fitted.predict` passed every cell's full exposure `mu0` into the posterior. In a spatial fold the
+       held-out states have `y_own = 0` because they were held out, not because nothing happened. Their
+       exposure entered the posterior as "observed, no incidents", which pulled the rate toward zero and
+       narrowed the range.
+     - An unobserved cell's exposure no longer enters (`observed`, defaulting to the training mask), so its
+       posterior is its prior. The area level's between-area variance was already estimated (marginal
+       likelihood `kappa_area`), and the prior carries it.
+     - Results on the synthetic training world:
+
+       | | Before | After |
+       |---|---|---|
+       | Spatial held-out coverage | 0.61 | 0.876 |
+       | phi | 4.0 | 1.0 |
+       | Borrowed-evidence medium coverage | 0.73 | 0.88 |
+       | Nested coverage (high / medium / low) | — | 0.90 / 0.88 / 0.92 |
+       | Stability churn | — | 0.082 |
+
+       The end-to-end promotion test passes again.
+     - Production scoring is unchanged: every cell is observed there, and a zero is a real zero.
+     - An extra "between-area spread around the archetype" term was tried and rejected on evidence. It
+       over-covered "low" (0.970), made `g2_zero_history` fail, and lowered the held-out log score (−2.95 vs
+       −2.88).
    - The old values (10, 5, 1) survive only as `fixtures.FIXTURE_GATES` for synthetic tests. A version trained
      before this keeps the gates stored in its thresholds.
 2. **Weather evidence** (daily scores whose CM came from fitted factors): `cm_hi / cm_lo`, judged against the

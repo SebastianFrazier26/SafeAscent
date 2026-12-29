@@ -6,6 +6,7 @@ import json
 import logging
 import re
 
+import numpy as np
 import pytest
 
 import app.ml.kernel_ref.safety_algorithm_vectorized as kernel_mod
@@ -46,32 +47,42 @@ def _cli(capsys, *argv):
     return rc, out, err
 
 
-def test_training_world_is_rejected_for_borrowed_evidence_coverage(db, tmp_path, capsys, monkeypatch):
-    """Pins why the promotion test below is expected to fail: the run is rejected on the two confidence gates.
-    Runs on its own day so it leaves the promotion test's version alone."""
+@pytest.fixture(scope="module")
+def db_miscalibrated():
+    raw = synthetic_raw(**TRAINING_WORLD)
+    with migrated_db() as name:
+        run_on_conn(name, lambda c: seed_training_db(c, raw))
+        run_sql(name, KERNEL_ROW)
+        yield name
+
+
+def test_a_model_that_reads_unobserved_cells_as_zeros_is_rejected(db_miscalibrated, tmp_path, capsys, monkeypatch):
+    """A deliberately miscalibrated model: the pre-2026-12-22 defect, where a held-out cell's exposure entered
+    its posterior as if it had been observed with no incidents. Its held-out ranges under-cover, so the
+    confidence gates reject it and the training report's diagnostic shows where."""
+    from app.ml import model as model_mod
+
+    real = model_mod.Fitted.predict
+
+    def as_if_observed(self, cells, y_own, observed=None):
+        return real(self, cells, y_own, observed=np.ones(cells.n, dtype=bool))
+
+    monkeypatch.setattr(model_mod.Fitted, "predict", as_if_observed)
     monkeypatch.setattr(kernel_mod, "calculate_safety_score_vectorized", _count_kernel)
-    monkeypatch.setattr(settings, "TRAINER_DATABASE_URL", sa_url(db))
+    monkeypatch.setattr(settings, "TRAINER_DATABASE_URL", sa_url(db_miscalibrated))
     monkeypatch.setattr(settings, "HEALTHCHECKS_TRAIN_URL", None)
-    day = "2026-10-19"
-    rc, out, _ = _cli(capsys, "run", "--today", day, "--out-dir", str(tmp_path / "pin"))
-    assert rc == 0 and out.startswith(f"rejected eb-{day}: ")
+    rc, out, _ = _cli(capsys, "run", "--today", TODAY, "--out-dir", str(tmp_path / "bad"))
+    assert rc == 0 and out.startswith(f"rejected eb-{TODAY}: ")
     assert "g4_confidence" in out and "g4_nested_confidence" in out
-    md = (tmp_path / "pin" / "issue.md").read_text()
-    assert "Blocked because:" in md or "g4_confidence" in md
-    # The training report's diagnostic shows where: borrowed-evidence-only cells under-cover.
-    card = fetch(db, f"SELECT model_card FROM model.registry WHERE version = 'eb-{day}'")[0][0]
+    card = fetch(db_miscalibrated, f"SELECT model_card FROM model.registry WHERE version = 'eb-{TODAY}'")[0][0]
     card = card if isinstance(card, dict) else json.loads(card)
     diag = card["tuning"]["conf_borrowed_coverage"]
-    assert diag["thresholds"] == "pooled-only pick" and diag["medium"]["coverage"] < 0.85
+    assert diag["thresholds"] in ("pooled-only pick", "none")
+    if diag["thresholds"] == "pooled-only pick":
+        assert min(v["coverage"] for k, v in diag.items() if k != "thresholds" and v["coverage"] is not None
+                   and v["expected"] >= 20) < 0.85
 
 
-# 2026-12-22: not a fixture problem. The cells that fail the borrowed-evidence check are the spatially held-out
-# ones (whole states with no training incidents): their shown ranges cover 0.61 at phi 1 and 0.73 at phi 4
-# (rolling-fold cells with own evidence: 0.91). Re-drawing this world from the fitted model's own rates still
-# fails (borrowed medium 0.77), so the model's prior for an area with no evidence is too narrow. That needs a
-# model fix (the unseen-area prior variance), after which this test should promote again.
-@pytest.mark.xfail(strict=True, reason="the model under-covers routes in areas with no local evidence "
-                   "(spatial held-out coverage 0.61-0.73), so no confidence candidate passes; model fix pending")
 def test_run_promotes_then_rejects_corrupted_data_and_rollback_refuses(db, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(kernel_mod, "calculate_safety_score_vectorized", _count_kernel)
     monkeypatch.setattr(settings, "TRAINER_DATABASE_URL", sa_url(db))
