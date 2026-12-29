@@ -24,10 +24,14 @@ REPAIRABLE_FIELDS = frozenset(
         "inclusion_flag", "incident_group_id", "is_canonical", "severity_scale", "excluded_reason",
         "source_url", "exp_years_climbing", "exp_stated_level", "exp_first_season", "guided",
         "exp_rule_version",
+        # 0019: how a repaired AAC day was found (r2l) or assumed (r2m).
+        "date_confidence",
         # R3 (r3-v5) clears a link whose point contradicts the row's state; D3 (d3-kept-v1) moves an owner-reviewed one.
         "mp_route_id",
         # D3 (d3-state-v1, owner 2026-12-21): the reviewed backfill fills a blank state, never replaces one.
         "state",
+        # r3o (0020): which open source replaced a Google point, or google_fallback.
+        "coord_source",
     }
 )
 READABLE_COLUMNS = REPAIRABLE_FIELDS | {

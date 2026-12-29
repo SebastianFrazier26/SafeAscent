@@ -437,7 +437,7 @@ def test_spatially_held_out_ranges_cover_as_shown():
     raw = synthetic_raw(0, n_areas=120)
     res = [run_fold(prepare(raw, f), ModelParams(), NEUTRAL) for f in spatial_folds(raw.production_cutoff)]
     R = _cat(res)
-    sel = ~R.insufficient & (R.y_own <= 0)
+    sel = ~R.insufficient & (R.y_own_evidence <= 0)
     assert sel.sum() > 500
     cov = interval_coverage(R.obs[sel], R.shape[sel], R.rate[sel], R.scale[sel], 1.0)
     assert 0.85 <= cov <= 0.97, cov

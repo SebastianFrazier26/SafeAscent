@@ -10,7 +10,8 @@ from collections.abc import Awaitable, Callable
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.data.repair import (
-    activity, area_weekly, d3_apply, dates, death_tags, dedupe, experience, facts_fallback, geocode, legacy_links, severity,
+    activity, area_weekly, d3_apply, date_lookups, dates, death_tags, dedupe, experience, facts_fallback, geocode,
+    legacy_links, open_points, severity,
 )
 
 Step = Callable[[AsyncConnection, argparse.Namespace], Awaitable[dict[str, object]]]
@@ -21,6 +22,9 @@ STEPS: dict[str, Step] = {
     "r9-import": severity.run_r9_import,
     "r1-export": severity.run_r1_export,
     "r1-import": severity.run_r1_import,
+    "r2l": date_lookups.run_r2l,
+    "r2l-export": date_lookups.run_r2l_export,
+    "r2m": date_lookups.run_r2m,
     "r1v2": dates.run_r1v2,
     "r1v2-backtest": dates.run_r1v2_backtest,
     "r1v2-export": severity.run_r1v2_export,
@@ -34,6 +38,10 @@ STEPS: dict[str, Step] = {
     "r3-plot-import": geocode.run_r3_plot_import,
     "r3-ambiguous-export": geocode.run_r3_ambiguous_export,
     "r3-ambiguous-import": geocode.run_r3_ambiguous_import,
+    "r3o": open_points.run_r3o,
+    "r3o-queries": open_points.run_r3o_queries,
+    "r3o-review-export": open_points.run_r3o_review_export,
+    "r3o-review-import": open_points.run_r3o_review_import,
     "r4": activity.run_r4,
     "r4-golden-export": activity.run_r4_golden_export,
     "r4-review-export": activity.run_r4_review_export,
@@ -62,7 +70,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--apply", action="store_true", help="write changes (default: dry run)")
     parser.add_argument(
         "--review-file",
-        help="decisions CSV for *-import steps (mf-tags-import: accidents absent from the file keep any tag they hold)",
+        help="decisions CSV for *-import steps (mf-tags-import: accidents absent from the file keep any tag they hold); "
+        "r2l/r2l-export/r2m: the reviewed date-lookup CSV",
     )
     parser.add_argument("--out", help="output path for *-export steps")
     parser.add_argument("--kept-file", help="d3-links: the kept-link proposals CSV (held_links_v2 --kept-out)")
@@ -79,6 +88,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--seed", type=int, help="golden exports: draw seed (default 4 for r4, 12 for r12)")
     parser.add_argument("--scale", type=float, default=1.0, help="golden exports: multiply every stratum quota (default 1.0)")
+    parser.add_argument(
+        "--without-nominatim", action="store_true",
+        help="r3o*: leave Nominatim out (rows it would have asked about stay google_fallback) instead of refusing while queries are uncached",
+    )
+    parser.add_argument(
+        "--reviewer", choices=["owner", "agent"],
+        help="r3o-review-import (required): who decided the picks; an agent's are recorded apart from the owner's",
+    )
+    parser.add_argument(
+        "--points-file",
+        help="r3o-review-import --reviewer agent: the agent's points (source, open_lat, open_lon) for rows left at google_fallback (and state-fix cleared review rows)",
+    )
+    parser.add_argument("--gnis-file", help="r3o-review-import --points-file: GNIS DomesticNames national file (zip or txt) to check gnis: refs")
+    parser.add_argument("--state-file", help="r3o-review-import --points-file: no-state research CSV (accident_id, proposed_state) for rows with no state")
+    parser.add_argument("--nominatim-cache", help="r3o*: Nominatim cache file (default data/geocode_cache/nominatim.json)")
     return parser
 
 

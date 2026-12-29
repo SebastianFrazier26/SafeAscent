@@ -1,7 +1,7 @@
 """CV selection of everything a version freezes (P3 M6 as amended by A:151; G5): archetype K and
 weights, phi, d*, confidence thresholds, plus state-group subsample stability. Only held-out fold results
-(backtest.run_fold, which scores with y_own = fit.y_train) are read, so nothing is tuned on data it
-later scores.
+(backtest.run_fold, which scores with y_own = fit.y_train and gates "high" on its evidence twin,
+fit.evidence_train) are read, so nothing is tuned on data it later scores.
 
 Coverage is always the shown interval (posterior.interval90, the nominal/widened union) on the count
 scale, via metrics.interval_coverage, never raw PIT of the widened Gamma. Because the union only ever
@@ -88,12 +88,12 @@ class _Pooled:
     geo_evidence: NDArray[np.bool_]
     n_eff_geo: F64
     n_eff_feature: F64
-    y_own: F64
+    y_own_evidence: F64
 
 
 _FIELDS = {"obs": "obs", "shape": "shape", "rate": "rate", "scale": "scale", "mu": "mu_point", "routes": "routes",
            "evidence_dist": "evidence_dist", "insufficient": "insufficient", "geo_evidence": "geo_evidence",
-           "n_eff_geo": "n_eff_geo", "n_eff_feature": "n_eff_feature", "y_own": "y_own"}
+           "n_eff_geo": "n_eff_geo", "n_eff_feature": "n_eff_feature", "y_own_evidence": "y_own_evidence"}
 
 
 def _cat(results: list[FoldResult]) -> _Pooled:
@@ -175,7 +175,7 @@ def select_conf(results: list[FoldResult], phi: float, *, d_star: float = math.i
             for n_geo in N_GEO_GRID:
                 for n_own in N_OWN_GRID:
                     cand = Thresholds(d_star, th, tm, phi, n_high=n_high, n_geo=n_geo, n_own=n_own)
-                    conf = confidence_level(ratio, insufficient, cand, R.n_eff_geo, R.n_eff_feature, R.y_own)
+                    conf = confidence_level(ratio, insufficient, cand, R.n_eff_geo, R.n_eff_feature, R.y_own_evidence)
                     key_bytes = np.asarray(conf == "high", dtype=np.uint8).tobytes() + \
                         np.asarray(conf == "medium", dtype=np.uint8).tobytes()
                     if key_bytes not in seen:
@@ -198,7 +198,7 @@ def _levels_pass(R: _Pooled, conf: NDArray[np.object_], keep: NDArray[np.bool_],
     ok, errs = True, []
     # Borrowed-evidence-only cells (no own incident mass) are where a too-loose gate would show "high" on prior
     # strength alone; pooled coverage can hide them, so every counted level must also cover there.
-    borrowed = keep & (R.y_own <= 0) if borrowed_check else np.zeros_like(keep)
+    borrowed = keep & (R.y_own_evidence <= 0) if borrowed_check else np.zeros_like(keep)
     for lvl in ("high", "medium", "low"):
         sel = keep & (conf == lvl)
         exp = float(R.mu[sel].sum())
@@ -225,7 +225,7 @@ def level_coverage(results: list[FoldResult], th: Thresholds) -> dict[str, float
     lo, _, hi = interval90(R.shape, R.rate, th.phi)
     with np.errstate(divide="ignore", over="ignore"):
         ratio = np.asarray(hi / lo, dtype=np.float64)
-    conf = confidence_level(ratio, insufficient, th, R.n_eff_geo, R.n_eff_feature, R.y_own)
+    conf = confidence_level(ratio, insufficient, th, R.n_eff_geo, R.n_eff_feature, R.y_own_evidence)
     out: dict[str, float | None] = {}
     for lvl in ("high", "medium", "low"):
         sel = ~insufficient & (conf == lvl)
@@ -244,8 +244,8 @@ def borrowed_coverage(results: list[FoldResult], th: Thresholds) -> dict[str, di
     lo, _, hi = interval90(R.shape, R.rate, th.phi)
     with np.errstate(divide="ignore", over="ignore"):
         ratio = np.asarray(hi / lo, dtype=np.float64)
-    conf = confidence_level(ratio, insufficient, th, R.n_eff_geo, R.n_eff_feature, R.y_own)
-    borrowed = ~insufficient & (R.y_own <= 0)
+    conf = confidence_level(ratio, insufficient, th, R.n_eff_geo, R.n_eff_feature, R.y_own_evidence)
+    borrowed = ~insufficient & (R.y_own_evidence <= 0)
     out: dict[str, dict[str, float | int | None]] = {}
     for lvl in ("high", "medium", "low"):
         sel = borrowed & (conf == lvl)
@@ -368,7 +368,7 @@ def stability(raw: RawData, params: ModelParams, thresholds: Thresholds, *, cuto
     route-weighted share changing 25/50/75 band. A subsample whose fit fails or leaves no comparable
     cells counts as unstable (Spearman -1, churn 1) in n_failed, never dropped."""
     fit, cells, _ = fit_full(raw, params, cutoff=cutoff)
-    base = fit.summarize(cells, fit.y_train, thresholds)
+    base = fit.summarize(cells, fit.y_train, thresholds, fit.evidence_train)
     groups = list(STATE_GROUPS)
     cell_state = np.asarray(cells.states)[cells.state_idx[cells.area_idx]]
     rng = np.random.default_rng(seed)
@@ -388,7 +388,7 @@ def stability(raw: RawData, params: ModelParams, thresholds: Thresholds, *, cuto
             rhos.append(-1.0)
             churn.append(1.0)
             continue
-        s = f.summarize(c, f.y_train, thresholds)
+        s = f.summarize(c, f.y_train, thresholds, f.evidence_train)
         ok = drawn & ~base.insufficient & ~s.insufficient
         pb, ps = _rerank(base.rr_mean, cells, ok), _rerank(s.rr_mean, cells, ok)
         rho = spearman(pb[ok], ps[ok])
