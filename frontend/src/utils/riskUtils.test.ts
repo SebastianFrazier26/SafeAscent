@@ -18,6 +18,9 @@ import {
   getRiskColorCode,
   getRiskLevel,
   isRiskScore,
+  conditionLabel,
+  describeWeather,
+  formatDaysAhead,
 } from './riskUtils';
 import { contrastRatio } from './color';
 
@@ -172,5 +175,31 @@ describe('riskChipStyle', () => {
 
   it('never puts the hatch behind chip text', () => {
     for (const cell of cells) expect(riskChipStyle(cell)).not.toHaveProperty('backgroundImage');
+  });
+});
+
+
+describe('confidence breakdown helpers (owner ruling 2026-12-22)', () => {
+  it('names the lead day', () => {
+    expect([0, 1, 4].map(formatDaysAhead)).toEqual(['Today', 'Tomorrow', 'In 4 days']);
+  });
+
+  it('describes the weather side, including why nothing applies', () => {
+    expect(describeWeather(null)).toBe('No daily forecast covers this date: this is the monthly score.');
+    expect(describeWeather({ level: null, source: 'no_forecast', multiplier: 1, range: [1, 1], factors: [] }))
+      .toBe('Forecast unavailable for this place: seasonal baseline only.');
+    expect(describeWeather({ level: null, source: 'no_model', multiplier: 1, range: [1, 1], factors: [] }))
+      .toMatch(/^No weather factor has enough accident evidence yet/);
+    // Switched off is said as such, never as "not enough evidence".
+    const off = describeWeather({ level: null, source: 'disabled', multiplier: 1, range: [1, 1], factors: [] });
+    expect(off).toBe('Weather adjustment is switched off: seasonal baseline only.');
+    expect(off).not.toMatch(/evidence/);
+    expect(describeWeather({ level: 'high', source: 'rules', multiplier: 1, range: [1, 1], factors: [] }))
+      .toBe('No weather factor applies on this day.');
+    expect(describeWeather({ level: null, source: 'rules', calibrated: false, multiplier: 1.5, range: [1.2, 1.9],
+      factors: ['wet_rock'] })).toMatch(/not yet calibrated, so it does not count/);
+    expect(describeWeather({ level: 'medium', source: 'rules', multiplier: 1.5, range: [1.2, 1.9], factors: ['wet_rock'] }))
+      .toBe('Wet rock (unusually heavy rain for this place and season) (×1.50)');
+    expect(conditionLabel('something_new')).toBe('something_new');
   });
 });

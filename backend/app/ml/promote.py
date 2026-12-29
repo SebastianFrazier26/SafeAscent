@@ -156,6 +156,15 @@ def evaluate_gate(ch: dict[str, Any], active: dict[str, Any] | None, *, active_f
     c["g4_confidence"] = r.comp({"conf_high": hi, "conf_medium": med}, "selected",
                                 selected is True and hi is not None and med is not None)
 
+    # Review of #71: coverage measured on the folds the cut-points were selected on is optimistic; the
+    # nested-CV (outer-fold) coverage of every counted level must also lie in LEVEL_COVERAGE.
+    nested_ok = r.flag("challenger", "tuning", "conf_nested_cv", "passed")
+    nested = _get(ch, "tuning", "conf_nested_cv") or {}
+    c["g4_nested_confidence"] = r.comp(
+        {"outer_coverage": _get(nested, "outer_coverage"), "failures": _get(nested, "failures"),
+         "skipped_levels": _get(nested, "skipped_levels")},
+        _get(nested, "range"), nested_ok is True)
+
     st_ok = r.flag("challenger", "stability", "passed")
     rho = r.num("challenger", "stability", "median_spearman")
     churn = r.num("challenger", "stability", "median_band_churn")
@@ -292,6 +301,11 @@ def issue_markdown(version: str, gate: GateResult, diff: DiffReport, *, public: 
                 *(f"| {k} | {_delta(v)} |" for k, v in sorted(diff.metric_deltas.items())), ""]
     out += ["### Gate", "| component | passed | marginal | value | threshold |", "|---|---|---|---|---|",
             *_gate_rows(gate)]
+    # The table cell is cut at 80 characters, so a failed component's own reasons are listed in full.
+    reasons = [f"- {k}: {why}" for k, v in gate.components.items() if not v["passed"]
+               and isinstance(v["value"], dict) for why in (v["value"].get("failures") or [])]
+    if reasons:
+        out += ["", "Blocked because:", *reasons]
     if gate.active_family == "kernel":
         out += ["", "spatial_log_score and rolling_log_score compare the model's predictive (NegBin) log score "
                 "against the kernel's Poisson point score: not like-for-like, though they still gate."]

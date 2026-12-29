@@ -9,13 +9,13 @@ from app.ml import backtest as bt
 from app.ml.backtest import prepare, report, run_fold, run_suite
 from app.ml.cells import TRAIN_START
 from app.ml.dataset import StaleExposure
-from app.ml.fixtures import synthetic_raw
+from app.ml.fixtures import FIXTURE_GATES, synthetic_raw
 from app.ml.folds import Fold, prospective_fold, rolling_folds, spatial_folds
 from app.ml.metrics import interval_coverage, mean_log_score
 from app.ml.model import ModelParams
 from app.ml.posterior import Thresholds
 
-TH = Thresholds(d_star=2.0, conf_high=3.0, conf_medium=8.0, phi=1.5)
+TH = Thresholds(d_star=2.0, conf_high=3.0, conf_medium=8.0, phi=1.5, **FIXTURE_GATES)
 CUTOFF = date(2026, 10, 1)
 
 

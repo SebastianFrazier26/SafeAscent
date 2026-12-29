@@ -23,9 +23,12 @@ from app.services.risk_bands import RISK_BAND_THRESHOLDS, color_code_for  # noqa
 ROOT = Path(__file__).resolve().parents[2]
 SITE_PAGE = ROOT / "site" / "index.html"
 RISK_UTILS = ROOT / "frontend" / "src" / "utils" / "riskUtils.ts"
-PINNED = {"risk_band_thresholds", "interval_quantiles", "phi_grid", "confidence_ratio_grid", "n_high", "n_geo",
-          "n_own", "min_prior_shape", "kappa_bounds", "band_hex", "no_risk_hex", "labels", "illustrative"}
-ILLUSTRATIVE = {"phi", "conf_high", "conf_medium", "kappa_area", "kappa_arch", "kappa_cell", "reference_log_sd"}
+PINNED = {"risk_band_thresholds", "interval_quantiles", "phi_grid", "confidence_ratio_grid", "min_prior_shape",
+          "kappa_bounds", "band_hex", "no_risk_hex", "labels", "illustrative"}
+# The evidence gate (n_high, n_geo, n_own) is tuned per version since 2026-12-22, so the page shows example
+# values held to the tuning grids, like the width cut-points.
+ILLUSTRATIVE = {"phi", "conf_high", "conf_medium", "n_high", "n_geo", "n_own", "kappa_area", "kappa_arch",
+                "kappa_cell", "reference_log_sd"}
 
 
 def _page() -> str:
@@ -68,9 +71,6 @@ def test_model_constants_match_backend():
     assert tuple(site["interval_quantiles"]) == (posterior.Q_LO, posterior.Q_HI)
     assert tuple(site["phi_grid"]) == posterior.PHI_GRID
     assert tuple(site["confidence_ratio_grid"]) == tuning.RATIO_GRID
-    assert site["n_high"] == posterior.N_HIGH
-    assert site["n_geo"] == posterior.N_GEO
-    assert site["n_own"] == posterior.N_OWN
     assert site["min_prior_shape"] == eb.MIN_PRIOR_SHAPE
     assert tuple(site["kappa_bounds"]) == (eb.KAPPA_MIN, eb.KAPPA_MAX)
 
@@ -100,7 +100,10 @@ def test_illustrative_values_lie_where_the_model_draws_them():
     assert ill["phi"] in posterior.PHI_GRID
     assert ill["conf_high"] in tuning.RATIO_GRID and ill["conf_medium"] in tuning.RATIO_GRID
     assert ill["conf_high"] < ill["conf_medium"]
-    posterior.Thresholds(d_star=1.0, conf_high=ill["conf_high"], conf_medium=ill["conf_medium"], phi=ill["phi"])
+    assert ill["n_high"] in tuning.N_HIGH_GRID and ill["n_geo"] in tuning.N_GEO_GRID
+    assert ill["n_own"] in tuning.N_OWN_GRID
+    posterior.Thresholds(d_star=1.0, conf_high=ill["conf_high"], conf_medium=ill["conf_medium"], phi=ill["phi"],
+                         n_high=ill["n_high"], n_geo=ill["n_geo"], n_own=ill["n_own"])
     for k in ("kappa_area", "kappa_arch", "kappa_cell"):
         assert eb.KAPPA_MIN <= ill[k] <= eb.KAPPA_MAX
     assert ill["reference_log_sd"] > 0
@@ -157,7 +160,7 @@ def _reference(M: dict, x: dict) -> dict:
         return out
     lo, mean, hi = posterior.interval90(shape, rate, ill["phi"])
     th = posterior.Thresholds(d_star=1.0, conf_high=ill["conf_high"], conf_medium=ill["conf_medium"],
-                              phi=ill["phi"])
+                              phi=ill["phi"], n_high=ill["n_high"], n_geo=ill["n_geo"], n_own=ill["n_own"])
     conf = posterior.confidence_level(hi / lo, insufficient, th, n_geo, n_feat, a(x["y"]))
     s = ill["reference_log_sd"]
     pct = [float(100 * ndtr((np.log(v[0]) + s * s / 2) / s)) for v in (lo, mean, hi)]

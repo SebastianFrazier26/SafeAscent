@@ -45,6 +45,9 @@ class MapKey:
     model_version: str | None
     score_date: date
     season: Season
+    # The published daily run serving the date (spec 2026-12-22): a new nightly run changes the key at
+    # once, as a promotion does, instead of serving the previous night's ranks until the TTL.
+    daily_run_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -72,7 +75,11 @@ def compact_safety(stored: model_scores.StoredScore | None) -> dict[str, Any] | 
         "risk_score": risk_score,
         "color_code": color_code,
         "data_status": data_status,
-        "confidence": stored.conf_level if data_status == "ok" else None,
+        # The served confidence, not the month row's: a daily score's is the lower of the model's and the
+        # lead day's, and the map must show what the detail panel shows.
+        "confidence": model_scores.score_fields(stored)["confidence"] if data_status == "ok" else None,
+        # Owner Q10: the map labels a monthly score as monthly, so the basis rides along with every marker.
+        "score_basis": stored.score_basis,
     }
 
 

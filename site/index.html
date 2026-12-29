@@ -350,9 +350,6 @@ score           = percentile of the relative rate among routes of the same type<
   "interval_quantiles": [0.05, 0.95],
   "phi_grid": [1.0, 1.25, 1.5, 2.0, 3.0, 4.0],
   "confidence_ratio_grid": [2.0, 3.0, 4.0, 6.0, 8.0, 10.0, 15.0],
-  "n_high": 10.0,
-  "n_geo": 5.0,
-  "n_own": 1.0,
   "min_prior_shape": 0.05,
   "kappa_bounds": [1e-06, 10000.0],
   "band_hex": {"green": "#607d8b", "yellow": "#fdd835", "orange": "#ff9800", "red": "#f44336"},
@@ -369,6 +366,9 @@ score           = percentile of the relative rate among routes of the same type<
     "phi": 1.25,
     "conf_high": 3.0,
     "conf_medium": 6.0,
+    "n_high": 10.0,
+    "n_geo": 5.0,
+    "n_own": 1.0,
     "kappa_area": 5.0,
     "kappa_arch": 5.0,
     "kappa_cell": 2.0,
@@ -468,7 +468,7 @@ var SafeAscentDemo = (function () {
   // posterior.confidence_level
   function confidence(M, I, ratio, nGeo, nFeat, yOwn) {
     var total = nGeo + nFeat, some = total > 0;
-    var evidence = some && total >= M.n_high && (yOwn >= M.n_own || nGeo >= M.n_geo);
+    var evidence = some && total >= I.n_high && (yOwn >= I.n_own || nGeo >= I.n_geo);
     if (ratio <= I.conf_high && evidence) return "high";
     if (ratio <= I.conf_medium && some) return "medium";
     return "low";

@@ -23,13 +23,10 @@ Q_LO, Q_HI = 0.05, 0.95
 # Task 18 selects phi from this grid (tuning imports it from here); above its top a fitted phi is a
 # misfit to fix, not a width to show.
 PHI_GRID = (1.0, 1.25, 1.5, 2.0, 3.0, 4.0)
-# Evidence gate on "high" (rework R2, owner to set; Task 15/18 may tune): a narrow range on borrowed
-# evidence alone is prior strength, not knowledge of the route.
-N_HIGH = 10.0
-N_GEO = 5.0
-# The own-incident arm of the gate needs one whole incident of effective mass: fractional y_own
-# (placement weights) of 0.02 is not an incident at this route.
-N_OWN = 1.0
+# The evidence gate on "high" (a narrow range on borrowed evidence alone is prior strength, not knowledge of
+# the route) has no constants here: owner ruling 2026-12-22, its n_high / n_geo / n_own are picked per version
+# by tuning.select_conf with the same held-out coverage test as the width cut-points. The retired hand-set
+# values (10, 5, 1) survive only as app.ml.fixtures.FIXTURE_GATES for synthetic tests.
 GEO_TOL = 1e-9
 TICKS_COMPLETE = 1.0 - 1e-9
 
@@ -49,9 +46,9 @@ class Thresholds:
     conf_high: float | None
     conf_medium: float | None
     phi: float
-    n_high: float = N_HIGH
-    n_geo: float = N_GEO
-    n_own: float = N_OWN
+    n_high: float
+    n_geo: float
+    n_own: float
 
     def __post_init__(self) -> None:
         if np.isnan(self.d_star) or self.d_star < 0:

@@ -9,7 +9,7 @@ build args (enforced by tests/test_env_example_parity.py).
 import json
 from typing import Annotated, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # Production only: an unset CORS_ORIGINS on a deployed service must not admit
@@ -83,6 +83,35 @@ class Settings(BaseSettings):
     # P3: daily heartbeat of the stored-score job.
     HEALTHCHECKS_SCORES_URL: str | None = None
 
+    # Daily scores (spec 2026-12-22): off until the owner signs off; the job is a no-op while either flag
+    # or the scorer URL is unset. The rules flag only switches CM between the rules and 1.
+    DAILY_SCORES_ENABLED: bool = False
+    DAILY_CM_RULES_ENABLED: bool = False
+    # The nightly writer's role (owner question Q1): never the API's DATABASE_URL, which stays read-only.
+    SCORER_DATABASE_URL: str | None = None
+    HEALTHCHECKS_DAILY_URL: str | None = None
+    # Standard is 1M calls a month; the January Professional window shares the key.
+    DAILY_FORECAST_MONTHLY_UNIT_CAP: int = 900_000
+    DAILY_FORECAST_NIGHT_UNIT_CAP: int = 30_000
+    DAILY_FORECAST_UNITS_PER_MINUTE: int = 400
+    # Owner Q9: the free (non-commercial) host first, the paid key when tonight's units would pass the free
+    # caps. The caps sit 10% under the published free limits (10,000/day, 300,000/month, read 2026-12-21)
+    # because the API's live forecast calls share them.
+    OPEN_METEO_FORECAST_TIER: Literal["free_then_paid", "free", "paid"] = "free_then_paid"
+    OPEN_METEO_FREE_DAY_CAP: int = 9_000
+    OPEN_METEO_FREE_MONTH_CAP: int = 270_000
+    DAILY_ARCHIVE_DAYS: int = 14
+    # Conditions model OWNER DECISIONS (spec 2026-12-22 §1.6); the values are the spec's, not tuned.
+    # Owner ruling 2026-12-23: likely dates count as 1 here and in the base model (was 0.75, 2026-12-22).
+    CM_LIKELY_WEIGHT: float = Field(1.0, ge=0.0, le=1.0)
+    CM_REFERENT_SCHEME: Literal["same_month", "cross_year"] = "same_month"
+    CM_CROSS_YEAR_YEARS: int = Field(8, ge=1)
+    CM_MIN_EXPOSED_CASES: int = Field(100, ge=1)
+    CM_HOLDOUT_SHARE: float = Field(0.2, gt=0.0, lt=1.0)
+    CM_MISS_RATE_MAX: float = Field(0.01, ge=0.0, lt=1.0)
+    FORECAST_CONFIDENCE_HIGH_MAX_LEAD: int = Field(1, ge=0, le=6)
+    FORECAST_CONFIDENCE_MEDIUM_MAX_LEAD: int = Field(3, ge=0, le=6)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         case_sensitive=True,
@@ -92,6 +121,12 @@ class Settings(BaseSettings):
         # DATABASE_URL fail-loud error at import time.
         hide_input_in_errors=True,
     )
+
+    @model_validator(mode="after")
+    def _confidence_cut_points_ordered(self) -> "Settings":
+        if self.FORECAST_CONFIDENCE_HIGH_MAX_LEAD > self.FORECAST_CONFIDENCE_MEDIUM_MAX_LEAD:
+            raise ValueError("FORECAST_CONFIDENCE_HIGH_MAX_LEAD must not exceed FORECAST_CONFIDENCE_MEDIUM_MAX_LEAD")
+        return self
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

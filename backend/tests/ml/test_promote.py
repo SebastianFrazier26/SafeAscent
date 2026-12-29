@@ -9,7 +9,8 @@ from app.ml.fixtures import SYNTHETIC_ID_FLOOR, challenger_metrics, rows_for_dif
 from app.ml.promote import diff_report, evaluate_gate, issue_markdown
 
 COMPONENTS = ("spatial_log_score", "rolling_log_score", "spatial_top10", "rolling_top10", "calibration",
-              "g1_pooling", "g2_zero_history", "g3_negative_control", "g4_confidence", "stability", "capacity")
+              "g1_pooling", "g2_zero_history", "g3_negative_control", "g4_confidence", "g4_nested_confidence",
+              "stability", "capacity")
 # Every leaf the gate reads, as (side, path); deleting or NaN-ing any one must fail the gate.
 INPUTS = (
     ("ch", ("main", "by_kind", "spatial", "log_score")), ("ac", ("main", "by_kind", "spatial", "log_score")),
@@ -26,6 +27,7 @@ INPUTS = (
     ("ch", ("stability", "passed")), ("ch", ("stability", "median_spearman")),
     ("ch", ("stability", "median_band_churn")),
     ("ch", ("capacity", "wall_hours")), ("ch", ("capacity", "peak_rss_gb")),
+    ("ch", ("tuning", "conf_nested_cv", "passed")),
 )
 NUMERIC = {p for _, p in INPUTS if p[-1] not in ("passed", "conf_selected", "oe", "scheme")}
 
@@ -49,7 +51,7 @@ def test_gate_fails_on_any_component_and_passes_when_all_hold():
     assert result.passed
     assert set(result.components) == set(COMPONENTS)
     for broken in ("calibration", "g1_pooling", "g2_zero_history", "g3_negative_control", "g4_confidence",
-                   "stability", "capacity"):
+                   "g4_nested_confidence", "stability", "capacity"):
         result = evaluate_gate(challenger_metrics(break_=broken), weaker, active_family="eb_v1")
         assert not result.passed and not result.components[broken]["passed"]
         # the fixture breaks one component only, so each rule is pinned by its own input
@@ -278,3 +280,17 @@ def test_issue_says_the_kernel_is_evaluated_and_a_model_refit():
     ch2, ac = _pair()
     md_model = issue_markdown("v", evaluate_gate(ch2, ac, active_family="eb_v1"), d)
     assert "active eb_v1, refit on the current folds" in md_model
+
+
+
+def test_nested_coverage_outside_range_blocks_promotion_with_the_reason():
+    _, weaker = _pair()
+    result = evaluate_gate(challenger_metrics(break_="g4_nested_confidence"), weaker, active_family="eb_v1")
+    comp = result.components["g4_nested_confidence"]
+    assert not result.passed and not comp["passed"]
+    assert comp["value"]["failures"] == ["high: outer-fold coverage 0.720 outside 0.85-0.97 (60 expected incidents)"]
+    assert comp["threshold"] == [0.85, 0.97]
+    ch_rows, ac_rows = rows_for_diff(changed_share=0.0)
+    diff = diff_report(ch_rows, ac_rows, reference_month=7, new_family=False)
+    md = issue_markdown("v-test", result, diff)
+    assert "g4_nested_confidence" in md and "outer-fold coverage 0.720" in md

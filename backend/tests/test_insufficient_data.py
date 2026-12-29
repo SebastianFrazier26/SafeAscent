@@ -174,7 +174,7 @@ def test_stored_ok_row_shows_its_rank_without_the_kernel_floor(percentile, expec
 
 
 async def test_live_safety_insufficient_row_is_served_as_insufficient(monkeypatch):
-    monkeypatch.setattr(model_scores, "get_score", AsyncMock(return_value=_stored(insufficient=True)))
+    monkeypatch.setattr(model_scores, "get_day_score", AsyncMock(return_value=_stored(insufficient=True)))
 
     body = await mp_routes.calculate_mp_route_safety(7, target_date=date(2026, 9, 28), bypass_cache=False, db=_named())
 
@@ -183,7 +183,7 @@ async def test_live_safety_insufficient_row_is_served_as_insufficient(monkeypatc
 
 
 async def test_live_safety_returns_the_rounded_score_and_its_colour(monkeypatch):
-    monkeypatch.setattr(model_scores, "get_score", AsyncMock(return_value=_stored(percentile=24.96)))
+    monkeypatch.setattr(model_scores, "get_day_score", AsyncMock(return_value=_stored(percentile=24.96)))
 
     body = await mp_routes.calculate_mp_route_safety(7, target_date=date(2026, 9, 28), bypass_cache=False, db=_named())
 
@@ -193,13 +193,13 @@ async def test_live_safety_returns_the_rounded_score_and_its_colour(monkeypatch)
 
 async def test_live_safety_bypass_cache_is_ignored(monkeypatch):
     get = AsyncMock(return_value=_stored())
-    monkeypatch.setattr(model_scores, "get_score", get)
+    monkeypatch.setattr(model_scores, "get_day_score", get)
 
     a = await mp_routes.calculate_mp_route_safety(7, target_date=date(2026, 9, 28), bypass_cache=True, db=_named())
     b = await mp_routes.calculate_mp_route_safety(7, target_date=date(2026, 9, 28), bypass_cache=False, db=_named())
 
     assert a == b
-    assert [c.args[1:] for c in get.await_args_list] == [(7, 9), (7, 9)]
+    assert [c.args[1:] for c in get.await_args_list] == [(7, date(2026, 9, 28))] * 2
 
 
 async def test_map_with_safety_marks_insufficient_routes_gray(monkeypatch):
@@ -209,7 +209,7 @@ async def test_map_with_safety_marks_insufficient_routes_gray(monkeypatch):
         for i in (1, 2, 3)
     ]
     monkeypatch.setattr(model_scores, "active_version", AsyncMock(return_value="eb_v1-test"))
-    monkeypatch.setattr(model_scores, "get_scores", AsyncMock(
+    monkeypatch.setattr(model_scores, "get_day_scores", AsyncMock(
         return_value={1: _stored(1, insufficient=True), 2: _stored(2, percentile=60.0)}))
 
     body = await mp_routes.get_mp_routes_with_safety(target_date=date(2026, 9, 28), season="rock", db=_db_returning(result))
@@ -237,7 +237,7 @@ async def test_forecast_days_without_evidence_have_no_risk_number(monkeypatch):
     monkeypatch.setattr("app.services.elevation_service.fetch_elevation", lambda lat, lon: 2000.0)
     monkeypatch.setattr("app.services.weather_service.fetch_current_weather_pattern", lambda **_: None)
     monkeypatch.setattr(model_scores, "active_version", AsyncMock(return_value="eb_v1-test"))
-    monkeypatch.setattr(model_scores, "get_score", AsyncMock(return_value=_stored(insufficient=True)))
+    monkeypatch.setattr(model_scores, "get_day_score", AsyncMock(return_value=_stored(insufficient=True)))
 
     body = await mp_routes.get_route_forecast(1, start_date=date(2026, 9, 28), db=object())
 
@@ -253,7 +253,7 @@ async def test_forecast_days_with_evidence_carry_ok_status(monkeypatch):
     monkeypatch.setattr("app.services.elevation_service.fetch_elevation", lambda lat, lon: 2000.0)
     monkeypatch.setattr("app.services.weather_service.fetch_current_weather_pattern", lambda **_: None)
     monkeypatch.setattr(model_scores, "active_version", AsyncMock(return_value="eb_v1-test"))
-    monkeypatch.setattr(model_scores, "get_score", AsyncMock(return_value=_stored(percentile=30.04)))
+    monkeypatch.setattr(model_scores, "get_day_score", AsyncMock(return_value=_stored(percentile=30.04)))
 
     body = await mp_routes.get_route_forecast(1, start_date=date(2026, 9, 28), db=object())
 
@@ -283,7 +283,7 @@ async def test_hourly_has_no_risk_and_unknown_climbability(monkeypatch):
     monkeypatch.setattr(mp_routes, "get_route_with_location_coords", _route_coords())
     monkeypatch.setattr("requests.get", lambda *a, **kw: _FakeWeatherResponse())
     get = AsyncMock()
-    monkeypatch.setattr(model_scores, "get_score", get)
+    monkeypatch.setattr(model_scores, "get_day_score", get)
 
     body = await mp_routes.get_time_of_day_analysis(1, date(2026, 1, 1), db=object())
 
@@ -298,7 +298,7 @@ async def test_hourly_has_no_risk_and_unknown_climbability(monkeypatch):
 
 
 async def test_risk_breakdown_without_evidence_has_no_score(monkeypatch):
-    monkeypatch.setattr(model_scores, "get_score", AsyncMock(return_value=_stored(insufficient=True)))
+    monkeypatch.setattr(model_scores, "get_day_score", AsyncMock(return_value=_stored(insufficient=True)))
 
     body = await mp_routes.get_risk_breakdown(1, target_date=date(2026, 9, 28), db=_named("R"))
 

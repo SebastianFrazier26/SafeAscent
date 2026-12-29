@@ -1,3 +1,4 @@
+import functools
 import dataclasses
 
 import numpy as np
@@ -6,19 +7,20 @@ from hypothesis import given, settings, strategies as st
 from scipy.special import gammaincinv
 
 from app.ml.eb import MIN_PRIOR_SHAPE
-from app.ml.fixtures import fitted_toy
+from app.ml.fixtures import FIXTURE_GATES, fitted_toy
 from app.ml.posterior import (
-    N_GEO,
-    N_HIGH,
-    N_OWN,
     PHI_GRID,
-    Thresholds,
+    Thresholds as _Thresholds,
     confidence_level,
     interval90,
     insufficient_mask,
     percentile_in,
     summarize,
 )
+
+# The retired hand-set gate values, as fixtures (owner ruling 2026-12-22: a version's gates are tuned).
+N_HIGH, N_GEO, N_OWN = FIXTURE_GATES["n_high"], FIXTURE_GATES["n_geo"], FIXTURE_GATES["n_own"]
+Thresholds = functools.partial(_Thresholds, **FIXTURE_GATES)
 
 TH = Thresholds(d_star=1.0, conf_high=3.0, conf_medium=8.0, phi=1.0)
 

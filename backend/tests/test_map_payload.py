@@ -42,9 +42,11 @@ def _row(route_id: int) -> SimpleNamespace:
 def test_compact_safety_shapes():
     assert map_payload.compact_safety(None) is None
     assert map_payload.compact_safety(stored(percentile=24.96)) == {
-        "risk_score": 25.0, "color_code": "yellow", "data_status": "ok", "confidence": "medium"}
+        "risk_score": 25.0, "color_code": "yellow", "data_status": "ok", "confidence": "medium",
+        "score_basis": "monthly"}
     assert map_payload.compact_safety(stored(insufficient=True)) == {
-        "risk_score": None, "color_code": "gray", "data_status": "insufficient_data", "confidence": None}
+        "risk_score": None, "color_code": "gray", "data_status": "insufficient_data", "confidence": None,
+        "score_basis": "monthly"}
     # A stored percentile of 0.0 is a real rank, never dropped as falsy.
     assert map_payload.compact_safety(stored(percentile=0.0))["risk_score"] == 0.0
 
@@ -116,7 +118,8 @@ def test_compact_matches_the_full_payload(test_client, seeded_scores):
     assert body["meta"] == full["meta"]
     want = {x["mp_route_id"]: (x["name"], x["latitude"], x["longitude"], x["grade"], x["type"],
                                None if x["safety"] is None else
-                               {k: x["safety"][k] for k in ("risk_score", "color_code", "data_status", "confidence")})
+                               {k: x["safety"][k] for k in ("risk_score", "color_code", "data_status", "confidence",
+                                                            "score_basis")})
             for x in full["routes"]}
     got = {x["mp_route_id"]: (x["name"], x["latitude"], x["longitude"], x["grade"], x["type"], x["safety"])
            for x in body["routes"]}

@@ -272,3 +272,9 @@ def build_stored_score_key(model_version: str, route_id: int, month: int) -> str
     """Key for a stored model score (P3 A:138). The version is part of the key, so a promotion or
     rollback reads different keys and can never serve the previous model's entry."""
     return f"safety:{model_version}:{route_id}:{month}"
+
+
+def build_day_score_key(model_version: str, run_id: int | None, route_id: int, day: str) -> str:
+    """Key for a served day score (spec 2026-12-22): a promotion or a newly published run changes the key,
+    so neither can serve the other's entry. No covering run is its own key ("m")."""
+    return f"safety:v2:{model_version}:{'m' if run_id is None else run_id}:{route_id}:{day}"

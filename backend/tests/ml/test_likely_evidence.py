@@ -1,6 +1,7 @@
 """Owner ruling 2026-12-23: a likely-dated accident counts 1.0 in the risk numbers but only
 DatePolicy.likely_evidence_weight (0.8) toward the evidence behind the confidence word."""
 import dataclasses
+import functools
 from datetime import date, timedelta
 
 import numpy as np
@@ -8,13 +9,15 @@ import pytest
 
 from app.ml.backtest import fit_full, prepare, run_fold
 from app.ml.dataset import DEFAULT_DATE_POLICY, DatePolicy, assemble_cells, count_incidents
-from app.ml.fixtures import permute_problem, synthetic_problem, synthetic_raw
+from app.ml.fixtures import FIXTURE_GATES, permute_problem, synthetic_problem, synthetic_raw
 from app.ml.folds import rolling_folds
 from app.ml.incidents import LIKELY_DATE_FLAG, Placement
 from app.ml.model import ModelParams, fit_model
-from app.ml.posterior import Thresholds
+from app.ml.posterior import Thresholds as _Thresholds
 from tests.ml.test_dataset_assemble import AREAS, PATHS, _exposure, _static
 
+# #71 made the evidence gates required (tuned, never hand-set); these tests keep the fixture values.
+Thresholds = functools.partial(_Thresholds, **FIXTURE_GATES)
 TH = Thresholds(d_star=float("inf"), conf_high=3.0, conf_medium=None, phi=1.5)
 RISK = ("rr_mean", "rr_q05", "rr_q95", "percentile", "pct_q05", "pct_q95", "per10k_mean", "per10k_q05", "per10k_q95")
 

@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.ml import registry
 from app.ml.cells import TYPE_GROUPS
-from app.ml.fixtures import SYNTHETIC_ID_FLOOR, STATES, fitted_toy
+from app.ml.fixtures import FIXTURE_GATES, SYNTHETIC_ID_FLOOR, STATES, fitted_toy
 from app.ml.materialize import read_routes, write_scores
 from app.ml.posterior import Thresholds, summarize
 from tests.pgtest import fetch, migrated_db, requires_pg, run_on_conn
@@ -23,7 +23,7 @@ def _scored_toy():
     # The target trad area has no incident and no archetype incident; with evidence_far its July cell has
     # no neighbour within d*, so that one cell is insufficient. No ticks there: per10k is missing.
     toy = fitted_toy(local_incidents=0, archetype_incidents=0, tick_coverage=None, ticks_value=None)
-    th = Thresholds(d_star=1.0, conf_high=2.0, conf_medium=4.0, phi=1.0)
+    th = Thresholds(d_star=1.0, conf_high=2.0, conf_medium=4.0, phi=1.0, **FIXTURE_GATES)
     return toy, summarize(**toy.inputs(th, evidence_far=True))
 
 
