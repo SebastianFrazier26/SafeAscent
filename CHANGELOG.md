@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Pre-weather session runbooks: r3-v9 checkout and the C3 4a gate - 2026-12-31
+
+- Found on the 2026-12-31 rehearsal of main (`rehearsal-main-2026-12-31`). Since #73, main's `run_r3` reads `accidents.coord_source` (0020). In the owner's order the r3-v9 rerun comes before the migrations, so on main's tree it fails at its dry run (`column "coord_source" does not exist`), with nothing written. `2026-12-23-r3v9-prod-rerun.md` now runs P1-P4 from the #83 merge (`e85181c`), and P1 refuses a checkout whose r3 reads `coord_source`. The worktree's `data/review` is a symlink to the main checkout's, so gates and evidence stay in one place. P1 refuses without the symlink. Only `.env.ingest` and `.env.analyst` are copied, and they are deleted after P4.
+- Prod-rollout C3-4: 4a's revision gate accepts `0019_accident_date_confidence` (the pre-weather head after the re-chained migrations) instead of `0015_story_death_tags`. This follows the owner's 2026-12-23 ruling to change the gate when the pre-weather session is scheduled. 0015 is refused because main's ERA5 code reads `internal.weather_archive` (0021). Tests: `test_runbook_c3_sheet.py` cases for 0019 and for refusing 0015, 0017 and 0021.
+
 ### Sentry: no server file paths or command line - 2026-12-23
 
 - Owner ruling 2026-12-23. `app.observability.scrub` now cuts every stack frame's `abs_path` (and `filename` when the SDK fell back to an absolute path, as for `__main__` scripts) to the import-relative filename, falling back to the basename; the frame's `module` keeps the dotted path. It also drops the argv integration's `extra["sys.argv"]`. `scrub_span` drops a segment span's `process.command_args` and cuts absolute `code.file.path`/`code.filepath` the same way. `server_name` (the container hostname on Railway) and `modules` (package versions) are kept.

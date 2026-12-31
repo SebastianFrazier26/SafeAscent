@@ -114,7 +114,7 @@ ALL_GATES = ("gates_era5w1_prod/owner_purchase_confirmed", "gates_era5w1_prod/ow
              "gates_2a4_prod/verified_2a4", "gates_mpc2_prod/c2_epqs")
 
 
-def _run_4a(tmp_path, *, cur="0015_story_death_tags", missing=(), routes_exit="RUNBOOK_EXIT=0",
+def _run_4a(tmp_path, *, cur="0019_accident_date_confidence", missing=(), routes_exit="RUNBOOK_EXIT=0",
             ingest_url="postgresql+asyncpg://u:p@ep-direct.example/db?ssl=verify-full", spent="20000\n"):
     backend, review = tmp_path / "backend", tmp_path / "data/review"
     (backend / "scripts").mkdir(parents=True)
@@ -134,7 +134,7 @@ def _run_4a(tmp_path, *, cur="0015_story_death_tags", missing=(), routes_exit="R
     return out, (review / "gates_era5w1_prod/prod_ready.ok").exists()
 
 
-@pytest.mark.parametrize("cur", ["0015_story_death_tags", "0015_story_death_tags (head)"])
+@pytest.mark.parametrize("cur", ["0019_accident_date_confidence"])
 def test_4a_passes_only_with_every_dependency(tmp_path, cur):
     out, ready = _run_4a(tmp_path, cur=cur)
     assert out.returncode == 0 and ready, out.stderr
@@ -144,12 +144,19 @@ def test_4a_passes_only_with_every_dependency(tmp_path, cur):
 @pytest.mark.parametrize(
     "kwargs, message",
     [
-        ({"cur": "0007_cell_daily_conditions (head)"}, "prod is not at 0015_story_death_tags"),
+        ({"cur": "0007_cell_daily_conditions (head)"}, "prod is not at 0019_accident_date_confidence"),
         # Before the D3 owner session (owner sequencing 2026-12-21: routes and links first, then the window).
-        ({"cur": "0010_accident_route_links"}, "run the D3 owner session first"),
-        ({"cur": "0010s_supplemental_catalog"}, "run the D3 owner session first"),
-        ({"cur": "0014_multi_fatal_severity"}, "run the D3 owner session first"),
-        ({"cur": "0011_exposure_index"}, "prod is not at 0015_story_death_tags"),
+        ({"cur": "0010_accident_route_links"}, "run the D3 owner session, then the pre-weather migrations, first"),
+        ({"cur": "0010s_supplemental_catalog"}, "run the D3 owner session, then the pre-weather migrations, first"),
+        ({"cur": "0014_multi_fatal_severity"}, "run the D3 owner session, then the pre-weather migrations, first"),
+        # Owner session order 2026-12-23: the re-chained pre-weather migrations run before C3, and main's
+        # ERA5 code needs 0021's weather archive, so 0015 and every revision short of 0019 are refused.
+        ({"cur": "0015_story_death_tags"}, "prod is not at 0019_accident_date_confidence"),
+        ({"cur": "0017_map_hidden_routes"}, "prod is not at 0019_accident_date_confidence"),
+        ({"cur": "0021_weather_archive"}, "prod is not at 0019_accident_date_confidence"),
+        # 0019 is never main's head (0011-0013 and 0018 follow it), so " (head)" means a different chain.
+        ({"cur": "0019_accident_date_confidence (head)"}, "prod is not at 0019_accident_date_confidence"),
+        ({"cur": "0011_exposure_index"}, "prod is not at 0019_accident_date_confidence"),
         ({"cur": ""}, ""),
         ({"missing": ("gates_era5w1_prod/owner_purchase_confirmed",)}, "gate owner_purchase_confirmed has not passed"),
         ({"missing": ("gates_era5w1_prod/owner_units_confirmed_branch",)}, "gate owner_units_confirmed_branch has not passed"),
