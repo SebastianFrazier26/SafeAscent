@@ -143,7 +143,9 @@ Branch `rehearsal-main-2026-12-31` (`br-divine-resonance-aj2rt56g`), created fro
 
 Counts were the same at every gate: `accidents_clean` 2,564, `multi_fatal` 52, 232 deaths, `accidents_clean_daily` 1,008, `accident_route_links` 1,076 (1,065 routes, 11 areas). `coord_source` and `date_confidence` are null on all 4,910 rows. The branch is left at 0019.
 
-The C3 4g files at 0019 gave 41 passed, 1 skipped and 5 failed. None of the 5 is caused by these steps:
+The C3 4g files at 0019 gave 41 passed, 1 skipped and 5 failed. That is expected before C3, and this run was not the 4g gate. None of the 5 is caused by these steps:
 - `test_accidents_raw_matches_live_row_count`: raw 4,790 against live 4,910.
 - `test_every_clean_day_incident_has_a_seven_day_window`: 605 missing; it needs C3's weather.
 - Three `test_mp_features` checks: 76 points pending a DEM read, 107 routes with no feature row, units 163,364 against 163,471 routes.
+
+Only the seven-day window is filled by C3. The other 4 are an open owner question (not decided here): the raw-count check, and a features refresh that no step in the session or in C3 performs. As written, 4g would fail on them after C3.

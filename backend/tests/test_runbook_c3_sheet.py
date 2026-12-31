@@ -154,6 +154,8 @@ def test_4a_passes_only_with_every_dependency(tmp_path, cur):
         ({"cur": "0015_story_death_tags"}, "prod is not at 0019_accident_date_confidence"),
         ({"cur": "0017_map_hidden_routes"}, "prod is not at 0019_accident_date_confidence"),
         ({"cur": "0021_weather_archive"}, "prod is not at 0019_accident_date_confidence"),
+        # 0019 is never main's head (0011-0013 and 0018 follow it), so " (head)" means a different chain.
+        ({"cur": "0019_accident_date_confidence (head)"}, "prod is not at 0019_accident_date_confidence"),
         ({"cur": "0011_exposure_index"}, "prod is not at 0019_accident_date_confidence"),
         ({"cur": ""}, ""),
         ({"missing": ("gates_era5w1_prod/owner_purchase_confirmed",)}, "gate owner_purchase_confirmed has not passed"),
