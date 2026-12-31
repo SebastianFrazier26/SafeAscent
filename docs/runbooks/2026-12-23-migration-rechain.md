@@ -125,3 +125,25 @@ behind an `ok` `r6_verify` row (C3). The earlier chain rehearsals did the same.
 
 A full downgrade back to 0015 is not possible. 0013's downgrade raises and 0020 is forward-only, so
 rolling back below them is a snapshot restore (take one before the owner session, as for every revision).
+
+## Rehearsal of main (2026-12-31, agent)
+
+Branch `rehearsal-main-2026-12-31` (`br-divine-resonance-aj2rt56g`), created from production at 05:41 UTC and kept. The code was main at `4cdd646`, so the merged tree, in the owner's session order. The run used `MIG`/`OWNER_PSQL`/`ANALYST_PSQL` with `TARGET_HOST` set to the branch host. No write went to production.
+
+| step | result |
+| --- | --- |
+| `r11-fallback` (main) | dry run 4 `[5101, 5102, 5108, 5109]`; applied 4; rerun 0; acceptance 29 passed |
+| r3-v9 rerun, main's tree | dry run refused at the read: `column "coord_source" does not exist` (0020's column; nothing written) |
+| r3-v9 rerun, `e85181c` | dry run `[3618]`, three fields; applied 3, unchanged 15496; rerun `[]`; 1264 s |
+| owner `extensions_search.sql`; upgrade 0015 -> 0016 -> 0017; owner `data_map_hidden_routes.sql` | ok; preview 2, `hidden_routes` 2; 2 trigram indexes |
+| upgrade 0017 -> 0020 -> 0021 -> 0019; `grants_phase2.sql` + `verify_roles_phase2.sql` | ALL PHASE 2 ROLE CHECKS PASSED |
+| main's r3 dry run at 0019 | `would_change_ids` `[]`: same result as the `e85181c` run |
+| downgrade 0019 -> 0020; grants; verify | PASSED; then 0020 -> 0017 refused (`0020 is forward-only`) and left the branch at 0020 |
+| upgrade 0020 -> 0019; grants; verify | PASSED |
+
+Counts were the same at every gate: `accidents_clean` 2,564, `multi_fatal` 52, 232 deaths, `accidents_clean_daily` 1,008, `accident_route_links` 1,076 (1,065 routes, 11 areas). `coord_source` and `date_confidence` are null on all 4,910 rows. The branch is left at 0019.
+
+The C3 4g files at 0019 gave 41 passed, 1 skipped and 5 failed. None of the 5 is caused by these steps:
+- `test_accidents_raw_matches_live_row_count`: raw 4,790 against live 4,910.
+- `test_every_clean_day_incident_has_a_seven_day_window`: 605 missing; it needs C3's weather.
+- Three `test_mp_features` checks: 76 points pending a DEM read, 107 routes with no feature row, units 163,364 against 163,471 routes.

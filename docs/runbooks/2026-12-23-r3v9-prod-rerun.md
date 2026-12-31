@@ -19,6 +19,9 @@ Branch `r3v9-rehearsal-2026-12-23` (`br-wild-rain-ajbk230e`), created from produ
 
 **STOP: wait for the owner's written go-ahead for prod in this session.** Prerequisite: the r3-v9 PR (#83) is merged, the main checkout is on `main` at that merge, and #73's r3o imports have not run on production.
 
+**Checkout (2026-12-31).** Run P1-P4 from a worktree at the #83 merge, `e85181c`, not from main's head. Since #73, main's `run_r3` reads `accidents.coord_source`, which 0020 adds. Production is at 0015 until the re-chained migrations, which come after this rerun in the owner's order. So main's r3 stops at P1's dry run with `column "coord_source" does not exist`, before any write; this happened on the 2026-12-31 rehearsal. At 0015 the #83 tree is r3-v9 as rehearsed. The only r3 change after it is `coord_source_follow`, which does nothing while every `coord_source` is null, as 0020 leaves them. Make the worktree with `git worktree add --detach <path> e85181c` and copy the `backend/.env.*` files into it (`chmod 600`). Run everything after P4 from main.
+
+
 **P1. Gate (read-only).** The dry run must name exactly 3618 with exactly three fields.
 
 ```bash
@@ -27,6 +30,7 @@ Branch `r3v9-rehearsal-2026-12-23` (`br-wild-rain-ajbk230e`), created from produ
   for f in gate_pass gate_require save_once bg_start bg_wait; do type "$f" >/dev/null 2>&1 || { echo "runbook helpers are stale: STOP" >&2; exit 1; }; done
   [ ! -e "$GATE_DIR" ] || { echo "$GATE_DIR exists: an earlier prod attempt; STOP, ask the owner" >&2; exit 1; }
   grep -q 'R3_VERSION = "r3-v9"' app/data/repair/geocode.py || { echo "checkout lacks r3-v9: STOP" >&2; exit 1; }
+  ! grep -q '"coord_source"' app/data/repair/geocode.py || { echo "this r3 reads coord_source (0020), not on prod yet: run from e85181c: STOP" >&2; exit 1; }
   save_once ../data/review/r3v9_dry_prod.json ING r3 || exit 1
   python3 -c '
 import json, sys
